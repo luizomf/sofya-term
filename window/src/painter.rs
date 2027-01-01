@@ -1047,6 +1047,24 @@ mod tests {
         }
     }
 
+    impl Painter {
+        /// Somewhere to paint, which nobody sees.
+        fn target(&self, [width, height]: [u32; 2]) -> wgpu::TextureView {
+            let texture = self.device.create_texture(&wgpu::TextureDescriptor {
+                label: None,
+                size: wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: self.format,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+                view_formats: &[],
+                texture_binding_view_dimension: None,
+            });
+            texture.create_view(&wgpu::TextureViewDescriptor::default())
+        }
+    }
+
     /// Each frame has 780 random characters of 20,901, in four styles: half of a large screen, in a benchmark where no
     /// cache helps.
     #[test]
@@ -1056,19 +1074,8 @@ mod tests {
         const FRAMES: u32 = 150;
         let mut painter = shot::painter(48.0).expect("a GPU, or something that acts as one");
         let [width, height] = painter.glyphs.metrics().cell.map(u32::from);
-        let size = wgpu::Extent3d { width: width * u32::from(COLS), height: height * 20, depth_or_array_layers: 1 };
-        let texture = painter.device.create_texture(&wgpu::TextureDescriptor {
-            label: None,
-            size,
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: painter.format,
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
-            view_formats: &[],
-            texture_binding_view_dimension: None,
-        });
-        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+        let size = [width * u32::from(COLS), height * 20];
+        let view = painter.target(size);
         let mut seed = 1_u32;
         let mut random = |below: u32| {
             seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
@@ -1085,7 +1092,7 @@ mod tests {
             let frame = Frame { cols: COLS, cells: cells.collect(), ..Frame::default() };
             let started = std::time::Instant::now();
             let card = card(&frame);
-            painter.paint(&view, [size.width, size.height], alone(&card), [&[]; 2]);
+            painter.paint(&view, size, alone(&card), [&[]; 2]);
             times.push(started.elapsed());
             painter.device.poll(wgpu::PollType::wait_indefinitely()).expect("it draws");
         }
@@ -1095,6 +1102,38 @@ mod tests {
             println!("{name} 30 frames: half take {:.1?}, the slowest {:.1?}", times[15], times[29]);
         }
         println!("the atlas has {} MB", atlas_size(height) >> 20);
+    }
+
+    /// The same letters in one terminal and in four, each with a quarter of them.
+    #[test]
+    #[ignore = "it measures; run it alone, in release"]
+    fn one_terminal_and_four() {
+        const FRAMES: u32 = 300;
+        let mut painter = shot::painter(26.0).expect("a GPU, or something that acts as one");
+        let [width, height] = painter.glyphs.metrics().cell;
+        let frame = |cols: u16, rows: u16, turn: u32| {
+            let letters = (0..u32::from(cols) * u32::from(rows)).map(|at| char::from(b'!' + ((at + turn) % 90) as u8));
+            Frame { cols, cells: letters.map(|letter| cell(&letter.to_string(), None)).collect(), ..Frame::default() }
+        };
+        let size = [u32::from(width) * 160, u32::from(height) * 48];
+        let target = painter.target(size);
+        for (many, [cols, rows]) in [(1, [160, 48]), (4, [80, 24])] {
+            let mut times = vec![];
+            for turn in 0..FRAMES {
+                let frames: Vec<_> = (0..many).map(|one| frame(cols, rows, turn + one)).collect();
+                let cards = frames.iter().zip(0_u16..).map(|(frame, at)| {
+                    let origin = [at % 2 * cols * width, at / 2 * rows * height].map(u16::cast_signed);
+                    Card { pane: at.into(), origin, ..card(frame) }
+                });
+                let (started, cards) = (std::time::Instant::now(), cards.collect::<Vec<_>>());
+                painter.paint(&target, size, Scene { background: [0; 3], cards: &cards }, [&[]; 2]);
+                times.push(started.elapsed());
+                painter.device.poll(wgpu::PollType::wait_indefinitely()).expect("it draws");
+            }
+            times.drain(..30);
+            times.sort_unstable();
+            println!("{many}: half take {:.1?}, the slowest in a hundred {:.1?}", times[135], times[267]);
+        }
     }
 
     fn busy_frame(width: u32, height: u32) -> Frame {
