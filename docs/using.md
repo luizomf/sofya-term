@@ -366,6 +366,12 @@ The name of such a tab always ends in `· studio`, and when it doesn't fit, what
 tab puts its title there: after the title of an `ssh` comes `· ssh studio`, and after any other the name of the computer. What is before
 that last part is [whatever a program said](permissions.md#a-tab-of-another-machine).
 
+It has to be an `ssh` that you log in by, with the usual options for how to get there, such as a port, a user, a key or a machine
+to jump through. One that runs a command there, or that a script, a pipe or an `rsync` started, is a job of this computer, and its
+tab stays here. So does one with an option after the host, with one that Sofya doesn't know for a login, or that something else
+started and waits for, as
+`sudo ssh` or `gcloud compute ssh`: there `sofya` says after a while that the window didn't come, and nothing offers to install it.
+
 `sofya --host studio` opens such a tab from here. Both ways use your own `ssh` and `~/.ssh/config`. They need an
 ssh key, since nobody would see the question for a password, and Sofya opens no port on that machine.
 

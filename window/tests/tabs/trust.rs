@@ -343,3 +343,57 @@ fn a_slow_machine_that_is_known_is_asked_by_its_own_way_while_the_other_way_answ
     assert!(asked.elapsed() < Duration::from_secs(7), "it took {:?}", asked.elapsed());
     assert_eq!(app.ways()[0], r#"[["box"]] []"#);
 }
+
+/// `box` had a tab once, and somebody took it over. The next ssh that its user logs in by can become its tab, as
+/// permissions.md says. But a job with an ssh in it is no login, whatever that machine prints: its window once turned
+/// into a tab of `box`, in no list of this machine, and the job ended when that tab was closed.
+#[test]
+fn a_job_with_an_ssh_in_it_stays_in_its_tab_and_goes_on_when_that_is_closed() {
+    let (mut app, machines, here, _) = begin("job", &["box"]);
+    let there = &machines[0];
+    app.ssh("box", &there.home());
+    app.say("keys sofya");
+    app.press("36 enter", "");
+    let home = App::there(1, "home");
+    app.until_tabs("typed, it's a tab of that machine", &[&home]);
+    app.press("11 b", "control");
+    app.press("2 d", "");
+    app.until_tabs("back", &[&here]);
+    app.say("text exit");
+    thread::sleep(Duration::from_secs(1));
+    assert_ne!(app.place(), there.home(), "the ssh is over, and this is the shell of here");
+    let far = app.folder.join("far");
+    let stays = |app: &App, asked: &Path, how: &str| {
+        thread::sleep(Duration::from_secs(3));
+        assert_eq!((app.tabs(), app.seen()), (vec![here.clone()], [vec![1], vec![1]]), "{how}");
+        assert!(asked.exists(), "nobody went there, not even to ask: {how}");
+    };
+
+    // An ssh with a command, as the one of an `rsync` or of a `pg_dump`.
+    let asked = there.ask(&"b".repeat(32));
+    let asks = format!(r#"printf "\033]7501;state=clear:id=sofya/come/{}\007"; sleep 4"#, "b".repeat(32));
+    app.say(&format!("text FAR={0} {0}/bin/ssh box '{asks}'", far.display()));
+    stays(&app, &asked, "it runs a command there");
+    thread::sleep(Duration::from_secs(2));
+    assert_ne!(app.place(), there.home(), "it's over");
+
+    // One that a script logs in by, with more to do after it.
+    let after = app.folder.join("after");
+    let job = format!("FAR={0} {0}/bin/ssh box\n: > {1}\n", far.display(), after.display());
+    fs::write(app.folder.join("job"), job).unwrap();
+    app.say(&format!("text /bin/sh {}", app.folder.join("job").display()));
+    assert_eq!(app.place(), there.home());
+    let asked = there.ask(&"c".repeat(32));
+    app.print(&"c".repeat(32));
+    stays(&app, &asked, "a script began it");
+
+    app.open_tab(); // or the app would have no window left
+    until("a second tab", || app.tabs().len() == 2, || format!("{:?}", app.tabs()));
+    app.press("18 1", "command");
+    thread::sleep(Duration::from_secs(1));
+    app.close_tab();
+    until("closed", || app.tabs().len() == 1, || format!("{:?}", app.tabs()));
+    thread::sleep(Duration::from_secs(15)); // longer than a closed tab waits
+    assert!(app.list.process(1).unwrap().is_some(), "the job ended with its tab");
+    assert!(!after.exists() && app.seen()[0].contains(&1), "and it's in the lists: {:?}", app.seen());
+}

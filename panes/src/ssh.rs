@@ -103,7 +103,12 @@ pub fn logs_in(arguments: &[OsString]) -> bool {
 fn runs_nothing(after: &[OsString]) -> bool {
     match after {
         [] => true,
-        [program] => Path::new(program).file_name() == Some(OsStr::new("sofya")),
+        // One word is a whole line for the shell there: `make; ./sofya` is more than a program.
+        [program] => {
+            let is_path =
+                |text: &str| text.chars().all(|letter| letter.is_ascii_alphanumeric() || "_.-/~".contains(letter));
+            program.to_str().is_some_and(is_path) && Path::new(program).file_name() == Some(OsStr::new("sofya"))
+        }
         _ => false,
     }
 }
@@ -217,7 +222,14 @@ mod tests {
         assert!(!logs_in(&["ssh", "-o", "RemoteCommand make", "box"].map(Into::into)));
         assert!(!logs_in(&["ssh", "-o", "", "box"].map(Into::into)));
         assert!(!logs_in(&["ssh", ""].map(Into::into)));
-        assert!(!logs_in(&["ssh", "box", "sofya; make"].map(Into::into)), "one word, as a shell there would read it");
+        for line in
+            ["sofya; make", "make; ./sofya", "pg_dump db > /tmp/sofya", "cd x && ~/.local/bin/sofya", "$(make)/sofya"]
+        {
+            assert!(
+                !logs_in(&["ssh", "-t", "box", line].map(Into::into)),
+                "one word, as a shell there would read it: {line}"
+            );
+        }
         assert!(!logs_in(&[]));
     }
 

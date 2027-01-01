@@ -28,6 +28,8 @@ use sofya_wire::{
 
 #[path = "session/ahead.rs"]
 mod ahead;
+#[path = "session/asks.rs"]
+mod asks;
 #[path = "session/echo.rs"]
 mod echo;
 #[path = "session/files.rs"]

@@ -160,15 +160,19 @@ impl Session<'_> {
 
     /// Passes on the word of a `sofya` at the end of an ssh. The way there isn't in it: the window reads that from the
     /// ssh in front, since any file may hold such a word.
+    ///
+    /// Only from an ssh that somebody logged in by, which has the keys and is all that runs in front. An ssh that a
+    /// script or an `rsync` started is a part of a job of this machine, and so is one with a command: whatever the
+    /// machine at its end prints, their window stays what it is.
     fn pass_on(&mut self, token: String) {
-        let front = self.in_front();
+        let has_keys =
+            tcgetattr(&self.pty).is_ok_and(|tty| !tty.local_modes.intersects(LocalModes::ICANON | LocalModes::ECHO));
+        let ssh = self.in_front().filter(|_| has_keys).and_then(sofya_panes::ssh::login_alone);
         let Some(window) = self.clients.iter_mut().find(|client| client.attached.is_some() && client.speaks(COMING))
         else {
             return;
         };
-        let is_ssh = |process: &u32| sofya_kernel::program(*process).is_some_and(|program| program.ends_with("ssh"));
-        let ssh = front.and_then(|front| sofya_kernel::members(front).into_iter().find(is_ssh));
-        window.mention(&Reply::Asks { token, ssh: ssh.and_then(sofya_kernel::arguments) });
+        window.mention(&Reply::Asks { token, ssh });
     }
 
     fn follow_mark(&mut self, mark: Mark, now: Instant) -> Outcome<()> {

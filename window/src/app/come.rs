@@ -9,7 +9,7 @@
 use std::{ffi::OsString, time::Instant};
 
 use sofya_cli::{Beginning, Hop, Order};
-use sofya_panes::{Pane, last, readable};
+use sofya_panes::{Pane, last, readable, ssh};
 use winit::event_loop::ActiveEventLoop;
 
 use super::{
@@ -70,7 +70,7 @@ impl App {
         if self.is_going(from) {
             return Ok(());
         }
-        let hop = ssh.and_then(Hop::of);
+        let hop = ssh.filter(|words| self.is_login(from, words)).and_then(Hop::of);
         let tab = self.tabs().find(|tab| tab.has(from)).map(|tab| tab.id);
         let asker = Asker { from, tab, word, by_ssh: hop.is_some() };
         let Some(hop) = hop else { return self.receive(events, machine_of(from), asker) };
@@ -86,6 +86,15 @@ impl App {
         };
         self.waiting.insert(visit, Wait { machine: None, then: Then::Come(asker), caller: None, asked: None });
         Ok(())
+    }
+
+    /// Whether this ssh is one that somebody logged in by, and not a part of a job: see `sofya_panes::ssh`. The server
+    /// of the pane says so by naming it, but that of an older build names any ssh. So its words are read here too, and
+    /// on this machine the programs in front are looked at again.
+    fn is_login(&self, from: u32, words: &[OsString]) -> bool {
+        let front = || self.tabs().flat_map(|tab| &tab.views).find(|view| view.pane.number == from)?.front();
+        let is_alone = || machine_of(from).is_some() || front().and_then(ssh::login_alone).is_some();
+        ssh::logs_in(words) && is_alone()
     }
 
     /// Whether something is on its way for a `sofya` typed in this pane.

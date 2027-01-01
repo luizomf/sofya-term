@@ -184,6 +184,11 @@ before by the same `ssh`.
   nothing are left out of them, and a row of blank ones is one space. With so many tabs that `· box via cave` has no room by itself, its
   end stays. The system draws the title of the window and cuts it as it likes, so that one has only the first 48 characters of what
   was said.
+- **Only an `ssh` that you log in by can become a tab.** That's one that you ran by itself, with nothing to do there, or only `sofya`. An
+  `ssh` with a command, in a script or a pipe, or one that `rsync` or `git` started, is a job of this computer. Whatever that machine
+  prints, its tab stays a tab of here, and closing that tab ends no job. Sofya goes by the command line of the `ssh`, so two things
+  escape it: a command that only your `~/.ssh/config` gives it (`RemoteCommand`), and the rest of a line such as `ssh box; make`. If
+  you close that one as a tab of `box`, `make` never runs.
 - **One machine can't pass for another that Sofya knows.** Each has a number of its own, which isn't secret, so Sofya goes by its own way to
   a machine that it knows, and believes a new name only with the key that `ssh` took from it. **It can't check that key** with an OpenSSH older than
   8.5, where your `~/.ssh/config` has a `KnownHostsCommand` for that host, or for a machine that it only reached through another. There, a
