@@ -239,6 +239,9 @@ struct Reach {
     /// A pane lost its connection, and the machine hasn't answered since. With the way there gone, each new ssh would
     /// be a login of its own, and a program that counts refused ones, such as fail2ban, would count them all.
     is_doubted: bool,
+    /// The last order that only asked whether the machine is there. An answer to anything else may be older than the
+    /// doubt.
+    question: Option<u64>,
     /// What ssh said the last time that it failed.
     said: String,
     /// Wakes the thread that follows it. When this is closed, the thread ends. None if there's none.
@@ -463,7 +466,7 @@ impl Far {
     pub fn hurry(&self, pane: u32) {
         if let Some(slot) = machine_of(pane) {
             self.with(slot, |machine| {
-                machine.reach.is_doubted = machine.reach.orders.is_some();
+                (machine.reach.is_doubted, machine.reach.question) = (machine.reach.orders.is_some(), None);
                 machine.nudge(Nudge::Asked);
             });
         }

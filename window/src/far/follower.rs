@@ -642,9 +642,9 @@ impl Follower {
                 Next::News(mut news) => {
                     let was_unsure = late.take().is_some();
                     let (weighed, answers) = (weigh(&news), mem::take(&mut news.answers));
-                    let has_answered = answers.iter().any(|answer| answer.id == NOBODY);
                     let take = |machine: &mut Machine| {
                         let was_doubted = machine.reach.is_doubted;
+                        let has_answered = answers.iter().any(|answer| Some(answer.id) == machine.reach.question);
                         machine.reach.is_doubted &= !has_answered;
                         let doubt = (was_doubted, machine.reach.is_doubted);
                         let answers = machine.take_answers(answers);
@@ -669,7 +669,9 @@ impl Follower {
                 }
                 Next::Nudged(_) => {
                     let ask = |machine: &mut Machine| {
-                        machine.reach.orders.as_mut().is_some_and(|to| say(to, NOBODY, Order::Answer).is_ok())
+                        let question = next();
+                        machine.reach.question = Some(question);
+                        machine.reach.orders.as_mut().is_some_and(|to| say(to, question, Order::Answer).is_ok())
                     };
                     if !self.change(slot, ask)? {
                         return Some(String::new());
