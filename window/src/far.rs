@@ -239,8 +239,7 @@ struct Reach {
     /// A pane lost its connection, and the machine hasn't answered since. With the way there gone, each new ssh would
     /// be a login of its own, and a program that counts refused ones, such as fail2ban, would count them all.
     is_doubted: bool,
-    /// The last order that only asked whether the machine is there. An answer to anything else may be older than the
-    /// doubt.
+    /// The first question to the machine since then. An answer to an older order may have been on its way before that.
     question: Option<u64>,
     /// What ssh said the last time that it failed.
     said: String,
