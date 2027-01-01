@@ -1635,6 +1635,7 @@ impl TerminalWindow {
             composing: if place.pane == front { composing } else { "" },
             link: self.address.as_ref().filter(|_| place.pane == self.under),
             origin: place.origin,
+            area: place.block,
         });
         let cards: Vec<_> = cards.collect();
         let scene = Scene { background, cards: &cards };

@@ -79,6 +79,9 @@ pub struct Card<'a> {
     /// The link under the pointer, to underline.
     pub link: Option<&'a Link>,
     pub origin: [i16; 2],
+    /// The corner and the size of all that it may paint on, if others are beside it. Its frame may be for another size,
+    /// as while another window has it.
+    pub area: Option<[i32; 4]>,
 }
 
 /// What goes over the scene. Later ones cover earlier ones.
@@ -173,6 +176,7 @@ pub struct Painter {
 struct Layers {
     back: usize,
     below_text: usize,
+    /// Nothing of the card comes after these.
     above_text: usize,
 }
 
@@ -234,27 +238,37 @@ impl Painter {
         });
         let mut drawn = 0;
         let all = self.quads.len();
-        let mut draw = |pass: &mut wgpu::RenderPass<'_>, until: usize| {
+        let whole = [0..size[0], 0..size[1]];
+        let mut draw = |pass: &mut wgpu::RenderPass<'_>, until: usize, [across, down]: [Range<u32>; 2]| {
             // If the frame never fit in the atlas there are fewer rectangles than the layers say.
             let until = u32::try_from(until.min(all)).unwrap_or(u32::MAX).max(drawn);
             pass.set_pipeline(&self.pipeline);
             pass.set_bind_group(0, &self.bindings, &[]);
             pass.set_vertex_buffer(0, quads.slice(..));
-            pass.set_scissor_rect(0, 0, size[0], size[1]);
+            pass.set_scissor_rect(across.start, down.start, across.end - across.start, down.end - down.start);
             pass.draw(0..4, drawn..until);
             drawn = until;
         };
-        if !self.pictures.is_empty() {
-            for (index, (card, layers)) in scene.cards.iter().zip(&self.layers).enumerate() {
-                let (screen, &Layers { back, below_text, above_text }) = (self.screen(size, card), layers);
+        if scene.cards.iter().any(|card| card.area.is_some()) {
+            draw(&mut pass, 1, whole.clone()); // the background of the scene
+        }
+        for (index, (card, layers)) in scene.cards.iter().zip(&self.layers).enumerate() {
+            let area = card.area.map_or_else(|| whole.clone(), |area| within(area, size));
+            let &Layers { back, below_text, above_text } = layers;
+            if !self.pictures.is_empty() {
+                let [screen, area] = [self.screen(size, card), area.clone()];
+                let screen = [0, 1].map(|axis| common(&screen[axis], &area[axis]));
                 let layers = [(back, Layer::Back), (below_text, Layer::BelowText), (above_text, Layer::AboveText)];
                 for (until, layer) in layers {
-                    draw(&mut pass, until);
+                    draw(&mut pass, until, area.clone());
                     self.pictures.draw(&mut pass, index, layer, screen.clone());
                 }
             }
+            if card.area.is_some() {
+                draw(&mut pass, above_text, area);
+            }
         }
-        draw(&mut pass, self.quads.len());
+        draw(&mut pass, self.quads.len(), whole);
         drop(pass);
         self.queue.submit([encoder.finish()]);
     }
@@ -473,6 +487,20 @@ pub fn filled_buffer(device: &wgpu::Device, usage: wgpu::BufferUsages, bytes: &[
     buffer.get_mapped_range_mut(..).expect("it was created mapped").copy_from_slice(bytes);
     buffer.unmap();
     buffer
+}
+
+/// The pixels of this area, across and down, that are in a target of this size.
+fn within([left, top, width, height]: [i32; 4], size: [u32; 2]) -> [Range<u32>; 2] {
+    let along = |start: i32, length: i32, most: u32| {
+        let [start, end] = [start, start.saturating_add(length)].map(|at| u32::try_from(at).unwrap_or(0).min(most));
+        start..end.max(start)
+    };
+    [along(left, width, size[0]), along(top, height, size[1])]
+}
+
+fn common(one: &Range<u32>, other: &Range<u32>) -> Range<u32> {
+    let start = one.start.max(other.start);
+    start..one.end.min(other.end).max(start)
 }
 
 /// Turns the scene into rectangles, and returns where the pictures of each card go among them.
@@ -703,7 +731,7 @@ mod tests {
 
     fn card(frame: &Frame) -> Card<'_> {
         let cursor = CursorLook::Hidden;
-        Card { pane: 1, behind: &[], frame, cursor, composing: "", link: None, origin: [0, 0] }
+        Card { pane: 1, behind: &[], frame, cursor, composing: "", link: None, origin: [0, 0], area: None }
     }
 
     fn alone<'a>(card: &'a Card<'a>) -> Scene<'a> {
@@ -1218,5 +1246,44 @@ mod tests {
         }
         let at = |x: usize, y: usize| all[(y * SIZE[0] as usize + x) * 4..][..3].to_vec();
         assert_eq!([at(5, 5), at(605, 5), at(600, 450)], [[12, 14, 30], [40, 0, 0], [200, 100, 50]]);
+    }
+
+    /// As one has for a moment when it gets less room, and for as long as another window shows it.
+    #[test]
+    fn a_frame_of_another_size_stays_inside_of_its_border_with_its_pictures() {
+        const SIZE: [u32; 2] = [1200, 900];
+        let mut painter = shot::painter(26.0).expect("a GPU, or something that acts as one");
+        let [width, height] = painter.glyphs.metrics().cell.map(u32::from);
+        let frame = busy_frame(width, height);
+        for pictures in [true, false] {
+            let plain = frame.without_pictures();
+            let frame = if pictures { &frame } else { &plain };
+            let wide = Card { origin: [60, 60], ..card(frame) };
+            let small = [40, 40, 100, 90];
+            let background = frame.background;
+            let mut shot =
+                |card: &[Card<'_>]| painter.shot(SIZE, Scene { background, cards: card }, [&[]; 2]).expect("a picture");
+            let (all, cut) = (shot(&[wide]), shot(&[Card { area: Some(small), ..wide }]));
+            let (mut inside, mut outside) = (0, 0);
+            for (index, (one, other)) in all.chunks(4).zip(cut.chunks(4)).enumerate() {
+                let [x, y] = [index % SIZE[0] as usize, index / SIZE[0] as usize];
+                if (40..140).contains(&x) && (40..130).contains(&y) {
+                    assert_eq!(one, other, "{x} {y}");
+                    inside += usize::from(one[..3] != background);
+                } else {
+                    assert_eq!(other[..3], background, "{x} {y}");
+                    outside += usize::from(one[..3] != background);
+                }
+            }
+            assert!(inside > 0 && outside > 0, "there was something to cut: {inside} {outside}");
+        }
+    }
+
+    #[test]
+    fn an_area_out_of_the_target_has_no_pixel_of_it() {
+        assert_eq!(within([10, 20, 30, 40], [100, 100]), [10..40, 20..60]);
+        assert_eq!(within([-10, 90, 30, 40], [100, 100]), [0..20, 90..100]);
+        assert_eq!(within([200, 5, 10, -3], [100, 100]), [100..100, 5..5]);
+        assert_eq!([common(&(0..5), &(3..9)), common(&(0..2), &(3..9))], [3..5, 3..3]);
     }
 }

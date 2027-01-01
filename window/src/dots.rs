@@ -54,9 +54,12 @@ impl Look {
         Self { scale, labels: Labels::cut(FONT_SIZE * scale, Cut::Medium) }
     }
 
-    /// Those of a terminal with this border.
-    pub fn marks(&mut self, [left, top, width, _]: [i32; 4], said: Said) -> Vec<Mark> {
+    /// Those of a terminal with this border. None if there's no room for them.
+    pub fn marks(&mut self, [left, top, width, height]: [i32; 4], said: Said) -> Vec<Mark> {
         let long = |length: f32| i32::from(whole(length * self.scale));
+        if width < 4 * i32::from(STEP * step(self.scale)) || height < 2 * long(DROP) + long(f32::from(DOT)) {
+            return vec![];
+        }
         let middle = left + width / 2;
         let at = [middle, top + long(DROP)].map(|at| i16::try_from(at).unwrap_or(i16::MAX));
         let mut marks = dots(at, self.scale, color(said.calls, REST)).to_vec();

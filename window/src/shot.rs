@@ -49,7 +49,7 @@ pub fn take(options: &Options, path: &Path) -> Outcome<()> {
     }
     let frame = view.frame();
     let (pane, cursor) = (view.pane.number, CursorLook::Active);
-    let card = Card { pane, behind: &[], frame: &frame, cursor, composing: "", link: None, origin };
+    let card = Card { pane, behind: &[], frame: &frame, cursor, composing: "", link: None, origin, area: None };
     let scene = Scene { background: frame.background, cards: &[card] };
     let pixels = painter.shot([width, height], scene, [&[]; 2])?;
     drop(frame);

@@ -59,7 +59,13 @@ impl Look {
         let line = border(self.scale);
         let radius = i32::from(self.ring.size[0] / 2);
         if width < 2 * radius || height < 2 * radius {
-            return vec![]; // the window is too small for one
+            // There's no room for the corners.
+            let [across, down] = [[width, line], [line, height]];
+            let corners = [([left, top], across), ([left, top + height - line], across)];
+            let sides = [([left, top], down), ([left + width - line, top], down)];
+            let fits = width >= 2 * line && height >= 2 * line;
+            let lines = corners.into_iter().chain(sides).filter(|_| fits);
+            return lines.map(|([x, y], [width, height])| solid([x, y, width, height], color)).collect();
         }
         let mark = |[x, y]: [i32; 2], [width, height]: [i32; 2], image| Mark {
             at: [x, y].map(|at| i16::try_from(at).unwrap_or(i16::MAX)),
@@ -154,10 +160,18 @@ mod tests {
     }
 
     #[test]
-    fn a_window_with_no_room_has_no_border() {
+    fn with_no_room_for_its_corners_a_border_has_none_and_with_hardly_any_room_there_is_no_border() {
         let look = Look::new(2.0);
-        for area in [[0; 4], [16, 16, 20, 400], [16, 16, 400, 10], [16, 16, -5, -5]] {
+        for area in [[0; 4], [16, 16, 3, 400], [16, 16, -5, -5]] {
             assert_eq!(look.border(area, [0; 3]), []);
+        }
+        for area in [[16, 16, 20, 400], [16, 16, 400, 10]] {
+            let marks = look.border(area, [0; 3]);
+            let edge = |axis: usize| {
+                let ends = marks.iter().map(|mark| i32::from(mark.at[axis]) + i32::from(mark.size[axis]));
+                [marks.iter().map(|mark| i32::from(mark.at[axis])).min().unwrap(), ends.max().unwrap()]
+            };
+            assert_eq!([edge(0), edge(1)], [0, 1].map(|axis| [area[axis], area[axis] + area[2 + axis]]));
         }
     }
 }
