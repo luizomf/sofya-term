@@ -652,7 +652,8 @@ impl Follower {
                     // None once the machine was dropped.
                     let (changed, answers) = self.change(slot, take)?;
                     self.far.save(changed);
-                    if was_unsure || !(news.windows.is_empty() && news.gone.is_empty()) {
+                    let says = !news.windows.is_empty() || !news.gone.is_empty() || news.splits.is_some();
+                    if was_unsure || says {
                         (self.far.tell)(Told::Listed);
                     }
                     for answer in answers.into_iter().filter(|answer| answer.id != NOBODY) {

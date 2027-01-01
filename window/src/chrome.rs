@@ -88,6 +88,16 @@ enum Dragged {
     Window(u64, f64),
 }
 
+/// What is over a terminal.
+#[derive(Debug, Default)]
+struct Over {
+    pane: u32,
+    /// Why there's nothing to type in.
+    notice: Option<String>,
+    progress: Option<Progress>,
+    scrolled: Scrolled,
+}
+
 /// The size of the window, its scale, and whether the handle shows.
 type Pose = (PhysicalSize<u32>, f32, bool);
 
@@ -109,14 +119,12 @@ pub struct Chrome {
     panel: Option<([i32; 4], bool)>,
     /// How much of the width only the panel has.
     aside: u32,
-    /// Why there's nothing to type in.
-    notice: Option<String>,
+    /// One for each terminal that shows, in no order.
+    over: Vec<Over>,
     wanted: Wanted,
-    progress: Option<Progress>,
-    scrolled: Scrolled,
     search: Option<Shown>,
-    /// The address of the link under the mouse, and whether it shows at the top.
-    address: Option<(address::Shown, bool)>,
+    /// The address of the link under the mouse, whether it shows at the top, and the pane where it is.
+    address: Option<(address::Shown, bool, u32)>,
     look: Option<Look>,
     block_look: Option<block::Look>,
     /// Made for the font and the size of the terminal, when it's first needed.
@@ -154,10 +162,8 @@ impl Chrome {
             waits: false,
             panel: None,
             aside: 0,
-            notice: None,
+            over: vec![],
             wanted: Wanted::Shown,
-            progress: None,
-            scrolled: Scrolled::default(),
             search: None,
             address: None,
             look: None,
@@ -243,6 +249,7 @@ impl Chrome {
         }
         if layout != self.layout {
             self.layout = layout;
+            self.over.retain(|over| self.layout.places().any(|place| place.pane == over.pane));
             self.drawn = None;
         }
     }
@@ -281,34 +288,54 @@ impl Chrome {
         }
     }
 
-    pub fn show_notice(&mut self, notice: Option<String>) {
-        if notice != self.notice {
-            self.notice = notice;
+    fn over(&mut self, pane: u32) -> &mut Over {
+        let at = self.over.iter().position(|over| over.pane == pane).unwrap_or_else(|| {
+            self.over.push(Over { pane, ..Over::default() });
+            self.over.len() - 1
+        });
+        &mut self.over[at]
+    }
+
+    /// What is behind a terminal whose background isn't that of the window.
+    pub fn behind(&mut self, place: &Place, color: Rgb) -> Vec<Mark> {
+        place.block.map_or_default(|area| self.block_look().fill(area, color))
+    }
+
+    fn block_look(&mut self) -> &block::Look {
+        let scale = self.scale();
+        let look = self.block_look.take().filter(|look| look.scale.total_cmp(&scale).is_eq());
+        self.block_look.insert(look.unwrap_or_else(|| block::Look::new(scale)))
+    }
+
+    pub fn show_notice(&mut self, pane: u32, notice: Option<String>) {
+        let over = self.over(pane);
+        if notice != over.notice {
+            over.notice = notice;
             self.drawn = None;
             self.window.request_redraw();
         }
     }
 
-    pub fn show_progress(&mut self, progress: Option<Progress>) {
-        if progress != self.progress {
-            self.progress = progress;
+    pub fn show_progress(&mut self, pane: u32, progress: Option<Progress>) {
+        let over = self.over(pane);
+        if progress != over.progress {
+            over.progress = progress;
             self.drawn = None; // the caller paints
         }
     }
 
     /// At the end of the output each new line changes `above`, but there's nothing to draw.
-    pub fn show_scrolled(&mut self, scrolled: Scrolled) {
-        let before = self.thumb();
-        self.scrolled = scrolled;
-        if self.thumb() != before {
+    pub fn show_scrolled(&mut self, pane: u32, scrolled: Scrolled) {
+        let before = mem::replace(&mut self.over(pane).scrolled, scrolled);
+        if self.thumb(pane, scrolled) != self.thumb(pane, before) {
             self.drawn = None; // the caller paints
         }
     }
 
-    fn thumb(&self) -> Option<Mark> {
-        let &Place { inside: [left, _, width, _], origin: [_, top], grid, .. } = self.layout.front();
+    fn thumb(&self, pane: u32, scrolled: Scrolled) -> Option<Mark> {
+        let &Place { inside: [left, _, width, _], origin: [_, top], grid, .. } = self.layout.place(pane);
         let line = i32::from(grid.cell[1]);
-        thumb(self.scrolled, [left + width, top.into()], [grid.rows.into(), line], self.scale())
+        thumb(scrolled, [left + width, top.into()], [grid.rows.into(), line], self.scale())
     }
 
     pub fn show_search(&mut self, search: Option<Shown>) {
@@ -319,12 +346,12 @@ impl Chrome {
         }
     }
 
-    /// Shows the address of the link under the mouse, away from the mouse.
-    pub fn show_address(&mut self, address: Option<&str>) {
-        let [_, top, _, height] = self.layout.front().inside;
+    /// Shows the address of the link under the mouse, which is over this pane, away from the mouse.
+    pub fn show_address(&mut self, pane: u32, address: Option<&str>) {
+        let [_, top, _, height] = self.layout.place(pane).inside;
         let mouse = self.mouse.y * self.window.scale_factor();
         let is_under = address::is_under(mouse, top + height, self.scale());
-        let address = address.map(|address| (address::readable(address), is_under));
+        let address = address.map(|address| (address::readable(address), is_under, pane));
         if address != self.address {
             self.address = address;
             self.drawn = None;
@@ -498,30 +525,33 @@ impl Chrome {
         if self.drawn.as_ref().is_none_or(|(old, _)| *old != key) {
             let mut marks = vec![];
             let has_row = row::height(row.tabs, row.scale) > 0;
-            if has_row || self.search.is_some() || self.address.is_some() || self.notice.is_some() {
+            let has_notice = self.over.iter().any(|over| over.notice.is_some());
+            if has_row || self.search.is_some() || self.address.is_some() || has_notice {
                 let look = self.look.take().filter(|look| look.scale.total_cmp(&row.scale).is_eq());
                 let look = look.unwrap_or_else(|| Look::new(row.scale));
-                let (area, inside) = (self.search_area(), self.layout.front().inside);
+                let area = self.search_area();
                 let look = self.look.insert(look);
                 if has_row {
                     let Rows { tabs, tab, .. } = self.rows.shown();
                     marks.extend(row.marks(tabs, *tab, look));
                 }
-                if let Some(notice) = &self.notice {
-                    marks.extend(announce(notice, self.layout.middle(), row.scale, look));
+                for Over { pane, notice, .. } in &self.over {
+                    let area = self.layout.middle(self.layout.place(*pane));
+                    marks.extend(notice.iter().flat_map(|notice| announce(notice, area, row.scale, look)));
                 }
                 if let Some(search) = &self.search {
                     marks.extend(search.marks(area, row.scale, look));
                 }
-                if let Some((address, at_top)) = &self.address {
+                if let Some((address, at_top, pane)) = &self.address {
+                    let inside = self.layout.place(*pane).inside;
                     marks.extend(address::marks(address, inside, *at_top, row.scale, look));
                 }
             }
-            for place in self.layout.places() {
+            let layout = self.layout.clone();
+            for place in layout.places() {
                 let Some(area) = place.block else { continue };
-                let look = self.block_look.take().filter(|look| look.scale.total_cmp(&row.scale).is_eq());
-                let look = self.block_look.insert(look.unwrap_or_else(|| block::Look::new(row.scale)));
-                marks.extend(look.border(area, block::edge(self.lit && place.pane == self.layout.front().pane)));
+                let edge = block::edge(self.lit && place.pane == layout.front().pane);
+                marks.extend(self.block_look().border(area, edge));
             }
             // It takes a moment to make, and a plain terminal doesn't need it before the first Control B.
             if (self.has_strip() || self.waits) && self.font_size > 0.0 {
@@ -530,8 +560,11 @@ impl Chrome {
                 marks.extend(self.strip().marks(self.rows.shown(), self.waits, &mut look));
                 self.strip_look = Some(look);
             }
-            marks.extend(self.progress.map(|progress| line(progress, self.layout.top(row.scale), row.scale)));
-            marks.extend(self.thumb());
+            for over in &self.over {
+                let top = self.layout.place(over.pane).top(row.scale);
+                marks.extend(over.progress.map(|progress| line(progress, top, row.scale)));
+                marks.extend(self.thumb(over.pane, over.scrolled));
+            }
             // Without the row, nobody would see the bell of a tab.
             let calls = self.wanted == Wanted::Hidden
                 && self.rows.shown().tabs.iter().any(|tab| tab.state.is_some_and(signs::State::calls));

@@ -5,7 +5,7 @@
 use std::collections::HashSet;
 
 pub use sofya_panes::back::{NO_SESSION, NO_WINDOW, before, last_awake};
-use sofya_panes::{Pane, back::after, entry};
+use sofya_panes::{Pane, Windows, back::after};
 
 use crate::{far::machine_of, saved::Spot};
 
@@ -20,19 +20,24 @@ pub fn after_sleep(panes: &[Pane], slept: &Pane, awake: impl Fn(u32) -> bool) ->
 }
 
 /// After the last pane of a session ended. If none is awake, goes back to the session before this one, asleep.
+///
+/// It only goes to panes that are `near`.
 pub fn after_end<'a>(
-    panes: &'a [Pane],
+    windows: &Windows<'a>,
+    near: impl Fn(&Pane) -> bool,
     before: Option<&Spot>,
     taken: &HashSet<String>,
     awake: impl Fn(u32) -> bool,
 ) -> Option<&'a Pane> {
-    let free = |pane: &Pane| !taken.contains(&pane.session);
-    last_awake(panes, free, &awake)
-        .or_else(|| entry(panes, &before?.find(panes)?.session, awake).filter(|pane| free(pane)))
+    let free = |pane: &Pane| near(pane) && !taken.contains(&pane.session);
+    let before = || windows.entry(&before?.find(windows)?.session, &awake).filter(|pane| free(pane));
+    last_awake(windows.panes(), free, &awake).or_else(before)
 }
 
 #[cfg(test)]
 mod tests {
+    use sofya_panes::Splits;
+
     use super::*;
 
     /// Numbered from 1, each with its session and its last use.
@@ -78,10 +83,12 @@ mod tests {
     #[test]
     fn a_session_that_ended_leaves_its_tab_to_one_that_no_tab_has() {
         let panes = panes();
+        let windows = Windows::of(&panes, &Splits::default());
         let next = |others: &[&str], awake: &[u32], before: Option<(&str, u32)>| {
             let before =
                 before.map(|(session, pane)| Spot { session: session.into(), pane, plain: false, left: false });
-            after_end(&panes, before.as_ref(), &taken(others), |pane| awake.contains(&pane)).map(|pane| pane.number)
+            after_end(&windows, |_| true, before.as_ref(), &taken(others), |pane| awake.contains(&pane))
+                .map(|pane| pane.number)
         };
         assert_eq!(next(&["a"], &[1, 2, 3, 5], None), Some(3));
         assert_eq!(next(&["a", "b"], &[2, 3], None), None, "they all have a tab");

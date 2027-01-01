@@ -31,8 +31,10 @@ use crate::calls::Sign;
 #[expect(clippy::struct_excessive_bools, reason = "each tells of something else")]
 pub struct Entry {
     pub pane: u32,
-    /// In its session, from 1. It's 0 for the only pane of a session with no name, and isn't shown.
+    /// That of its window in the session, from 1. It's 0 in a session with no name, and isn't shown.
     pub number: usize,
+    /// What a command calls it, as `home:1`. On another machine that's without the machine.
+    pub address: String,
     pub name: String,
     /// Empty if it would say nothing new.
     pub title: String,

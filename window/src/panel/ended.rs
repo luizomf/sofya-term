@@ -154,7 +154,7 @@ fn the_menu_does_nothing_once_its_window_has_left_the_list() {
         stage.open([false, true]);
         point_to_menu_of(&mut stage, 5);
         stage.panes.retain(|pane| pane.number != 5);
-        stage.panel.take(stage.panes.clone(), &stage.tabs, &stage.list, |_, _| ());
+        stage.panel.take(stage.panes.clone().into(), &stage.tabs, &stage.list, |_, _| ());
         stage.panel.follow(&stage.tabs, 3, &HashMap::new());
         assert!(!choices(&stage).is_empty() && cursor(&stage) != Some(Item::Window(5)));
         (0..downs).for_each(|_| drop(named(&mut stage, NamedKey::ArrowDown)));
@@ -170,7 +170,7 @@ fn the_menu_ends_no_more_windows_of_a_session_than_it_says() {
     point_to_menu_of(&mut stage, 5);
     let joined = sofya_panes::Pane { number: 7, order: 7, ..stage.panes[4].clone() };
     stage.panes.push(joined);
-    stage.panel.take(stage.panes.clone(), &stage.tabs, &stage.list, |_, _| ());
+    stage.panel.take(stage.panes.clone().into(), &stage.tabs, &stage.list, |_, _| ());
     stage.panel.follow(&stage.tabs, 3, &HashMap::new());
     (0..4).for_each(|_| drop(named(&mut stage, NamedKey::ArrowDown)));
     let ending = Ending::new("garden-01".into(), true, vec![4, 5, 6], Fate::End);

@@ -14,8 +14,9 @@ mod panel;
 mod pasting;
 mod selected;
 mod sending;
+mod splits;
 
-pub use pasting::{Found, Place, Use};
+pub use pasting::{Found, Spot, Use};
 use std::{
     collections::HashMap,
     fs::File,
@@ -24,12 +25,12 @@ use std::{
     ops::RangeInclusive,
     path::Path,
     slice,
-    sync::Arc,
+    sync::{Arc, MutexGuard},
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 use calls::{is_act, is_by_hand};
-use sofya_panes::{Pane, Shape};
+use sofya_panes::Shape;
 use sofya_wire::{Act, Button, Frame, Notice, Pointer, Request, Scrolled, Size};
 use winit::{
     dpi::{LogicalSize, PhysicalPosition, PhysicalSize},
@@ -49,8 +50,9 @@ use crate::{
     coming::{Coming, Ended},
     create, far,
     glide::Glide,
+    group::Group,
     keys::{self, Shortcut, Side},
-    layout::{Given, Layout},
+    layout::{Layout, Place},
     link::News,
     memory,
     naming::{Fared, Naming},
@@ -65,7 +67,7 @@ use crate::{
     sending::Sendings,
     sessions::{SpawnRequest, add_window, host},
     settings,
-    shells::Shells,
+    shells::{Listed, Shells},
     signs,
     still::{Rows, Target},
     system::{self, Canvas, FORMAT, Fate, Piece},
@@ -94,6 +96,8 @@ const ENTRY: Duration = Duration::from_secs(1);
 const ENTRIES: u32 = 20;
 /// How much of its colors a screen keeps while another window has it.
 const FADED: f32 = 0.45;
+/// A click that brings the window to the front comes right after the keyboard does.
+const SAME: Duration = Duration::from_millis(100);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Focus {
@@ -151,6 +155,8 @@ pub struct TerminalWindow {
     modifiers: ModifiersState,
     option: Side,
     focus: Focus,
+    /// When it got the keyboard.
+    came: Instant,
     hidden: bool,
     /// When to paint the next step of a sign that turns.
     turns: Option<Instant>,
@@ -179,7 +185,12 @@ pub struct TerminalWindow {
     /// What the wheel moved so far, in columns and lines, short of a whole one.
     wheel: [f32; 2],
     glide: Glide,
+    /// Where the mouse is in the window, in pixels.
+    mouse: [f64; 2],
+    /// The pane under the mouse, or the last one that was, and where the mouse is in it.
+    under: u32,
     pointer: [i32; 2],
+    /// The buttons that went down in that pane, which has the mouse until they're up.
     held: Vec<Button>,
     /// The address under the mouse, while Command is down.
     address: Option<sofya_wire::Link>,
@@ -270,6 +281,7 @@ impl TerminalWindow {
             modifiers: ModifiersState::empty(),
             option: Side::Left,
             focus: if focused { Focus::Here } else { Focus::New },
+            came: now,
             hidden: false,
             turns: None,
             area: None,
@@ -287,6 +299,8 @@ impl TerminalWindow {
             pace: None,
             wheel: [0.0; 2],
             glide: Glide::default(),
+            mouse: [0.0; 2],
+            under: 0,
             pointer: [0; 2],
             held: vec![],
             address: None,
@@ -353,7 +367,11 @@ impl TerminalWindow {
 
     fn clear_bell(&mut self) {
         let focused = self.is_focused();
-        let rang = focused && mem::take(&mut self.view_mut().rang);
+        let shown = self.shown();
+        let mut rang = false;
+        for pane in shown.into_iter().filter(|_| focused) {
+            rang |= self.view_of(pane).is_some_and(|view| mem::take(&mut view.rang));
+        }
         if rang || self.told.contains_key(&self.view().pane.number) {
             self.name(false);
         }
@@ -461,10 +479,12 @@ impl TerminalWindow {
         }
     }
 
-    fn show_view(&mut self, index: usize) {
-        if index != self.tab().front {
+    /// Goes to this window of the session, from 0, and there to the pane where its user was last.
+    fn show_window(&mut self, index: usize) {
+        let Some(pane) = self.tab().groups.get(index).map(Group::front) else { return };
+        if index != self.tab().place() {
             self.let_go();
-            self.tabs[self.current].front = index;
+            self.tabs[self.current].turn_to_pane(pane);
             self.enter(true);
         }
     }
@@ -480,9 +500,17 @@ impl TerminalWindow {
 
     pub fn go_to(&mut self, pane: u32) -> bool {
         let Some(tab) = self.tabs.iter().position(|tab| tab.has(pane)) else { return false };
+        if !self.tabs[tab].group().has(pane) {
+            if tab == self.current {
+                self.let_go();
+            }
+            self.tabs[tab].turn_to_pane(pane);
+            if tab == self.current {
+                self.enter(true);
+            }
+        }
         self.show(tab);
-        let view = self.tab().views.iter().position(|view| view.pane.number == pane);
-        self.show_view(view.unwrap_or(0));
+        self.move_to(pane, true);
         true
     }
 
@@ -495,40 +523,42 @@ impl TerminalWindow {
         self.stale = true;
     }
 
-    /// Has what is in front lose the keyboard and the mouse, as if the window had.
+    /// Shows the window in front no more.
     fn let_go(&mut self) {
+        self.note_leaving();
+        self.leave_pane();
+        self.tabs[self.current].group_mut().views.iter_mut().for_each(View::detach);
+    }
+
+    /// Has the pane in front lose the keyboard and the mouse, as if the window had.
+    fn leave_pane(&mut self) {
         self.glide.stop();
         self.coming.leave();
         self.leave_bar();
         for button in mem::take(&mut self.held) {
             self.point(Act::Release(button));
         }
-        self.note_leaving();
         if self.is_focused() {
             self.send(&Request::Focus(false));
         }
-        self.view_mut().detach();
         self.naming = None;
     }
 
-    /// Starts to show a window of a session. If it sleeps, `wakes` tells whether the user went there, or only got here
-    /// because another one ended: then it goes on sleeping, and isn't taken from another terminal either.
+    /// Starts to show a window of a session. If shells of it sleep, `wakes` tells whether the user went there, or only
+    /// got here because another one ended: then they go on sleeping, and aren't taken from another terminal either.
     fn enter(&mut self, wakes: bool) {
-        // One of another machine has no connection until it shows, even when it's awake.
-        let wakes = wakes || self.view().host().is_some() && self.view().is_awake();
+        self.enter_and_wake(|_| wakes);
+    }
+
+    /// The same, with an answer for each pane.
+    fn enter_and_wake(&mut self, wakes: impl Fn(u32) -> bool) {
         self.held.clear();
         self.name(true); // the row of tabs may have another height, and leave another room
         self.fit();
-        if wakes {
-            let (list, tell) = (self.list.clone(), teller(&self.proxy));
-            self.view_mut().wake(&list, move |id, news| tell(AppEvent::Link(id, news)));
+        for pane in self.shown() {
+            self.show_pane(pane, wakes(pane));
         }
-        let pane = self.view().pane.number;
-        if !wakes && self.view().is_elsewhere() && !self.list.is_free(pane) {
-            self.view_mut().lose();
-        } else {
-            self.begin_to_show();
-        }
+        self.wait_for_answers();
         self.wheel = [0.0; 2];
         self.last_key = Instant::now(); // shows the cursor at once
         self.touched = self.last_key;
@@ -538,46 +568,37 @@ impl TerminalWindow {
         self.name(true);
     }
 
-    /// Asks the server to show the pane in front here, if there's a connection to it.
-    fn begin_to_show(&mut self) {
-        let (list, grid, focused) = (self.list.clone(), self.layout.front().grid, self.is_focused());
-        let view = self.view_mut();
-        view.attach(grid);
-        view.learn(&list);
-        if view.is_reached() {
-            if focused {
-                view.send(&Request::Focus(true));
-            }
-            list.visit(view.pane.number);
-        }
-        view.rang &= !focused;
-        self.answer = (self.view().is_owed() || self.view().is_awaited()).then(|| Instant::now() + SILENCE);
-    }
-
-    /// Shows that the server of the pane in front doesn't answer, if it's time for that, and tries again if it couldn't
-    /// be reached.
+    /// Shows that a server doesn't answer, if it's time for that, and tries again if it couldn't be reached.
     pub fn look_for_answer(&mut self) {
         let is_time = self.answer.take_if(|answer| *answer <= Instant::now()).is_some();
         if !is_time || self.is_empty() {
             return;
         }
-        let (list, tell) = (self.list.clone(), teller(&self.proxy));
-        let view = self.view_mut();
-        if !view.is_late() {
-            // The way to that machine may have been lost before this was asked for.
-            if view.is_awaited()
-                && let Err(error) = view.find(&list, move |id, news| tell(AppEvent::Link(id, news)))
-            {
-                eprintln!("%{} can't be heard: {error}", view.pane.number);
+        let (mut was_late, mut waits) = (false, false);
+        for pane in self.shown() {
+            let (list, tell) = (self.list.clone(), teller(&self.proxy));
+            let Some(view) = self.view_of(pane) else { continue };
+            if !view.is_late() {
+                // The way to that machine may have been lost before this was asked for.
+                if view.is_awaited()
+                    && let Err(error) = view.find(&list, move |id, news| tell(AppEvent::Link(id, news)))
+                {
+                    eprintln!("%{pane} can't be heard: {error}");
+                }
+                continue;
             }
-            return self.follow();
+            let found = view.find(&list, move |id, news| tell(AppEvent::Link(id, news)));
+            if let Err(error) = found.or_else(|error| if view.is_late() { Ok(()) } else { Err(error) }) {
+                view.end(Some(one_line(&error.to_string())));
+            }
+            self.begin_to_show(pane);
+            was_late = true;
+            waits |= self.is_waited_for(pane);
         }
-        let found = view.find(&list, move |id, news| tell(AppEvent::Link(id, news)));
-        if let Err(error) = found.or_else(|error| if view.is_late() { Ok(()) } else { Err(error) }) {
-            view.end(Some(one_line(&error.to_string())));
+        self.answer = waits.then(|| Instant::now() + SILENCE);
+        if was_late {
+            self.name(false);
         }
-        self.begin_to_show();
-        self.name(false);
         self.follow();
     }
 
@@ -589,18 +610,15 @@ impl TerminalWindow {
         self.window.set_title(&if self.view().rang { format!("{title} (rang)") } else { title });
         let named = Some(self.tab()).filter(|tab| !tab.is_plain());
         let state = |view: &View| self.told.get(&view.pane.number)?.sign?.state(view.is_awake());
-        let marked = |target: Target, views: &[View]| Target {
-            state: views.iter().filter_map(state).max().max(target.state),
-            ..target
-        };
-        let tab = |tab: &Tab| marked(tab.target(&self.host, is_told(tab)), &tab.views);
-        let window = |view: &View| marked(view.target(), slice::from_ref(view));
+        let marked = |target: Target, state: Option<signs::State>| Target { state: state.max(target.state), ..target };
+        let tab = |tab: &Tab| marked(tab.target(&self.host, is_told(tab)), tab.views().filter_map(state).max());
+        let window = |group: &Group| marked(group.target(), group.views.iter().filter_map(state).max());
         let rows = Rows {
             tabs: self.tabs.iter().map(tab).collect(),
             tab: self.tab().id,
             session: named.map_or_default(|tab| far::name(&tab.session).into()),
-            windows: named.map_or_default(|tab| tab.views.iter().map(window).collect()),
-            window: self.view().pane.number.into(),
+            windows: named.map_or_default(|tab| tab.groups.iter().map(window).collect()),
+            window: self.tab().group().target().id,
         };
         if self.chrome.name(rows, asked) {
             self.fit();
@@ -617,37 +635,45 @@ impl TerminalWindow {
 
     /// Follows the list: windows that began or ended, and new names. Panes whose shell ended go. A tab with none left
     /// shows what `back` returns, or goes too.
-    pub fn sync(&mut self, panes: &[Pane], asked: bool, mut back: impl FnMut(&Tab) -> Option<SavedTab>) {
+    pub fn sync(&mut self, listed: &Listed, asked: bool, mut back: impl FnMut(&Tab) -> Option<SavedTab>) {
         let front = self.tabs.get(self.current).map(|tab| tab.id);
+        let shape = self.tabs.get(self.current).map(|tab| tab.group().shown());
         let saved = self.saved();
         let mut stays = true;
         for tab in &mut self.tabs {
-            let same = tab.follow(panes, |pane| !self.list.is_gone(pane));
-            if tab.views.is_empty()
-                && let Some(other) = back(tab).and_then(|other| Tab::new(&other, panes))
+            let same = tab.follow(listed, |pane| !self.list.is_gone(pane));
+            if tab.groups.is_empty()
+                && let Some(other) = back(tab).and_then(|other| Tab::new(&other, &listed.windows()))
             {
                 tab.turn_to(other);
             }
             tab.listen(&self.list, teller(&self.proxy));
             stays &= same || Some(tab.id) != front;
         }
-        let before = self.tabs[..self.current.min(self.tabs.len())].iter().filter(|tab| tab.views.is_empty()).count();
-        self.tabs.retain(|tab| !tab.views.is_empty());
+        let before = self.tabs[..self.current.min(self.tabs.len())].iter().filter(|tab| tab.groups.is_empty()).count();
+        self.tabs.retain(|tab| !tab.groups.is_empty());
         self.current = (self.current - before).min(self.tabs.len().saturating_sub(1));
         self.stale |= self.saved() != saved;
         if self.tabs.is_empty() {
             return;
         }
         self.follow_sendings(); // the pane of one may be gone
-        self.list_in_panel(panes);
-        if stays && front == Some(self.tab().id) && self.view().is_back() {
-            self.enter(true);
-        } else if stays && front == Some(self.tab().id) {
-            self.name(asked);
-            self.follow(); // the notice over the pane may be another one
-        } else {
+        self.list_in_panel(listed);
+        let before = shape.as_ref().map_or_default(Shape::panes);
+        self.leave_hidden(&before);
+        if !stays || front != Some(self.tab().id) {
             self.naming = None;
             self.enter(false);
+        } else if self.view().is_back() {
+            let back: Vec<_> = self.tab().views().filter(|view| view.is_back()).map(|view| view.pane.number).collect();
+            self.enter_and_wake(|pane| back.contains(&pane));
+        } else {
+            self.name(asked);
+            if shape.is_some_and(|shape| shape != self.tab().group().shown()) {
+                self.fit();
+            }
+            self.show_new(&before);
+            self.follow(); // the notice over the pane may be another one
         }
     }
 
@@ -665,7 +691,7 @@ impl TerminalWindow {
     }
 
     /// Puts the pane in front to sleep, or ends it, after a question if something runs there. One that ended goes with
-    /// the next `sync`. True if it sleeps.
+    /// the next `sync`. True if all of its window sleeps now.
     pub fn end_window(&mut self, fate: quit::Fate) -> Outcome<bool> {
         let pane = self.view().pane.number;
         let tell = teller(&self.proxy);
@@ -675,24 +701,24 @@ impl TerminalWindow {
             self.view_mut().end(None);
             self.enter(false);
         }
-        Ok(sleeps)
+        Ok(sleeps && !self.tab().group().views.iter().any(View::is_awake))
     }
 
     fn catch_up(&mut self) {
         match self.list.read() {
             // With nothing left here, the app follows the list instead, and removes the window too.
-            Ok(panes) if panes.iter().any(|pane| self.tabs.iter().any(|tab| tab.has(pane.number))) => {
-                self.sync(&panes, true, |_| None);
+            Ok(listed) if listed.panes.iter().any(|pane| self.tabs.iter().any(|tab| tab.has(pane.number))) => {
+                self.sync(&listed, true, |_| None);
             }
             Ok(_) => {}
             Err(error) => eprintln!("the list can't be read: {error}"),
         }
     }
 
-    /// Has the pane in front change places with this one of its session.
+    /// Has the window in front change places with this one of its session.
     fn swap(&mut self, other: Option<usize>) {
-        let Some(other) = other.and_then(|index| self.tab().views.get(index)) else { return };
-        let moved = self.list.swap(self.view().pane.number, other.pane.number);
+        let Some(other) = other.and_then(|index| self.tab().groups.get(index)) else { return };
+        let moved = self.list.swap(self.view().pane.number, other.front());
         self.show_order(moved);
     }
 
@@ -708,7 +734,7 @@ impl TerminalWindow {
     /// Closes the tab in front, whose shells go on, and returns what brings it back.
     pub fn close(&mut self, next: Option<u32>) -> Closed {
         let window = SavedWindow { front: 0, tabs: vec![self.tab().closed(&self.list)], ..self.saved() };
-        let left = self.tabs[..self.current].iter().flat_map(|tab| &tab.views).map(|view| view.pane.number).collect();
+        let left = self.tabs[..self.current].iter().flat_map(Tab::views).map(|view| view.pane.number).collect();
         self.let_go();
         self.tabs.remove(self.current);
         self.stale = true;
@@ -775,18 +801,19 @@ impl TerminalWindow {
 
     /// Takes what came over this connection. Returns it if no pane here has that connection.
     pub fn hear(&mut self, link: u64, news: News) -> Option<News> {
-        let find = |tab: &Tab| tab.views.iter().position(|view| view.hears(link));
-        let found = self.tabs.iter().enumerate().find_map(|(index, tab)| Some([index, find(tab)?]));
-        let Some(at @ [tab, index]) = found else {
+        let find = |tab: &Tab| tab.views().find(|view| view.hears(link)).map(|view| view.pane.number);
+        let found = self.tabs.iter().enumerate().find_map(|(index, tab)| Some((index, find(tab)?)));
+        let Some((tab, pane)) = found else {
             let left = self.panel.hear(link, news);
             if left.is_none() {
                 self.tell_panel(false);
             }
             return left;
         };
-        let shows = tab == self.current && index == self.tab().front;
+        let shows = tab == self.current && self.tab().group().shows(pane);
+        let in_front = shows && pane == self.view().pane.number;
         let here = shows && self.is_focused();
-        let view = &mut self.tabs[tab].views[index];
+        let view = self.tabs[tab].views_mut().find(|view| view.pane.number == pane)?;
         // The second only comes to who asked.
         view.hears |= matches!(news, News::NewFrame | News::Found(_));
         match news {
@@ -831,9 +858,9 @@ impl TerminalWindow {
                 }
                 self.name(false);
             }
-            News::Notice(notice) if !here => self.pass_on(at, &notice),
+            News::Notice(notice) if !here => self.pass_on(tab, pane, &notice),
             // The user went on typing, and the question would take those keys, where an Enter means yes.
-            News::Risky(_) if !shows || !view.was_pasted_since(self.acted) || system::is_asking() => {
+            News::Risky(_) if !in_front || !view.was_pasted_since(self.acted) || system::is_asking() => {
                 let why =
                     "each line would have run as a command, and you went on before Sofya could ask: paste it again";
                 self.notices.push(notice::aside("Nothing was pasted", why));
@@ -845,43 +872,46 @@ impl TerminalWindow {
                 }
             }
             News::Allowed(text) => view.paste_anyway(text),
-            News::Selected(text) if shows => self.take_selected(&text),
-            News::Found(link) if view.hears_of_link() && shows => self.point_out(link),
+            News::Selected(text) if in_front => self.take_selected(&text),
+            News::Found(link) if view.hears_of_link() && shows && pane == self.under => self.point_out(link),
             // When this window didn't ask for the text, a program copied it.
             News::Copied(text) => {
                 let asked = view.owes_selected.take();
-                if (asked.is_none() || output::waits(asked, shows)) && !system::copy(&text) {
+                if (asked.is_none() || output::waits(asked, in_front)) && !system::copy(&text) {
                     eprintln!("the clipboard didn't take what was copied");
                 }
             }
             News::Output(output) => {
                 let since = view.owes_output.take();
-                self.take_output(&output, since, shows);
+                self.take_output(&output, since, in_front);
             }
             // The last one is for the app.
             News::Bell | News::Notice(_) | News::Selected(_) | News::Found(_) | News::Asks { .. } => {}
         }
         // The screen may arrive before the news that an ssh is in front.
-        let view = &mut self.tabs[tab].views[index];
-        if let Some(missing) = view.misses_sofya() {
-            teller(&self.proxy)(AppEvent::Missing(view.pane.number, missing));
+        if let Some(missing) = self.view_of(pane).and_then(View::misses_sofya) {
+            teller(&self.proxy)(AppEvent::Missing(pane, missing));
         }
         self.follow_sendings();
         None
     }
 
     /// Has the system show a notification of the program in this pane.
-    fn pass_on(&mut self, [tab, index]: [usize; 2], notice: &Notice) {
+    fn pass_on(&mut self, tab: usize, pane: u32, notice: &Notice) {
         let [title, body] = [&notice.title, &notice.body].map(|text| one_line(text));
         let what = format!("{title}\n{body}");
         let is_plain = self.tabs[tab].is_plain();
-        let Tab { session, views, .. } = &mut self.tabs[tab];
-        let view = &mut views[index];
+        let Some(view) = self.tabs[tab].views_mut().find(|view| view.pane.number == pane) else { return };
         if self.focus == Focus::New || !view.limiter.may_say(&what, Instant::now()) {
             return;
         }
-        let address = || far::address(session, index + 1, view.host());
-        let place = if is_plain { view.place() } else { format!("{} · {}", address(), view.label()) };
+        // Only the list knows its place, and another app may have changed that.
+        let listed = || self.list.read().unwrap_or_default();
+        let place = if is_plain {
+            view.place()
+        } else {
+            format!("{} · {}", far::address(&listed().windows(), &view.pane, view.host()), view.label())
+        };
         let own = view.own_title().unwrap_or(&place);
         // With no title, or the same one, the name of the pane is the title. Otherwise it's below.
         let (title, own) = if title.is_empty() || title == own { (own, "") } else { (title.as_str(), own) };
@@ -920,8 +950,9 @@ impl TerminalWindow {
             }
             Touch::Move(ref left) => self.move_after(left),
             Touch::Window(pane) => {
-                if let Ok(pane) = pane.try_into() {
-                    self.go_to(pane);
+                let is_it = |group: &Group| group.target().id == pane;
+                if let Some(index) = self.tab().groups.iter().position(is_it) {
+                    self.show_window(index);
                 }
             }
             Touch::MoveWindow { window, ref left } => {
@@ -960,6 +991,7 @@ impl TerminalWindow {
                     self.wait_for_key(false);
                 }
                 self.focus = if focused { Focus::Here } else { self.focus.lost() };
+                self.came = Instant::now();
                 self.light_up();
                 self.clear_bell();
                 self.last_key = Instant::now();
@@ -989,12 +1021,10 @@ impl TerminalWindow {
             WindowEvent::MouseWheel { delta, phase, .. } => self.scroll_by_hand(delta, phase),
             WindowEvent::CursorMoved { position: PhysicalPosition { x, y }, .. } => {
                 self.leave_rows();
-                let [left, top] = self.layout.front().origin.map(f64::from);
-                #[expect(clippy::cast_possible_truncation, reason = "a screen has a few thousand pixels")]
-                let pointer = [x - left, y - top].map(|at| at.floor() as i32);
+                self.mouse = [x, y];
                 self.window.set_cursor_visible(true);
                 // winit also sends this with each click, without a move.
-                if mem::replace(&mut self.pointer, pointer) != pointer {
+                if self.aim() {
                     self.point(Act::Move);
                 }
                 self.seek_address();
@@ -1101,7 +1131,7 @@ impl TerminalWindow {
             }
         } else if self.view().notice().is_some() || self.view().may_be_back() {
             if pressed && !event.repeat && event.logical_key == Key::Named(NamedKey::Enter) {
-                self.enter(true);
+                self.bring_back();
             }
         } else if self.spent == Some(event.physical_key) && (!pressed || event.repeat) {
             self.spent = self.spent.filter(|_| pressed);
@@ -1132,18 +1162,19 @@ impl TerminalWindow {
     }
 
     fn command(&mut self, command: Command) -> Option<Wish> {
-        let Tab { views, front, .. } = self.tab();
-        let (count, front) = (views.len(), *front);
+        let (count, front) = (self.tab().groups.len(), self.tab().place());
         match command {
             Command::Open => return Some(Wish::OpenWindow),
             Command::Sleep => return Some(Wish::Sleep),
             Command::End => return Some(Wish::End),
-            Command::Go(number) if number <= count => self.show_view(number - 1),
+            Command::Go(number) if number <= count => self.show_window(number - 1),
             Command::Go(_) => {}
-            Command::Next => self.show_view((front + 1) % count),
-            Command::Previous => self.show_view(front.checked_sub(1).unwrap_or(count - 1)),
+            Command::Next => self.show_window((front + 1) % count),
+            Command::Previous => self.show_window(front.checked_sub(1).unwrap_or(count - 1)),
             Command::Last => match self.tab().last() {
-                Some(last) => self.show_view(last),
+                Some(last) => {
+                    self.go_to(last);
+                }
                 None => self.remark(back::NO_WINDOW.into()),
             },
             Command::LastSession => return Some(Wish::GoBack),
@@ -1153,6 +1184,8 @@ impl TerminalWindow {
             Command::NameWindow => self.begin_naming(false),
             Command::NameSession => self.begin_naming(true),
             Command::Panel => self.toggle_panel(),
+            Command::Toward(side) => self.move_toward(side),
+            Command::Zoom => self.zoom(),
         }
         None
     }
@@ -1234,10 +1267,10 @@ impl TerminalWindow {
         self.painter.renew_font();
         self.font_size = size.unwrap_or(self.font_size);
         self.fit();
-        let grid = self.layout.front().grid;
-        let view = self.view_mut();
-        if view.notice().is_none() {
-            view.attach(grid); // this sends the new colors
+        for (pane, grid) in self.grids() {
+            if let Some(view) = self.view_of(pane).filter(|view| view.notice().is_none()) {
+                view.attach(grid); // this sends the new colors
+            }
         }
     }
 
@@ -1326,13 +1359,14 @@ impl TerminalWindow {
     }
 
     fn follow(&mut self) {
-        let view = self.view();
-        let (progress, scrolled) = {
-            let frame = view.frame();
-            (frame.progress, if view.is_past() { Scrolled::default() } else { frame.scrolled })
-        };
-        self.chrome.show_progress(progress);
-        self.chrome.show_scrolled(scrolled);
+        for view in self.tabs[self.current].group().shown_views() {
+            let (progress, scrolled) = {
+                let frame = view.frame();
+                (frame.progress, if view.is_past() { Scrolled::default() } else { frame.scrolled })
+            };
+            self.chrome.show_progress(view.pane.number, progress);
+            self.chrome.show_scrolled(view.pane.number, scrolled);
+        }
         self.show_notice();
         self.show_bar();
         self.seek_address(); // something else may be under the mouse now
@@ -1347,12 +1381,18 @@ impl TerminalWindow {
         let notice = view.notice().or_else(|| self.sendings.note(pane)).or_else(coming).or_else(|| view.silence());
         let notice = notice.or_else(|| self.remark.as_ref().map(|(words, _)| words.clone()));
         let notice = notice.or_else(|| view.awaits.clone());
-        self.chrome.show_notice(notice);
+        self.chrome.show_notice(pane, notice);
+        for view in self.tabs[self.current].group().shown_views().filter(|view| view.pane.number != pane) {
+            let pane = view.pane.number;
+            let notice = view.notice_beside().or_else(|| self.sendings.note(pane)).or_else(|| view.silence());
+            self.chrome.show_notice(pane, notice.or_else(|| view.awaits.clone()));
+        }
     }
 
     fn point(&self, act: Act) {
         let (shift, ctrl, alt) = (self.modifiers.shift_key(), self.modifiers.control_key(), self.modifiers.alt_key());
-        self.send(&Request::Pointer(Pointer { act, at: self.pointer, shift, ctrl, alt }));
+        let pointer = Pointer { act, at: self.pointer, shift, ctrl, alt };
+        self.send_under(&Request::Pointer(pointer));
     }
 
     fn click(&mut self, state: ElementState, button: MouseButton) {
@@ -1370,11 +1410,19 @@ impl TerminalWindow {
         }
         if button == Button::Left {
             if let Some(link) = self.address.clone().filter(|_| pressed) {
-                self.open_address(&link.address);
+                self.open_address(self.under, &link.address);
                 self.opening = true;
                 return;
             }
             if mem::take(&mut self.opening) {
+                return;
+            }
+        }
+        if pressed && self.held.is_empty() && self.under != self.view().pane.number {
+            // As in Ghostty: with the left button it's only the way there, unless it also brought the window.
+            let was_here = self.is_focused() && self.came.elapsed() > SAME;
+            self.move_to(self.under, true);
+            if button == Button::Left && was_here {
                 return;
             }
         }
@@ -1396,14 +1444,14 @@ impl TerminalWindow {
         }
         let at = [0, 1].map(|axis| u16::try_from(self.pointer[axis] / i32::from(self.layout.cell[axis])));
         if let [Ok(col), Ok(row)] = at {
-            self.send(&Request::Find([col, row]));
+            self.send_under(&Request::Find([col, row]));
         }
     }
 
     fn point_out(&mut self, address: Option<sofya_wire::Link>) {
         // Command may be up again when the answer comes.
         let address = address.filter(|_| keys::points(self.modifiers));
-        self.chrome.show_address(address.as_ref().map(|link| link.address.as_str()));
+        self.chrome.show_address(self.under, address.as_ref().map(|link| link.address.as_str()));
         if address != self.address {
             self.window.set_cursor(if address.is_some() { CursorIcon::Pointer } else { CursorIcon::Text });
             self.address = address;
@@ -1415,21 +1463,14 @@ impl TerminalWindow {
         let scale = scale(&self.window);
         self.layout.cell = self.painter.set_font_size(self.font_size * scale);
         self.show_panel(); // it takes some of the width
-        let pane = self.view().pane.number;
-        self.layout = Layout::new(&Given {
-            shape: &Shape::One(pane),
-            front: pane,
-            size: self.size,
-            scale,
-            tabs: self.chrome.in_row(),
-            aside: self.panel.room(),
-            cell: self.layout.cell,
-            capital: self.painter.metrics().capital(),
-            has_strip: self.chrome.has_strip(),
-        });
+        self.layout = self.layout_of(&self.tab().group().shown());
         self.chrome.surround(self.layout.clone(), self.font_size * scale);
-        let grid = self.layout.front().grid;
-        self.view_mut().fit(grid);
+        for (pane, grid) in self.grids() {
+            if let Some(view) = self.view_of(pane) {
+                view.fit(grid);
+            }
+        }
+        self.aim();
         self.place_caret();
         self.window.request_redraw();
     }
@@ -1479,26 +1520,47 @@ impl TerminalWindow {
         }
         let started = Instant::now();
         let look = self.cursor_look();
-        let view = self.tabs[self.current].view();
-        let frame = view.frame();
-        let faded = view.is_past().then(|| fade(&frame));
-        let card = Card {
-            pane: view.pane.number,
-            behind: &[],
-            frame: faded.as_ref().unwrap_or(&frame),
-            cursor: look,
-            composing: if self.is_in_terminal() { &self.composing } else { "" },
-            link: self.address.as_ref(),
-            origin: self.layout.front().origin,
+        let composing = if self.is_in_terminal() { self.composing.as_str() } else { "" };
+        let (group, front) = (self.tabs[self.current].group(), self.view().pane.number);
+        let shown: Vec<_> = self
+            .layout
+            .places()
+            .filter_map(|place| {
+                let view = group.views.iter().find(|view| view.pane.number == place.pane)?;
+                let frame = view.frame();
+                let faded = view.is_past().then(|| fade(&frame));
+                Some((place, frame, faded))
+            })
+            .collect();
+        let several = shown.len() > 1;
+        // Between several there's the color of the theme, and a program changes only its own.
+        let of_front = || shown.first().map(|(_, frame, faded)| faded.as_ref().unwrap_or(frame).background);
+        let of_theme = || settings::now().theme.colors.background;
+        let background = of_front().filter(|_| !several).unwrap_or_else(of_theme);
+        let of = |faded: &Option<Frame>, frame: &Frame| faded.as_ref().map_or(frame.background, |it| it.background);
+        let differs = |(place, frame, faded): &(&Place, MutexGuard<'_, Frame>, Option<Frame>)| {
+            let own = of(faded, frame);
+            if own == background { vec![] } else { self.chrome.behind(place, own) }
         };
-        let scene = Scene { background: card.frame.background, cards: &[card] };
+        let behind: Vec<_> = shown.iter().map(differs).collect();
+        let cards = shown.iter().zip(&behind).map(|((place, frame, faded), behind)| Card {
+            pane: place.pane,
+            behind,
+            frame: faded.as_ref().unwrap_or(frame),
+            cursor: if place.pane == front { look } else { CursorLook::Idle },
+            composing: if place.pane == front { composing } else { "" },
+            link: self.address.as_ref().filter(|_| place.pane == self.under),
+            origin: place.origin,
+        });
+        let cards: Vec<_> = cards.collect();
+        let scene = Scene { background, cards: &cards };
         let turns = [self.chrome.turn(), self.panel.turn()];
         self.turns = turns.contains(&true).then(signs::next_turn);
         let fate = self.canvas.show(|sheet| {
             self.painter.paint(sheet, self.size, scene, [self.chrome.marks(), self.panel.marks()]);
         });
-        let parsing = frame.parsing;
-        drop(frame);
+        let parsing = shown.iter().map(|(_, frame, _)| frame.parsing).max().unwrap_or_default();
+        drop(shown);
         self.calm = Some(Instant::now() + CALM);
         self.painted = fate != Fate::Unpainted;
         self.expect(fate == Fate::Shown);

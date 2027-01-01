@@ -40,6 +40,14 @@ pub struct Given<'a> {
     pub has_strip: bool,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Side {
+    Left,
+    Right,
+    Up,
+    Down,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Layout {
     /// The size of a cell of all of them.
@@ -101,17 +109,53 @@ impl Layout {
         slice::from_ref(&self.front).iter().chain(&self.beside)
     }
 
-    /// The area that a box over the terminal in front is centered in, without a row of panes on its last line.
-    pub const fn middle(&self) -> [i32; 4] {
-        let [left, top, width, height] = self.front.inside;
-        [left, top, width, if self.front.block.is_some() { height } else { self.floor.at[1] - top }]
+    /// Where this pane is, or the one in front if this doesn't show.
+    pub fn place(&self, pane: u32) -> &Place {
+        self.beside.iter().find(|place| place.pane == pane).unwrap_or(&self.front)
     }
 
-    /// Where a line along the top of the terminal in front starts, and its length. In a block it's between the corners.
-    pub fn top(&self, scale: f32) -> [i32; 3] {
-        let [left, top, width, _] = self.front.inside;
-        let corner = if self.front.block.is_some() { i32::from(whole(RADIUS * scale)) } else { 0 };
-        [left + corner, top, (width - 2 * corner).max(0)]
+    /// The pane here. None between two of them, and around them.
+    pub fn under(&self, at: [f64; 2]) -> Option<u32> {
+        let is_in = |place: &&Place| {
+            let Some([left, top, width, height]) = place.block else { return true };
+            let [within, below] =
+                [[left, width], [top, height]].map(|[from, long]| f64::from(from)..f64::from(from + long));
+            within.contains(&at[0]) && below.contains(&at[1])
+        };
+        self.places().find(is_in).map(|place| place.pane)
+    }
+
+    /// The panes at this side of the one in front: of those that have a part of their edge in common with it, the
+    /// nearest.
+    pub fn toward(&self, side: Side) -> Vec<u32> {
+        let Some(own) = self.front.block else { return vec![] };
+        let (axis, is_after) = match side {
+            Side::Left => (0, false),
+            Side::Right => (0, true),
+            Side::Up => (1, false),
+            Side::Down => (1, true),
+        };
+        let other = 1 - axis;
+        let far = |block: [i32; 4]| {
+            let [first, second] = if is_after { [own, block] } else { [block, own] };
+            second[axis] - (first[axis] + first[2 + axis])
+        };
+        let beside = self.beside.iter().filter_map(|place| Some((place.pane, place.block?)));
+        let beside: Vec<_> = beside
+            .filter(|(_, block)| {
+                let shares = block[other] < own[other] + own[2 + other] && own[other] < block[other] + block[2 + other];
+                shares && far(*block) >= 0
+            })
+            .map(|(pane, block)| (pane, far(block)))
+            .collect();
+        let least = beside.iter().map(|(_, far)| *far).min();
+        beside.into_iter().filter(|(_, far)| Some(*far) == least).map(|(pane, _)| pane).collect()
+    }
+
+    /// The area that a box over a terminal is centered in, without a row of panes on its last line.
+    pub const fn middle(&self, place: &Place) -> [i32; 4] {
+        let [left, top, width, height] = place.inside;
+        [left, top, width, if place.block.is_some() { height } else { self.floor.at[1] - top }]
     }
 
     /// A terminal alone has all the room below the tabs. The row of panes is where it would be beside the panel, so
@@ -179,6 +223,13 @@ impl Layout {
 }
 
 impl Place {
+    /// Where a line along the top of it starts, and its length. In a block it's between the corners.
+    pub fn top(&self, scale: f32) -> [i32; 3] {
+        let [left, top, width, _] = self.inside;
+        let corner = if self.block.is_some() { i32::from(whole(RADIUS * scale)) } else { 0 };
+        [left + corner, top, (width - 2 * corner).max(0)]
+    }
+
     fn block(pane: u32, area: [i32; 4], cell: [u16; 2], scale: f32) -> Self {
         let [left, top, width, height] = area;
         let (line, padding) = (border(scale), i32::from(whole(PADDING * scale)));

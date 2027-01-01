@@ -415,10 +415,10 @@ impl App {
 
     fn open_there(&mut self, events: &ActiveEventLoop, pane: u32, beside: Option<WindowId>) -> Outcome<()> {
         let area = self.area_beside(beside);
-        let panes = self.list.read()?;
-        let found = panes.iter().find(|one| one.number == pane).ok_or("it ended already")?;
+        let listed = self.list.read()?;
+        let found = listed.pane(pane).ok_or("it ended already")?;
         let window = SavedWindow { area, tabs: vec![SavedTab::from(found)], ..SavedWindow::default() };
-        self.open(events, window, &panes)
+        self.open(events, window, &listed.windows())
     }
 
     /// The machine of the pane in front, if it's another one.

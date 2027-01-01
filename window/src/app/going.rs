@@ -45,11 +45,11 @@ impl App {
 
     /// Goes to the next pane, on any machine, whose agent needs its user or has answered. If there's none, it says so.
     pub(super) fn go_to_call(&mut self, events: &ActiveEventLoop, id: WindowId) -> Outcome<()> {
-        let panes = self.list.read()?;
+        let listed = self.list.read()?;
         let Some(window) = self.windows.iter_mut().find(|window| window.id() == id) else { return Ok(()) };
         let here = window.view().pane.number;
         let mut told = self.calls.told();
-        told.retain(|number, _| panes.iter().any(|pane| pane.number == *number)); // one may have just ended
+        told.retain(|number, _| listed.has(*number)); // one may have just ended
         let Some(next) = next_call(&told, here) else {
             let is_here = told.get(&here).and_then(|told| told.sign) == Some(Sign::Needs);
             window.remark(if is_here { "no other window needs you" } else { "no window needs you" }.into());

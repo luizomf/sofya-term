@@ -466,8 +466,17 @@ impl View {
         status.and_then(|status| status.shell).zip(before).is_some_and(|(shell, before)| shell != before)
     }
 
-    /// What to say over it when there's no shell to type in.
+    /// What to say over it when there's no shell to type in, and what Enter does then.
     pub fn notice(&self) -> Option<String> {
+        self.trouble_here(true)
+    }
+
+    /// The same beside the pane that has the keyboard. If another window took them, it's said only there.
+    pub fn notice_beside(&self) -> Option<String> {
+        self.trouble_here(false)
+    }
+
+    fn trouble_here(&self, in_front: bool) -> Option<String> {
         if let Some(said) = &self.cut {
             let why = if said.is_empty() { "" } else { " · " };
             return Some(format!("reconnecting to {}{why}{}", self.host().unwrap_or("its machine"), one_line(said)));
@@ -481,10 +490,15 @@ impl View {
         if self.is_owed() {
             return Some("not answering, and shows here as soon as it does".into());
         }
-        let unreached = || self.is_unreached.then(|| "it runs, and can't be shown: Enter tries again".into());
-        let asleep = || (self.link.is_none() && !self.may_be_back()).then(|| "asleep, Enter wakes it".into());
+        let hint = |what: &str, enter: &str| if in_front { format!("{what}{enter}") } else { what.into() };
+        let unreached = || self.is_unreached.then(|| hint("it runs, and can't be shown", ": Enter tries again"));
+        let is_asleep = self.link.is_none() && !self.may_be_back();
+        let asleep = || is_asleep.then(|| hint("asleep", ", Enter wakes it"));
         // It may have another shell since it was taken, as after a respawn.
         let is_elsewhere = self.taken || self.link.is_some();
+        if self.trouble.is_none() && is_elsewhere && !in_front {
+            return None;
+        }
         let taken = || is_elsewhere.then(|| "open in another window, Enter brings it back".into());
         self.trouble.clone().or_else(taken).or_else(unreached).or_else(asleep)
     }

@@ -8,7 +8,7 @@ use sofya_wire::Rgb;
 use crate::{
     font::Image,
     painter::{Mark, Part},
-    row::{disc, tint, whole},
+    row::{disc, rounded, tint, whole},
 };
 
 /// In logical pixels: between two blocks and to the edge of the window, the radius of the corners, which follow those
@@ -33,6 +33,7 @@ pub struct Look {
     pub scale: f32,
     /// Its quarters are the corners.
     ring: Arc<Image>,
+    disc: Arc<Image>,
 }
 
 impl Look {
@@ -40,12 +41,18 @@ impl Look {
         Self {
             scale,
             ring: Arc::new(ring(whole(RADIUS * scale).unsigned_abs(), whole(BORDER * scale).max(1).unsigned_abs())),
+            disc: Arc::new(disc(whole(RADIUS * scale).unsigned_abs())),
         }
     }
 
     #[cfg(test)]
     pub fn has(&self, image: &Arc<Image>) -> bool {
         Arc::ptr_eq(&self.ring, image)
+    }
+
+    /// What is behind a terminal whose background isn't that of the window. Its border goes over it.
+    pub fn fill(&self, [left, top, width, height]: [i32; 4], color: Rgb) -> Vec<Mark> {
+        rounded([left, top], [width, height], &self.disc, color)
     }
 
     pub fn border(&self, [left, top, width, height]: [i32; 4], color: Rgb) -> Vec<Mark> {

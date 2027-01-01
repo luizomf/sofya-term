@@ -4,14 +4,14 @@
 use std::{
     collections::HashSet,
     fs::{self, File, TryLockError},
-    io,
+    io, iter,
     path::PathBuf,
     thread,
     time::{Duration, Instant},
 };
 
 use serde::{Deserialize, Serialize};
-use sofya_panes::{List, Pane, current, replace, sessions};
+use sofya_panes::{List, Pane, Window, Windows, replace};
 use winit::dpi::{PhysicalPosition, PhysicalSize};
 
 use crate::Outcome;
@@ -105,9 +105,9 @@ pub struct Spot {
 
 impl Spot {
     /// Its pane, even if the session was renamed. Another pane of the session, if that one is gone.
-    pub fn find<'a>(&self, panes: &'a [Pane]) -> Option<&'a Pane> {
-        let named = || current(panes, &self.session).filter(|_| !self.plain);
-        panes.iter().find(|pane| pane.number == self.pane).or_else(named)
+    pub fn find<'a>(&self, windows: &Windows<'a>) -> Option<&'a Pane> {
+        let named = || windows.current(&self.session).map(Window::current).filter(|_| !self.plain);
+        windows.pane(self.pane).or_else(named)
     }
 }
 
@@ -122,34 +122,54 @@ pub struct SavedTab {
     /// The plain terminal that it was before any session.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub shell: Option<u32>,
+    /// The shells that showed together with that one.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub behind: Vec<u32>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub through: Vec<u32>,
     /// The folder of its shell, for a tab with no name. Its shell ends when the tab is closed, and reopening the tab
     /// begins another one there.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub folder: Option<String>,
+    /// The other shells of a tab with no name. Any of them is this tab, since the one in front may have ended.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub others: Vec<u32>,
+    /// The panes that have all the room of their windows, while the ones beside them don't show.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub zoomed: Vec<u32>,
 }
 
 impl SavedTab {
-    /// The pane that it had in front, or else another of that session.
-    pub fn find<'a>(&self, panes: &'a [Pane]) -> Option<&'a Pane> {
-        Spot { session: self.session.clone(), pane: self.pane, plain: self.folder.is_some(), left: false }.find(panes)
+    /// The pane that it had in front, or else another that it had, or of that session.
+    pub fn find<'a>(&self, windows: &Windows<'a>) -> Option<&'a Pane> {
+        let spot = Spot { session: self.session.clone(), pane: self.pane, plain: self.folder.is_some(), left: false };
+        spot.find(windows).or_else(|| {
+            let others = self.others.iter().filter_map(|other| windows.pane(*other));
+            others.max_by_key(|pane| pane.visited)
+        })
     }
 
     /// Whether its user can go back from it to this pane of a plain terminal.
     pub fn has_behind(&self, pane: &Pane) -> bool {
         self.shell == Some(pane.number)
+            || self.behind.contains(&pane.number)
             || self.through.contains(&pane.number)
             || self.before.as_ref().is_some_and(|spot| spot.plain && spot.pane == pane.number)
     }
 
     pub fn panes(&self) -> impl Iterator<Item = u32> {
         let before = self.before.iter().map(|spot| spot.pane);
-        before.chain(self.shell).chain(self.through.iter().copied()).chain([self.pane])
+        let behind = self.shell.into_iter().chain(self.behind.iter().copied());
+        before.chain(behind).chain(self.through.iter().copied()).chain(self.own())
+    }
+
+    /// The pane that it had in front, and the others that are known.
+    fn own(&self) -> impl Iterator<Item = u32> {
+        iter::once(self.pane).chain(self.others.iter().copied())
     }
 
     pub fn is_of(&self, pane: &Pane) -> bool {
-        if self.folder.is_some() { self.pane == pane.number } else { self.session == pane.session }
+        if self.folder.is_some() { self.own().any(|own| own == pane.number) } else { self.session == pane.session }
     }
 }
 
@@ -226,34 +246,35 @@ impl Saved {
     /// What to open at the start. Each tab keeps a pane that still exists, and no pane is in two tabs. Closed tabs are
     /// back in place if something still runs in them. With nothing saved, there's a tab for each session that is
     /// `awake`.
-    pub fn begin(found: Option<Self>, panes: &[Pane], awake: impl Fn(u32) -> bool) -> Self {
+    pub fn begin(found: Option<Self>, windows: &Windows<'_>, awake: impl Fn(u32) -> bool) -> Self {
         let runs =
-            |session: &str| panes.iter().any(|pane| pane.session == session && !pane.covered && awake(pane.number));
+            |session: &str| windows.panes().any(|pane| pane.session == session && !pane.covered && awake(pane.number));
         let Some(found) = found else {
-            let tabs = sessions(panes).into_iter().filter(|session| runs(session));
-            let tabs = tabs.filter_map(|session| current(panes, session)).map(SavedTab::from);
+            let tabs = windows.sessions().into_iter().filter(|session| runs(session));
+            let tabs =
+                tabs.filter_map(|session| windows.current(session)).map(|window| SavedTab::from(window.current()));
             let windows = tabs.map(|tab| SavedWindow { tabs: vec![tab], ..SavedWindow::default() }).collect();
             return Self { windows, closed: vec![] };
         };
         let mut seen = HashSet::new();
-        let mut windows: Vec<_> =
-            found.windows.into_iter().filter_map(|window| still_there(window, panes, &mut seen, false)).collect();
+        let mut open: Vec<_> =
+            found.windows.into_iter().filter_map(|window| still_there(window, windows, &mut seen, false)).collect();
         let mut closed = vec![];
         for Closed { window, left } in found.closed.into_iter().rev() {
-            let Some(window) = still_there(window, panes, &mut seen, true) else { continue };
-            if !window.tabs.iter().any(|tab| tab.find(panes).is_some() && runs(&tab.session)) {
+            let Some(window) = still_there(window, windows, &mut seen, true) else { continue };
+            if !window.tabs.iter().any(|tab| tab.find(windows).is_some() && runs(&tab.session)) {
                 closed.push(Closed { window, left });
-            } else if let Some(open) = windows.iter_mut().find(|open| open.born == window.born && open.born != 0) {
+            } else if let Some(open) = open.iter_mut().find(|open| open.born == window.born && open.born != 0) {
                 let row: Vec<_> = open.tabs.iter().map(|tab| tab.session.as_str()).collect();
-                let place = place_after(&left, &row, panes);
+                let place = place_after(&left, &row, windows);
                 open.front += if open.front >= place { window.tabs.len() } else { 0 };
                 open.tabs.splice(place..place, window.tabs);
             } else {
-                windows.push(window);
+                open.push(window);
             }
         }
         closed.reverse();
-        Self { windows, closed }
+        Self { windows: open, closed }
     }
 }
 
@@ -261,14 +282,14 @@ impl Saved {
 /// session, and can begin again.
 fn still_there(
     mut window: SavedWindow,
-    panes: &[Pane],
+    windows: &Windows<'_>,
     seen: &mut HashSet<String>,
     closed: bool,
 ) -> Option<SavedWindow> {
     let mut tabs = vec![];
     let mut front = 0;
     for (index, tab) in window.tabs.iter().enumerate() {
-        let found = match tab.find(panes) {
+        let found = match tab.find(windows) {
             None if closed && tab.folder.is_some() => tab.clone(),
             Some(pane) if seen.insert(pane.session.clone()) => {
                 let folder = tab.folder.clone().filter(|_| pane.is_unnamed());
@@ -287,9 +308,9 @@ fn still_there(
 
 /// Where to put something back in a row of these sessions, if the tabs to its left had these panes: after the last of
 /// them that is still there.
-pub fn place_after(left: &[u32], row: &[&str], panes: &[Pane]) -> usize {
+pub fn place_after(left: &[u32], row: &[&str], windows: &Windows<'_>) -> usize {
     let beside: HashSet<_> =
-        panes.iter().filter(|pane| left.contains(&pane.number)).map(|pane| pane.session.as_str()).collect();
+        windows.panes().filter(|pane| left.contains(&pane.number)).map(|pane| pane.session.as_str()).collect();
     row.iter().rposition(|session| beside.contains(session)).map_or(0, |index| index + 1)
 }
 
@@ -334,12 +355,18 @@ fn path(list: &List) -> PathBuf {
 
 #[cfg(test)]
 mod tests {
+    use sofya_panes::Splits;
+
     use super::*;
     use crate::folder::Folder;
 
     fn panes() -> Vec<Pane> {
         let pane = |(number, session): (u32, &str)| Pane { number, session: session.into(), ..Pane::default() };
         [(1, "a"), (2, "a"), (3, "b"), (4, "c"), (5, "d")].map(pane).into()
+    }
+
+    fn begin(found: Option<Saved>, awake: impl Fn(u32) -> bool) -> Saved {
+        Saved::begin(found, &Windows::of(&panes(), &Splits::default()), awake)
     }
 
     fn window(born: u64, front: usize, tabs: &[(&str, u32)]) -> SavedWindow {
@@ -363,10 +390,10 @@ mod tests {
             window(2, 0, &[("gone", 8)]),
             window(3, 0, &[("old name", 4), ("a", 1)]),
         ];
-        let begun = Saved::begin(Some(Saved { windows, closed: vec![] }), &panes(), |_| false);
+        let begun = begin(Some(Saved { windows, closed: vec![] }), |_| false);
         assert_eq!(shown(&begun.windows), ["a%2 b%3 1", "c%4 0"], "a session has one tab, and keeps it when renamed");
         let ended = vec![window(1, 0, &[("a", 9)])];
-        let begun = Saved::begin(Some(Saved { windows: ended, closed: vec![] }), &panes(), |_| false);
+        let begun = begin(Some(Saved { windows: ended, closed: vec![] }), |_| false);
         assert_eq!(shown(&begun.windows), ["a%1 0"], "another window of the same session is still there");
     }
 
@@ -378,13 +405,13 @@ mod tests {
             // From a row of a, b, c and d: first b was closed, and then c.
             closed: vec![closed(1, &[("b", 3)], &[1, 2]), closed(1, &[("c", 4)], &[1, 2])],
         };
-        let begun = Saved::begin(Some(saved.clone()), &panes(), |_| true);
+        let begun = begin(Some(saved.clone()), |_| true);
         assert_eq!((shown(&begun.windows), begun.closed), (vec!["a%1 b%3 c%4 d%5 3".into()], vec![]));
-        let begun = Saved::begin(Some(saved.clone()), &panes(), |pane| pane == 3);
+        let begun = begin(Some(saved.clone()), |pane| pane == 3);
         assert_eq!(shown(&begun.windows), ["a%1 b%3 d%5 2"]);
         assert_eq!(begun.closed, saved.closed[1..], "it sleeps, and waits to be asked for");
         let alone = Saved { windows: vec![], ..saved };
-        assert_eq!(shown(&Saved::begin(Some(alone), &panes(), |_| true).windows), ["b%3 c%4 1"]);
+        assert_eq!(shown(&begin(Some(alone), |_| true).windows), ["b%3 c%4 1"]);
     }
 
     /// As when somebody opens each window from the last one, over and over.
@@ -435,11 +462,15 @@ mod tests {
         };
         let closed = Closed { window: ended(9), left: vec![5] };
         let saved = Saved { windows: vec![ended(8), window(1, 0, &[("a", 1)])], closed: vec![closed.clone()] };
-        let begun = Saved::begin(Some(saved), &panes(), |_| true);
+        let begun = begin(Some(saved), |_| true);
         assert_eq!((shown(&begun.windows), begun.closed), (vec!["a%1 0".into()], vec![closed]));
         let tab = &ended(1).tabs[0];
-        assert!(tab.is_of(&panes()[0]) && !tab.is_of(&panes()[1]) && tab.find(&panes()[1..]).is_none());
-        let named = Saved::begin(Some(Saved { windows: vec![ended(1)], closed: vec![] }), &panes(), |_| true);
+        assert!(
+            tab.is_of(&panes()[0])
+                && !tab.is_of(&panes()[1])
+                && tab.find(&Windows::of(&panes()[1..], &Splits::default())).is_none()
+        );
+        let named = begin(Some(Saved { windows: vec![ended(1)], closed: vec![] }), |_| true);
         assert_eq!(named.windows[0].tabs[0].folder, None, "somebody gave it a name meanwhile");
     }
 
@@ -450,20 +481,20 @@ mod tests {
         open.unfolded = true;
         let read: SavedWindow = serde_json::from_str(&serde_json::to_string(&open).unwrap()).unwrap();
         assert!(read.unfolded);
-        let begun = Saved::begin(Some(Saved { windows: vec![read], closed: vec![] }), &panes(), |_| true);
+        let begun = begin(Some(Saved { windows: vec![read], closed: vec![] }), |_| true);
         assert!(begun.windows[0].unfolded);
     }
 
     #[test]
     fn with_nothing_written_down_what_runs_has_a_tab_and_what_sleeps_does_not() {
-        let begun = Saved::begin(None, &panes(), |pane| pane == 2 || pane == 4);
+        let begun = begin(None, |pane| pane == 2 || pane == 4);
         assert_eq!(shown(&begun.windows), ["a%1 0", "c%4 0"]);
-        assert_eq!(Saved::begin(Some(Saved::default()), &panes(), |_| true), Saved::default(), "nobody ever saw them");
+        assert_eq!(begin(Some(Saved::default()), |_| true), Saved::default(), "nobody ever saw them");
     }
 
     #[test]
     fn a_tab_goes_back_beside_its_neighbour_wherever_that_is_now() {
-        let place = |left: &[u32], row: &[&str]| place_after(left, row, &panes());
+        let place = |left: &[u32], row: &[&str]| place_after(left, row, &Windows::of(&panes(), &Splits::default()));
         assert_eq!(place(&[], &["a", "b"]), 0);
         assert_eq!(place(&[1], &["a", "b"]), 1);
         assert_eq!(place(&[1], &["new", "a", "b"]), 2, "another came before it");
@@ -504,7 +535,7 @@ mod tests {
         assert_eq!(saved.windows, [window(1, 0, &[("a", 2)])]);
         let before = Some(Spot { session: "b".into(), pane: 3, plain: false, left: true });
         saved.windows[0].tabs[0].before.clone_from(&before);
-        assert_eq!(Saved::begin(Some(saved), &panes(), |_| false).windows[0].tabs[0].before, before);
+        assert_eq!(begin(Some(saved), |_| false).windows[0].tabs[0].before, before);
     }
 
     #[test]

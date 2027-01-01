@@ -43,7 +43,7 @@ impl Leftovers {
     pub fn follow<'a>(&mut self, list: &Shells, tabs: impl Iterator<Item = &'a Tab>) {
         let mut before = mem::take(&mut self.tabs);
         for tab in tabs {
-            let shown: HashSet<_> = tab.views.iter().map(|view| view.pane.number).collect();
+            let shown: HashSet<_> = tab.views().map(|view| view.pane.number).collect();
             let behind: HashSet<_> = tab.behind().collect();
             let mut ever = before.remove(&tab.id).unwrap_or_default().ever;
             ever.extend(shown.union(&behind));

@@ -28,7 +28,7 @@ pub enum Use {
 }
 
 /// The pane, and whether the search bar and the panel had the keyboard.
-pub type Place = (u32, bool, bool);
+pub type Spot = (u32, bool, bool);
 
 impl TerminalWindow {
     /// A picture alone is only of use to another machine: a program here reads the same clipboard.
@@ -67,7 +67,7 @@ impl TerminalWindow {
     }
 
     /// Takes what came after a while.
-    pub fn take_fetched(&mut self, place: Place, what: Use, found: Found) {
+    pub fn take_fetched(&mut self, place: Spot, what: Use, found: Found) {
         if place == self.place()
             && !self.take_found(&what, found)
             && let Use::Picture(key) = what
@@ -92,7 +92,7 @@ impl TerminalWindow {
         true
     }
 
-    fn place(&self) -> Place {
+    fn place(&self) -> Spot {
         (self.view().pane.number, self.is_in_bar(), self.panel.is_typing())
     }
 }

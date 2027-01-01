@@ -13,7 +13,7 @@ use std::{
 };
 
 use sofya_cli::{Hop, Order};
-use sofya_panes::{List, Pane, Start, check_session, free_session, name_after};
+use sofya_panes::{List, Pane, Splits, Start, Windows, check_session, free_session, name_after, without_damaged};
 use sofya_wire::{Status, VERSIONS};
 
 use crate::{
@@ -25,6 +25,34 @@ use crate::{
     sessions::folder_in_sight,
     visits::Visits,
 };
+
+/// The shells of the list, and which of them show together, as they were at one moment.
+#[derive(Clone, Debug, Default)]
+pub struct Listed {
+    pub panes: Vec<Pane>,
+    pub splits: Splits,
+}
+
+impl Listed {
+    pub fn windows(&self) -> Windows<'_> {
+        Windows::of(&self.panes, &self.splits)
+    }
+
+    pub fn pane(&self, number: u32) -> Option<&Pane> {
+        self.panes.iter().find(|pane| pane.number == number)
+    }
+
+    pub fn has(&self, number: u32) -> bool {
+        self.pane(number).is_some()
+    }
+}
+
+/// Each of them alone.
+impl From<Vec<Pane>> for Listed {
+    fn from(panes: Vec<Pane>) -> Self {
+        Self { panes, splits: Splits::default() }
+    }
+}
 
 #[derive(Clone)]
 pub struct Shells {
@@ -156,8 +184,9 @@ impl Shells {
         self.far.as_ref().map_or_default(Far::take_words)
     }
 
-    pub fn read(&self) -> io::Result<Vec<Pane>> {
-        self.read_here().map(|panes| self.with_far(panes))
+    pub fn read(&self) -> io::Result<Listed> {
+        let Listed { panes, splits } = self.read_all()?;
+        Ok(Listed { panes: without_damaged(panes), splits })
     }
 
     /// The panes of this machine, with visits that aren't in the list yet.
@@ -168,16 +197,14 @@ impl Shells {
         Ok(panes)
     }
 
-    pub fn read_all(&self) -> io::Result<Vec<Pane>> {
+    /// The same, with those that can't be read.
+    pub fn read_all(&self) -> io::Result<Listed> {
         let visits = lock(&self.visits).clone(); // first, as in `read_here`
-        let mut panes = self.here.read_all()?;
+        let (mut panes, mut splits) = self.here.read_windows()?;
         visits.tell(&mut panes);
-        Ok(self.with_far(panes))
-    }
-
-    fn with_far(&self, mut panes: Vec<Pane>) -> Vec<Pane> {
         panes.extend(self.far.iter().flat_map(Far::panes));
-        panes
+        self.far.iter().for_each(|far| far.take_splits(&mut splits));
+        Ok(Listed { panes, splits })
     }
 
     pub fn without_waiting(&self) -> Self {
@@ -238,10 +265,14 @@ impl Shells {
 
     pub fn name_window(&self, pane: u32, name: &str) -> io::Result<bool> {
         if let Some(sent) = self.order(pane, |pane| Order::NameWindow(pane, name.into())) {
-            self.far.iter().for_each(|far| far.note(pane, |pane| pane.name = name.into()));
+            let listed = self.read()?;
+            let windows = listed.windows();
+            for pane in windows.of_pane(pane).iter().flat_map(|window| window.panes()) {
+                self.far.iter().for_each(|far| far.note(pane.number, |pane| pane.name = name.into()));
+            }
             return sent.map(|()| true);
         }
-        self.here.edit(pane, |pane| pane.name = name.into())
+        self.here.name_window(pane, name)
     }
 
     /// Names the session of this pane, or removes its name if this is empty. Returns what is wrong with the name.
@@ -251,7 +282,7 @@ impl Shells {
         if machine_of(pane.number).is_none() && new != *old {
             self.here.free_name(name)?;
         }
-        let panes = self.read()?;
+        let Listed { panes, .. } = self.read()?;
         let taken = new != *old && panes.iter().any(|pane| pane.session == new && !pane.is_unnamed());
         if let Some(sent) = self.order(pane.number, |pane| Order::NameSession(pane, name.into())) {
             if taken || !name.is_empty() && check_session(name).is_err() {

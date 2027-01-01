@@ -151,6 +151,16 @@ impl Shape {
         }
     }
 
+    fn renumber(&mut self, number: &impl Fn(u32) -> u32) {
+        match self {
+            Self::One(one) => *one = number(*one),
+            Self::Two(two) => {
+                two.first.renumber(number);
+                two.second.renumber(number);
+            }
+        }
+    }
+
     fn depth(&self) -> usize {
         match self {
             Self::One(_) => 0,
@@ -261,6 +271,19 @@ impl Splits {
 
     pub fn shapes(&self) -> impl Iterator<Item = &Shape> {
         self.windows.iter().map(|window| &window.shape)
+    }
+
+    /// Adds those of another machine, whose panes have other numbers here. One with none is left out. If either can't
+    /// tell which of its panes are one window, the other still does.
+    pub fn take_in(&mut self, theirs: &Self, number: impl Fn(u32) -> Option<u32>) {
+        let mut seen: HashSet<_> = self.shapes().flat_map(Shape::panes).collect();
+        for Split { shape, rest } in theirs.windows.iter().cloned() {
+            let shape = shape.with_only(&mut |one| number(one).is_some_and(|one| seen.insert(one)));
+            self.windows.extend(shape.map(|mut shape| {
+                shape.renumber(&|one| number(one).unwrap_or(one));
+                Split { shape, rest }
+            }));
+        }
     }
 
     /// Keeps only the panes that stay.
@@ -399,6 +422,29 @@ mod tests {
         assert_eq!(splits.shapes().map(Shape::panes).collect::<Vec<_>>(), [vec![1, 2], vec![3]]);
         let Some(Shape::Two(two)) = splits.shapes().next() else { panic!("{splits:?}") };
         assert!((0.0..0.1).contains(&two.share) && two.share > 0.0, "{two:?}");
+    }
+
+    #[test]
+    fn two_machines_share_neither_their_numbers_nor_their_damage() {
+        let of = |text: &str| read(text).unwrap();
+        let here = of(r#"{"windows":[{"shape":{"across":0.5,"first":1,"second":2}}]}"#);
+        let there =
+            of(r#"{"windows":[{"shape":{"down":0.3,"first":1,"second":{"across":0.5,"first":2,"second":900}}}]}"#);
+        let number = |one: u32| (one < 100).then_some(one + 100);
+        let panes = |splits: &Splits| splits.shapes().map(Shape::panes).collect::<Vec<_>>();
+        for (ours, theirs, all) in [
+            (here.clone(), &there, vec![vec![1, 2], vec![101, 102]]),
+            (Splits::unknown("?"), &there, vec![vec![101, 102]]),
+            (here, &Splits::unknown("?"), vec![vec![1, 2]]),
+        ] {
+            let mut both = ours.clone();
+            both.take_in(theirs, number);
+            assert_eq!((panes(&both), both.damage()), (all, ours.damage()));
+        }
+        // Whatever it says, no pane is in two windows.
+        let mut both = of(r#"{"windows":[{"shape":{"across":0.5,"first":101,"second":2}}]}"#);
+        both.take_in(&there, number);
+        assert_eq!(panes(&both), [vec![101, 2], vec![102]]);
     }
 
     #[test]

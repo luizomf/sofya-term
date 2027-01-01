@@ -3,7 +3,6 @@
 
 use std::time::Instant;
 
-use sofya_panes::Pane;
 use winit::{
     dpi::PhysicalPosition,
     event::{MouseButton, MouseScrollDelta, WindowEvent},
@@ -15,7 +14,8 @@ use crate::{
     keys, layout,
     panel::{self, Found},
     row,
-    tab::AppEvent,
+    shells::Listed,
+    tab::{AppEvent, Tab},
 };
 
 impl TerminalWindow {
@@ -66,13 +66,13 @@ impl TerminalWindow {
 
     /// Takes everything from the list and the links that there are, without waiting.
     pub(super) fn open_panel(&mut self, how: [bool; 2]) {
-        let panes = self.list.read().unwrap_or_else(|error| {
+        let listed = self.list.read().unwrap_or_else(|error| {
             eprintln!("the list can't be read: {error}");
-            self.tabs.iter().flat_map(|tab| &tab.views).map(|view| view.pane.clone()).collect()
+            self.tabs.iter().flat_map(Tab::views).map(|view| view.pane.clone()).collect::<Vec<_>>().into()
         });
         let tell = teller(&self.proxy);
         let hear = move |id, news| tell(AppEvent::Link(id, news));
-        self.panel.open(how, panes, (&self.tabs, self.view().pane.number, &self.told), &self.list, hear);
+        self.panel.open(how, listed, (&self.tabs, self.view().pane.number, &self.told), &self.list, hear);
         self.show_panel();
     }
 
@@ -217,11 +217,11 @@ impl TerminalWindow {
         }
     }
 
-    pub(super) fn list_in_panel(&mut self, panes: &[Pane]) {
+    pub(super) fn list_in_panel(&mut self, listed: &Listed) {
         if self.panel.is_open() {
             let tell = teller(&self.proxy);
             let hear = move |id, news| tell(AppEvent::Link(id, news));
-            self.panel.take(panes.to_vec(), &self.tabs, &self.list, hear);
+            self.panel.take(listed.clone(), &self.tabs, &self.list, hear);
             self.tell_panel(true); // or a click could go to a pane that has ended
         }
     }

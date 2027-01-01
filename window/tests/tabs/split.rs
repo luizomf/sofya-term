@@ -1,0 +1,210 @@
+//! Windows with several shells: where the keyboard and the mouse go in them, and what another app or a restart does.
+
+use sofya_panes::{Side, Spot};
+
+use super::{
+    far::{far, until},
+    *,
+};
+
+const LEFT: &str = "123 \u{f702}";
+const RIGHT: &str = "124 \u{f703}";
+const UP: &str = "126 \u{f700}";
+
+impl App {
+    /// Opens a shell beside this one, in the same window. It sleeps until somebody goes to that window.
+    fn split(&self, of: u32, side: Side) {
+        let spot = Spot { of, whole: false, side, share: 0.5 };
+        self.list.split(spot, |beside| Pane { command: vec![], ..beside.clone() }).unwrap().unwrap();
+    }
+
+    /// Opens the app, and goes to the window of another session, which has the shells 2 and 3, one at each side.
+    fn with_two(name: &str) -> Self {
+        let mut app = Self::open(name);
+        app.until("it opens", &[&sofya_panes::name_after(Some(&app.folder))], 1);
+        app.go_to_two();
+        app
+    }
+
+    fn go_to_two(&mut self) {
+        self.until_the_shell_answers();
+        self.run(&["new", "-d", "-s", "garden"]);
+        self.split(2, Side::Right);
+        self.type_in("a -t garden");
+        self.until("the window with both", &["garden"], 2);
+        self.until_awake("they come together", &[1, 2, 3]);
+        self.until_the_shell_answers();
+    }
+
+    fn until_awake(&self, what: &str, wanted: &[u32]) {
+        let awake = || {
+            let mut awake = self.list();
+            awake.retain(|pane| self.list.process(*pane).unwrap().is_some());
+            awake
+        };
+        until(what, || awake() == wanted, || format!("{:?}", awake()));
+    }
+
+    /// Where the shell with the keyboard is, as it says.
+    fn who(&mut self) -> String {
+        let file = self.folder.join("who");
+        let _ = fs::remove_file(&file);
+        self.say(&format!("text echo $SOFYA_PANE > {}", file.display()));
+        let said = || fs::read_to_string(&file).unwrap_or_default();
+        until("somebody has the keyboard", || said().ends_with('\n'), String::new);
+        said().trim().into()
+    }
+}
+
+#[test]
+fn shells_of_one_window_show_together_and_the_arrows_take_the_keyboard_to_each() {
+    let mut app = App::with_two("split");
+    assert_eq!(app.who(), "%2");
+    let [lines, left] = app.size();
+    app.say(&format!("prefix {RIGHT}"));
+    app.until("the one at the right", &["garden"], 3);
+    assert_eq!(app.who(), "%3");
+    let [same, right] = app.size();
+    assert_eq!((lines, left.abs_diff(right) <= 1), (same, true), "half each: {left} and {right}");
+    app.say(&format!("prefix {RIGHT}"));
+    app.say(&format!("prefix {UP}"));
+    assert_eq!(app.who(), "%3", "nothing is there");
+
+    // All the room for one of them, which the arrows still leave.
+    app.say("prefix 6 z");
+    until("it has all the room", || app.size()[1] > left + right, String::new);
+    app.say(&format!("prefix {LEFT}"));
+    app.until("the other one, and both show", &["garden"], 2);
+    until("as before", || app.size() == [lines, left], String::new);
+
+    // One sleeps, and the other has the keyboard's place to go. To go there wakes nothing.
+    app.say("prefix 7 x");
+    app.until_awake("it sleeps, and the window stays", &[1, 3]);
+    assert_eq!(app.shown(), Some(2));
+    app.say(&format!("prefix {RIGHT}"));
+    app.until("to the one that is awake", &["garden"], 3);
+    app.say(&format!("prefix {LEFT}"));
+    until("back at the one that sleeps", || app.shown() == Some(2), String::new);
+    app.until_awake("which sleeps on", &[1, 3]);
+    app.enter();
+    app.until("until Enter", &["garden"], 2);
+    app.until_the_shell_answers();
+
+    app.say("text exit");
+    app.until("the one that ends leaves the keyboard to the other", &["garden"], 3);
+    until("and its room", || app.size()[1] > left + right, String::new);
+}
+
+/// As in Ghostty: the click that takes the keyboard there does nothing else. The wheel needs no keyboard.
+#[test]
+fn a_click_goes_to_the_shell_under_it_and_its_program_gets_only_the_next_one() {
+    let mut app = App::with_two("pointed");
+    app.say("focus"); // the click that brings the app only does that
+    app.say(&format!("prefix {RIGHT}"));
+    app.until("the one at the right", &["garden"], 3);
+    app.until_the_shell_answers();
+    app.say(r"text printf '\033[?1000h\033[?1006h'");
+    let right = app.write_down("right");
+    app.say(&format!("prefix {LEFT}"));
+    app.until("the one at the left", &["garden"], 2);
+    let left = app.write_down("left");
+    until(
+        "the wheel reaches the one under the mouse",
+        || {
+            app.say("wheel 700 300 -1");
+            app.say("text ");
+            fs::read_to_string(&right).unwrap().is_empty() && !fs::read_to_string(&left).unwrap().is_empty()
+        },
+        String::new,
+    );
+    app.say("click 700 300");
+    app.until("a click", &["garden"], 3);
+    app.say("text typed");
+    let heard = || fs::read_to_string(&right).unwrap();
+    until("what is typed goes there", || heard().contains("typed\n"), heard);
+    assert!(heard().contains("[<65;") && !heard().contains("[<0;"), "{:?}", heard());
+    app.say("click 700 300");
+    app.say("text end");
+    until("the next click is the program's", || heard().contains("[<0;"), heard);
+    assert!(!fs::read_to_string(left).unwrap().contains("typed"));
+}
+
+/// The keyboard of each app is its own: what its user does moves nobody else's.
+#[test]
+fn another_app_takes_a_whole_window_and_gives_it_back_and_each_has_its_own_keyboard() {
+    let (mut near, _) = App::with_machines("here", &[]);
+    near.until("it opens", &[&sofya_panes::name_after(Some(&near.folder))], 1);
+    near.go_to_two();
+    let mut other = near.beside("too");
+    let own = sofya_panes::name_after(Some(&other.folder));
+    other.until("the other opens", &[&own], 1);
+    other.until_the_shell_answers();
+    near.hear_labels();
+    other.type_in("--host box");
+    other.until_tabs("the window where somebody was last", &[&own, &App::there(1, "garden")]);
+    near.until_it_says("open in another window");
+    other.place();
+    other.say(&format!("prefix {RIGHT}"));
+    other.until_panes("the other goes to the right", &[1, far(1, 3)]);
+    other.place();
+    assert_eq!(near.shown(), Some(2), "and nobody moved here");
+
+    other.hear_labels();
+    near.enter();
+    other.until_it_says("open in another window");
+    assert_eq!(near.who(), "%2");
+    near.say(&format!("prefix {RIGHT}"));
+    near.until("both are back", &["garden"], 3);
+    assert_eq!(near.who(), "%3");
+    assert_eq!(other.panes(), [1, far(1, 3)]);
+}
+
+/// What the machine says when the connection is back is all there is, and it says nothing of splits if it has none.
+#[test]
+fn a_window_that_is_split_or_not_while_the_link_is_cut_shows_so_when_it_is_back() {
+    let (mut app, machines) = App::with_machines("cut-two", &["box"]);
+    let there = &machines[0];
+    let here = sofya_panes::name_after(Some(&app.folder));
+    app.until("it opens", &[&here], 1);
+    app.until_the_shell_answers();
+    app.type_in("--host box");
+    app.until_tabs("a tab there", &[&here, &App::there(1, "home")]);
+    app.place();
+    let whole = app.size()[1];
+    let spot = Spot { of: 1, whole: false, side: Side::Right, share: 0.5 };
+    there.cut();
+    there.list.split(spot, |beside| Pane { command: vec![], ..beside.clone() }).unwrap().unwrap();
+    there.mend();
+    until("half of it", || app.size()[1] < whole / 2, String::new);
+    assert_eq!(app.panes(), [1, far(1, 1)], "the keyboard is where it was");
+    there.cut();
+    there.list.break_off(2).unwrap().unwrap();
+    there.mend();
+    until("all of it again", || app.size()[1] == whole, String::new);
+}
+
+/// The tabs are as they were, with the keyboard in the same shell, and the one that had all the room.
+#[test]
+fn an_app_that_opens_again_has_its_splits_as_they_were() {
+    let mut app = App::with_two("restart");
+    let half = app.size()[1];
+    app.say(&format!("prefix {RIGHT}"));
+    app.until("the one at the right", &["garden"], 3);
+    let servers = app.servers();
+    app.open_again();
+    app.until("the same one", &["garden"], 3);
+    until("beside the other", || app.size()[1].abs_diff(half) <= 1, String::new);
+    app.say("prefix 6 z");
+    until("all the room", || app.size()[1] > 2 * half, String::new);
+    until(
+        "which is saved",
+        || fs::read_to_string(app.folder.join("windows.json")).unwrap().contains("zoomed"),
+        String::new,
+    );
+    app.open_again();
+    app.until("the same one again", &["garden"], 3);
+    until("with all the room", || app.size()[1] > 2 * half, String::new);
+    app.say("prefix 6 z");
+    until("and back", || app.size()[1].abs_diff(half) <= 1, String::new);
+    assert_eq!(app.servers(), servers, "nothing ended");
+}

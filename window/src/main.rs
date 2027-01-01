@@ -20,6 +20,7 @@ mod folder;
 mod font;
 mod glide;
 mod glyphs;
+mod group;
 mod icons;
 mod keys;
 mod label;

@@ -940,10 +940,9 @@ fn window_in_line(
 
 /// The chosen pane in one line.
 pub fn called(group: &Group, row: &Row) -> String {
-    let Entry { number, name, .. } = &row.entry;
+    let Entry { number, name, address, .. } = &row.entry;
     // `zsh:1` would tell nobody which one it is.
-    let address = || far::address(group.parts().0, *number, group.host.as_deref());
-    if *number == 0 { format!("{} · {name}", group.name) } else { address() }
+    if *number == 0 { format!("{} · {name}", group.name) } else { far::at(address, group.host.as_deref()) }
 }
 
 fn foot_marks(shown: &Shown<'_>, frame: &Frame, look: &mut Look, marks: &mut Vec<Mark>) {
@@ -1537,7 +1536,16 @@ mod tests {
         let signs = [None, None, Some(Sign::Needs), Some(Sign::Ended), Some(Sign::Works)];
         for (pane, sign) in (1..).zip(signs) {
             let (rang, printed) = (pane == 1, pane == 2);
-            let entry = Entry { pane, number: pane as usize, awake: true, rang, printed, sign, ..Entry::default() };
+            let entry = Entry {
+                pane,
+                number: pane as usize,
+                address: format!("a:{pane}"),
+                awake: true,
+                rang,
+                printed,
+                sign,
+                ..Entry::default()
+            };
             all.push(entry);
         }
         all.push(Entry { pane: 6, number: 6, ..Entry::default() });
@@ -1696,7 +1704,7 @@ mod tests {
     fn a_window_of_another_machine_has_one_address() {
         let mut look = Look::new(1.0);
         let (name, host) = ("notes · attic".to_owned(), Some("attic".to_owned()));
-        let entries = vec![Entry { pane: 1, number: 1, ..Entry::default() }];
+        let entries = vec![Entry { pane: 1, number: 1, address: "notes:1".into(), ..Entry::default() }];
         for beside in [false, true] {
             let mut rows = Rows::default();
             rows.set_beside(beside);

@@ -3,7 +3,7 @@
 
 use std::{collections::HashMap, io::ErrorKind, time::Instant};
 
-use sofya_panes::{Pane, index, is_plain, is_spent};
+use sofya_panes::{Pane, is_spent};
 
 use super::{App, TerminalWindow};
 use crate::{
@@ -84,7 +84,9 @@ impl App {
     pub(super) fn look_after_agents(&mut self) {
         self.note_hands();
         let now = Instant::now();
-        let eyes: HashMap<_, _> = self.windows.iter().filter_map(TerminalWindow::eyes).collect();
+        let eyes = self.windows.iter().filter_map(TerminalWindow::eyes);
+        let eyes = eyes.flat_map(|(panes, touched)| panes.into_iter().map(move |pane| (pane, touched)));
+        let eyes: HashMap<_, _> = eyes.collect();
         for (pane, touched) in &eyes {
             self.board.see(*pane, *touched);
         }
@@ -114,17 +116,17 @@ impl App {
 
     /// The notification for an agent. Its window may have no tab, so the name comes from the list.
     fn call(&self, pane: u32, what: &str) -> Option<Notice> {
-        let panes = self.list.read().unwrap_or_default();
-        let pane = panes.iter().find(|one| one.number == pane)?;
+        let listed = self.list.read().unwrap_or_default();
+        let (pane, windows) = (listed.pane(pane)?, listed.windows());
         let mut view = View::new(pane.clone());
         if let Some(status) = self.list.status(pane.number) {
             view.note(status);
         }
         let host = self.list.known(pane.number).map(|known| known.host);
-        let place = if is_plain(&panes, &pane.session) {
+        let place = if windows.is_plain(&pane.session) {
             view.place() + &host.map_or_default(|host| format!(" · {host}"))
         } else {
-            format!("{} · {}", far::address(&pane.session, index(&panes, pane), host.as_deref()), view.label())
+            format!("{} · {}", far::address(&windows, pane, host.as_deref()), view.label())
         };
         let subtitle = view.own_title().unwrap_or_default().into();
         Some(Notice { pane: pane.number, title: place, subtitle, body: one_line(what), calls: true })

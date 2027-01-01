@@ -6,6 +6,7 @@ use winit::keyboard::{Key, ModifiersState, NamedKey};
 
 use crate::{
     keys::{MAC, Shortcut, find},
+    layout::Side,
     prefix::{Command, commands},
 };
 
@@ -90,7 +91,7 @@ const SHORTCUTS: [(Shortcut, &str); 44] = [
     (Shortcut::Type("\x15"), "delete to the beginning of the line"),
 ];
 
-const COMMANDS: [(Command, &str); 14] = [
+const COMMANDS: [(Command, &str); 16] = [
     (Command::Open, "open a window in this session"),
     (Command::Go(1), "to that window"),
     (Command::Next, "to the next window"),
@@ -98,6 +99,8 @@ const COMMANDS: [(Command, &str); 14] = [
     (Command::Last, "to the last awake window that you were in"),
     (Command::LastSession, "to the last awake session that you were in"),
     (Command::Leave, "leave the session"),
+    (Command::Toward(Side::Left), "to the split at that side"),
+    (Command::Zoom, "give all the room to this split, or back to the others"),
     (Command::MoveLeft, "move the window to the left"),
     (Command::MoveRight, "move the window to the right"),
     (Command::NameWindow, "name the window"),
@@ -119,28 +122,32 @@ pub fn keys() -> String {
     )
 }
 
-fn of<T: Copy + PartialEq + Numbered>(all: &[(String, T)], wanted: T) -> String {
+fn of<T: Copy + PartialEq + Several>(all: &[(String, T)], wanted: T) -> String {
     let its = all.iter().filter(|(_, found)| *found == wanted);
     let its: Vec<_> =
-        its.map(|(key, _)| wanted.up_to().map_or_else(|| key.clone(), |last| format!("{key} to {last}"))).collect();
+        its.map(|(key, _)| wanted.told().map_or_else(|| key.clone(), |with| with.replace("{}", key))).collect();
     its.join(", ")
 }
 
-/// Shortcuts that differ only by a number.
-trait Numbered {
-    /// The key of the last one, if this is the first.
-    fn up_to(self) -> Option<usize>;
+/// Shortcuts that differ only by a number or a side share a line.
+trait Several {
+    /// What to say of all of them, if this is the first. `{}` is for its key.
+    fn told(self) -> Option<String>;
 }
 
-impl Numbered for Shortcut {
-    fn up_to(self) -> Option<usize> {
-        (self == Self::Tab(0)).then_some(TABS)
+impl Several for Shortcut {
+    fn told(self) -> Option<String> {
+        (self == Self::Tab(0)).then(|| format!("{{}} to {TABS}"))
     }
 }
 
-impl Numbered for Command {
-    fn up_to(self) -> Option<usize> {
-        (self == Self::Go(1)).then_some(WINDOWS)
+impl Several for Command {
+    fn told(self) -> Option<String> {
+        match self {
+            Self::Go(1) => Some(format!("{{}} to {WINDOWS}")),
+            Self::Toward(Side::Left) => Some("an arrow".into()),
+            _ => None,
+        }
     }
 }
 
@@ -200,7 +207,7 @@ mod tests {
         }
         for (key, command) in commands() {
             let is_told = COMMANDS.iter().any(|(told, _)| *told == command);
-            assert!(is_told || matches!(command, Command::Go(2..=WINDOWS)), "{key}: {command:?}");
+            assert!(is_told || matches!(command, Command::Go(2..=WINDOWS) | Command::Toward(_)), "{key}: {command:?}");
         }
         for (command, _) in COMMANDS {
             assert_ne!(of(&commands(), command), "", "{command:?}");

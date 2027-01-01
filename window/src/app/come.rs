@@ -20,6 +20,7 @@ use crate::{
     far::{Far, machine_of},
     missing::Missing,
     notice::{self, Notice},
+    shells::Listed,
     system,
     tab::Tab,
 };
@@ -123,7 +124,7 @@ impl App {
     /// Whether the user asked for this: a tab went this way before, or they have just typed the command in this pane.
     /// Anything else is only text that a machine printed.
     fn is_wanted(&self, from: u32, way: &[Hop]) -> bool {
-        let typed = || self.tabs().flat_map(|tab| &tab.views).any(|view| view.pane.number == from && view.was_asked());
+        let typed = || self.tabs().flat_map(Tab::views).any(|view| view.pane.number == from && view.was_asked());
         self.list.went(way) || typed()
     }
 
@@ -131,7 +132,7 @@ impl App {
     /// has, or a new one. On the machine where the tab was already, it's the last one that was used, even if another
     /// tab has it.
     pub(super) fn receive(&mut self, events: &ActiveEventLoop, machine: Option<u32>, asker: Asker) -> Outcome<()> {
-        let panes = self.list.read()?;
+        let Listed { panes, .. } = self.list.read()?;
         let own = panes.iter().find(|pane| pane.number == asker.from).map(|pane| pane.session.as_str());
         let taken = self.taken(&panes);
         let is_same = machine == machine_of(asker.from);
@@ -196,7 +197,7 @@ impl App {
 
     /// Uncovers every pane in front, however its user came back to it.
     pub(super) fn uncover(&mut self) {
-        for view in self.windows.iter_mut().flat_map(TerminalWindow::tabs_mut).flat_map(|tab| &mut tab.views) {
+        for view in self.windows.iter_mut().flat_map(TerminalWindow::tabs_mut).flat_map(Tab::views_mut) {
             if view.pane.covered {
                 view.pane.covered = false;
                 if let Err(error) = self.list.cover(view.pane.number, false) {

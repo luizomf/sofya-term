@@ -30,12 +30,12 @@ impl TerminalWindow {
     }
 
     pub(super) fn note_leaving(&mut self) {
-        self.left.extend(self.eyes().map(|(pane, _)| pane));
+        self.left.extend(self.eyes().map_or_default(|(panes, _)| panes));
     }
 
-    /// The pane that the user has in front of them, and when they last did something there. None if they're elsewhere.
-    pub fn eyes(&self) -> Option<(u32, Instant)> {
-        (self.is_focused() && !self.hidden && !self.is_empty()).then(|| (self.view().pane.number, self.touched))
+    /// The panes that the user has in front of them, and when they last did something there. None if they're elsewhere.
+    pub fn eyes(&self) -> Option<(Vec<u32>, Instant)> {
+        (self.is_focused() && !self.hidden && !self.is_empty()).then(|| (self.shown(), self.touched))
     }
 
     pub fn show_told(&mut self, told: &HashMap<u32, Told>) {

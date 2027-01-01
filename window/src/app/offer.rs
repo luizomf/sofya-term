@@ -11,7 +11,14 @@ use super::{
     come::Word,
     machines::{Then, Wait, answer},
 };
-use crate::{far::Bare, missing::Missing, notice, system::offer, tab::AppEvent, view::View};
+use crate::{
+    far::Bare,
+    missing::Missing,
+    notice,
+    system::offer,
+    tab::{AppEvent, Tab},
+    view::View,
+};
 
 pub(super) struct Offer {
     bare: Bare,
@@ -31,7 +38,7 @@ impl App {
     /// outside of its `PATH`. A line with a command, as `sofya ls`, isn't what going there does, so it ends with what
     /// the shell said.
     pub(super) fn come_to_nobody(&mut self, events: &ActiveEventLoop, from: u32, missing: Missing) -> Outcome<()> {
-        let view = self.tabs().flat_map(|tab| &tab.views).find(|view| view.pane.number == from);
+        let view = self.tabs().flat_map(Tab::views).find(|view| view.pane.number == from);
         let ssh = view.and_then(View::front).and_then(sofya_kernel::arguments);
         let Some(ssh) = ssh.filter(|ssh| missing.is_alone && Hop::of(ssh).is_some()) else { return Ok(()) };
         self.come(events, from, Word::Nobody(missing), Some(&ssh))

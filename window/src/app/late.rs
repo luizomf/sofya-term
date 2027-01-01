@@ -96,15 +96,15 @@ impl App {
     /// Puts it in the tab that has it. If there's none, in the tab where it was asked for, unless that one is in front,
     /// or in a new one beside it.
     fn put_aside(&mut self, pane: u32, Spot { from, new_tab }: Spot) -> Outcome<()> {
-        let panes = self.list.read()?;
-        let found = panes.iter().find(|one| one.number == pane).ok_or_else(|| format!("there's no window %{pane}"))?;
-        self.follow_list(&panes, true);
+        let listed = self.list.read()?;
+        let found = listed.pane(pane).ok_or_else(|| format!("there's no window %{pane}"))?;
+        self.follow_list(&listed, true);
         self.drop_empty();
         self.forget_closed(found);
         if self.windows.iter_mut().any(|window| window.mark(pane)) {
             return Ok(());
         }
-        let new = || Tab::new(&SavedTab::from(found), &panes);
+        let new = || Tab::new(&SavedTab::from(found), &listed.windows());
         let turn = |window: &mut TerminalWindow| {
             from.filter(|_| !new_tab).zip(new()).is_some_and(|(from, tab)| window.turn_aside(from, tab))
         };

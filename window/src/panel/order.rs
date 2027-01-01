@@ -14,6 +14,7 @@ use crate::{
     calls::{Sign, Told},
     far::Far,
     saved::SavedTab,
+    shells::Listed,
     tab::Tab,
     view::View,
 };
@@ -35,7 +36,7 @@ impl Pinned {
         stage.panes.iter_mut().for_each(|pane| pane.visited = pane.number.into());
         stage.tabs = (0..tabs).map(|index| tab(&stage.panes, &format!("garden-{index:02}"))).collect();
         let mut servers = vec![];
-        for view in stage.tabs.iter_mut().flat_map(|tab| &mut tab.views) {
+        for view in stage.tabs.iter_mut().flat_map(Tab::views_mut) {
             let (stream, server) = sofya_kernel::pair().unwrap();
             view.link_to(stream, |_| ());
             servers.push(server);
@@ -54,7 +55,7 @@ impl Pinned {
     }
 
     fn list(&mut self) {
-        self.stage.panel.take(self.stage.panes.clone(), &self.stage.tabs, &self.stage.list, |_, _| ());
+        self.stage.panel.take(self.stage.panes.clone().into(), &self.stage.tabs, &self.stage.list, |_, _| ());
         self.follow();
     }
 
@@ -68,8 +69,8 @@ impl Pinned {
     }
 
     fn sleep(&mut self, pane: u32) {
-        let mut views = self.stage.tabs.iter_mut().flat_map(|tab| &mut tab.views);
-        views.find(|view| view.pane.number == pane).unwrap().end(None);
+        let views = self.stage.tabs.iter_mut().flat_map(Tab::views_mut);
+        views.filter(|view| view.pane.number == pane).for_each(|view| view.end(None));
         self.follow();
     }
 
@@ -98,7 +99,8 @@ impl Pinned {
 }
 
 fn tab(panes: &[Pane], session: &str) -> Tab {
-    Tab::new(&SavedTab { session: session.into(), ..SavedTab::default() }, panes).unwrap()
+    Tab::new(&SavedTab { session: session.into(), ..SavedTab::default() }, &Listed::from(panes.to_vec()).windows())
+        .unwrap()
 }
 
 #[test]
@@ -111,7 +113,7 @@ fn a_window_is_where_it_was_unless_it_needs_its_user() {
     assert_eq!(pinned.panes(), [3, 1, 2], "with nobody in the panel");
     pinned.sign(3, Some(Sign::Works));
     assert_eq!(pinned.panes(), [1, 2, 3]);
-    pinned.stage.tabs[0].views[1].printed = true;
+    pinned.stage.tabs[0].views_mut().nth(1).unwrap().printed = true;
     pinned.sign(2, Some(Sign::Ended));
     assert_eq!(pinned.panes(), [1, 2, 3], "nor what a program prints or says that it did");
 }
@@ -268,7 +270,7 @@ fn what_an_agent_says_is_there_at_once_in_a_window_that_no_tab_has() {
     let mut pinned = Pinned::new("no-tab", 1);
     let far = Far::pane(1, 1);
     pinned.stage.panes.push(Pane { number: far, session: "shed".into(), ..Pane::default() });
-    pinned.stage.panel.take(pinned.stage.panes.clone(), &pinned.stage.tabs, &pinned.stage.list, |_, _| ());
+    pinned.stage.panel.take(pinned.stage.panes.clone().into(), &pinned.stage.tabs, &pinned.stage.list, |_, _| ());
     for number in [4, far] {
         let (stream, server) = sofya_kernel::pair().unwrap();
         let mut view = View::new(pinned.stage.panes.iter().find(|pane| pane.number == number).unwrap().clone());

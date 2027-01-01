@@ -126,8 +126,12 @@ fn known<'from, D: Deserializer<'from>, T: DeserializeOwned>(from: D) -> Result<
     Value::deserialize(from).map(|value| serde_json::from_value(value).ok())
 }
 
-/// Here None would say that nothing changed.
-fn shapes<'from, D: Deserializer<'from>>(from: D) -> Result<Option<Splits>, D::Error> {
+/// Which windows are one, from a build that may write it in another way. Then each pane is alone: None would say that
+/// nothing changed.
+///
+/// # Errors
+/// When it's no JSON at all.
+pub fn shapes<'from, D: Deserializer<'from>>(from: D) -> Result<Option<Splits>, D::Error> {
     let read = |value| serde_json::from_value(value).unwrap_or_else(|why| Splits::unknown(why.to_string()));
     Value::deserialize(from).map(|value| Some(read(value)))
 }

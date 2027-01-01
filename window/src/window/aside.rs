@@ -25,13 +25,13 @@ impl TerminalWindow {
     /// Marks this pane, if it's here, and makes it the one that its tab shows next.
     pub fn mark(&mut self, pane: u32) -> bool {
         let Some(index) = self.tabs.iter().position(|tab| tab.has(pane)) else { return false };
-        let shown = self.view().pane.number;
-        let tab = &mut self.tabs[index];
-        let view = tab.views.iter().position(|view| view.pane.number == pane).unwrap_or(0);
+        let is_shown = self.shown().contains(&pane);
         if index != self.current {
-            tab.front = view;
+            self.tabs[index].turn_to_pane(pane);
         }
-        tab.views[view].rang |= pane != shown;
+        if let Some(view) = self.view_of(pane) {
+            view.rang |= !is_shown;
+        }
         self.stale = true;
         self.name(true);
         true

@@ -7,8 +7,12 @@ pub const NO_WINDOW: &str = "no other window that you were in is awake in this s
 pub const NO_SESSION: &str = "no other session that you were in is awake";
 
 /// The last pane that somebody was in, among those that are `free` and `awake`.
-pub fn last_awake(panes: &[Pane], free: impl Fn(&Pane) -> bool, awake: impl Fn(u32) -> bool) -> Option<&Pane> {
-    let mut left: Vec<_> = panes.iter().filter(|pane| free(pane)).collect();
+pub fn last_awake<'a>(
+    panes: impl IntoIterator<Item = &'a Pane>,
+    free: impl Fn(&Pane) -> bool,
+    awake: impl Fn(u32) -> bool,
+) -> Option<&'a Pane> {
+    let mut left: Vec<_> = panes.into_iter().filter(|pane| free(pane)).collect();
     // The last one is nearly always awake, and asking costs a call.
     while let Some(pane) = last(left.iter().copied()) {
         if awake(pane.number) {

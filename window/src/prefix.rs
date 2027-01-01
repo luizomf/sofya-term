@@ -5,6 +5,8 @@ use winit::{
     keyboard::{Key, ModifiersState, NamedKey, NativeKeyCode, PhysicalKey},
 };
 
+use crate::layout::Side;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Command {
     Open,
@@ -25,6 +27,10 @@ pub enum Command {
     Sleep,
     /// Ends the pane for good.
     End,
+    /// Goes to the pane at this side.
+    Toward(Side),
+    /// Gives all the room to the pane in front, or back to the others.
+    Zoom,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -124,21 +130,38 @@ pub const fn is_modifier(key: &Key) -> bool {
 
 /// All commands, each with its key.
 pub fn commands() -> Vec<(String, Command)> {
-    let press = |character: char, modifiers| {
-        let (text, physical) = (character.to_string(), PhysicalKey::Unidentified(NativeKeyCode::Unidentified));
-        let key = Key::Character(text.as_str().into());
-        find(Press { physical, key: &key, text: Some(&text), modifiers, state: ElementState::Pressed, repeat: false })
+    let press = |key: Key, text: Option<&str>, modifiers| {
+        let physical = PhysicalKey::Unidentified(NativeKeyCode::Unidentified);
+        find(Press { physical, key: &key, text, modifiers, state: ElementState::Pressed, repeat: false })
     };
-    let alone = ('!'..='~').map(|key| (key.to_string(), press(key, ModifiersState::empty())));
+    let type_it = |character: char, modifiers| {
+        let text = character.to_string();
+        press(Key::Character(text.as_str().into()), Some(&text), modifiers)
+    };
+    let alone = ('!'..='~').map(|key| (key.to_string(), type_it(key, ModifiersState::empty())));
     let control =
-        ('a'..='z').map(|key| (format!("Control {}", key.to_uppercase()), press(key, ModifiersState::CONTROL)));
-    alone.chain(control).filter_map(|(key, command)| Some((key, command?))).collect()
+        ('a'..='z').map(|key| (format!("Control {}", key.to_uppercase()), type_it(key, ModifiersState::CONTROL)));
+    let arrows =
+        [("←", NamedKey::ArrowLeft), ("→", NamedKey::ArrowRight), ("↑", NamedKey::ArrowUp), ("↓", NamedKey::ArrowDown)];
+    let arrows = arrows.map(|(name, key)| (name.to_owned(), press(Key::Named(key), None, ModifiersState::empty())));
+    alone.chain(control).chain(arrows).filter_map(|(key, command)| Some((key, command?))).collect()
 }
 
 fn find(Press { key, text, modifiers, .. }: Press<'_>) -> Option<Command> {
     if modifiers.control_key() {
         let is_panel = modifiers == ModifiersState::CONTROL && matches!(key.as_ref(), Key::Character("l"));
         return is_panel.then_some(Command::Panel);
+    }
+    if let Key::Named(named) = key
+        && modifiers.is_empty()
+    {
+        return Some(Command::Toward(match named {
+            NamedKey::ArrowLeft => Side::Left,
+            NamedKey::ArrowRight => Side::Right,
+            NamedKey::ArrowUp => Side::Up,
+            NamedKey::ArrowDown => Side::Down,
+            _ => return None,
+        }));
     }
     // A capital is another key, unless Caps Lock made it.
     let plain = if let Key::Character(plain) = key { Some(plain.as_str()) } else { None };
@@ -156,6 +179,7 @@ fn find(Press { key, text, modifiers, .. }: Press<'_>) -> Option<Command> {
         "s" | "w" => Command::Panel,
         "x" => Command::Sleep,
         "&" => Command::End,
+        "z" => Command::Zoom,
         digit => Command::Go(digit.parse().ok().filter(|digit| (1..=9).contains(digit))?),
     })
 }
@@ -206,10 +230,26 @@ mod tests {
             (KeyCode::KeyS, "s", "s", NONE, Command::Panel),
             (KeyCode::KeyW, "w", "w", NONE, Command::Panel),
             (KeyCode::KeyX, "x", "x", NONE, Command::Sleep),
+            (KeyCode::KeyZ, "z", "z", NONE, Command::Zoom),
             (KeyCode::Digit7, "7", "&", ModifiersState::SHIFT, Command::End),
         ] {
             assert_eq!(after_prefix(code, key, text, modifiers), Step::Do(wanted), "{text}");
         }
+    }
+
+    #[test]
+    fn an_arrow_after_it_is_a_side() {
+        let after = |named, modifiers| {
+            let mut prefix = Prefix::default();
+            press(&mut prefix, KeyCode::KeyB, "b", "\u{2}", CONTROL);
+            let (physical, key) = (PhysicalKey::Code(KeyCode::ArrowLeft), Key::Named(named));
+            let state = ElementState::Pressed;
+            prefix.press(Press { physical, key: &key, text: None, modifiers, state, repeat: false }, false)
+        };
+        assert_eq!(after(NamedKey::ArrowLeft, NONE), Step::Do(Command::Toward(Side::Left)));
+        assert_eq!(after(NamedKey::ArrowDown, NONE), Step::Do(Command::Toward(Side::Down)));
+        assert_eq!(after(NamedKey::ArrowLeft, ModifiersState::SHIFT), Step::Unknown);
+        assert_eq!(after(NamedKey::Enter, NONE), Step::Unknown);
     }
 
     #[test]

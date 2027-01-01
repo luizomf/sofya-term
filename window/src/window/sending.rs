@@ -16,7 +16,7 @@ use crate::{
     keys,
     sending::{self, Way},
     system::{self, Piece},
-    tab::AppEvent,
+    tab::{AppEvent, Tab},
     view::View,
 };
 
@@ -63,7 +63,7 @@ impl TerminalWindow {
     }
 
     pub(super) fn view_of(&mut self, pane: u32) -> Option<&mut View> {
-        self.tabs.iter_mut().flat_map(|tab| &mut tab.views).find(|view| view.pane.number == pane)
+        self.tabs.iter_mut().flat_map(Tab::views_mut).find(|view| view.pane.number == pane)
     }
 
     /// Gives panes what they waited for, and shows how much has gone.
@@ -76,7 +76,7 @@ impl TerminalWindow {
                 view.ask();
             }
         }
-        let views: Vec<_> = self.tabs.iter().flat_map(|tab| &tab.views).collect();
+        let views: Vec<_> = self.tabs.iter().flat_map(Tab::views).collect();
         let free = self
             .sendings
             .go_on(|pane| views.iter().find(|view| view.pane.number == pane).map_or(Way::Gone, |view| view.way()));

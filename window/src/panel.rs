@@ -30,7 +30,7 @@ pub use look::on_panel;
 use look::{Field, Frame, Look, Plan, Shown};
 use menu::{Choice, Menu};
 use rows::{Entry, Item, Rows, Session, Step};
-use sofya_panes::{Pane, SHELLS, agents::Agent, index, is_plain, sessions};
+use sofya_panes::{Pane, SHELLS, Window, agents::Agent};
 use winit::{
     event::{ElementState, KeyEvent},
     keyboard::{Key, ModifiersState, NamedKey, PhysicalKey},
@@ -47,7 +47,7 @@ use crate::{
     quit::{Ending, Fate, host},
     search::{Search, Wanted},
     sessions::host as this_machine,
-    shells::Shells,
+    shells::{Listed, Shells},
     tab::Tab,
     view::View,
 };
@@ -139,7 +139,7 @@ struct Open {
     composing: String,
     rows: Rows,
     menu: Option<Menu>,
-    panes: Vec<Pane>,
+    listed: Listed,
     others: Vec<Other>,
     /// By the number of the machine.
     machines: HashMap<u32, Machine>,
@@ -186,7 +186,7 @@ impl Panel {
     pub fn open(
         &mut self,
         [pinned, typing]: [bool; 2],
-        panes: Vec<Pane>,
+        listed: Listed,
         (tabs, here, told): (&[Tab], u32, &HashMap<u32, Told>),
         list: &Shells,
         hear: impl Fn(u64, News) + Clone + Send + 'static,
@@ -198,7 +198,7 @@ impl Panel {
             composing: String::new(),
             rows: Rows::new(self.unfolded),
             menu: None,
-            panes: vec![],
+            listed: Listed::default(),
             others: vec![],
             machines: HashMap::new(),
             hover: None,
@@ -213,7 +213,7 @@ impl Panel {
             drawn: None,
             ticks: None,
         });
-        self.take(panes, tabs, list, hear);
+        self.take(listed, tabs, list, hear);
         self.follow(tabs, here, told);
         self.sort();
     }
@@ -381,7 +381,7 @@ impl Panel {
     pub fn read_folders(&mut self, tell: impl Fn(Found) + Clone + Send + 'static) {
         if let Some(open) = &self.open {
             let home = env::home_dir();
-            self.folders.read(&folders_of(&open.panes), home.as_deref(), tell);
+            self.folders.read(&folders_of(&open.listed.panes), home.as_deref(), tell);
         }
     }
 
@@ -394,15 +394,16 @@ impl Panel {
     /// they are.
     pub fn take(
         &mut self,
-        panes: Vec<Pane>,
+        mut listed: Listed,
         tabs: &[Tab],
         list: &Shells,
         hear: impl Fn(u64, News) + Clone + Send + 'static,
     ) {
         let Some(open) = &mut self.open else { return };
-        let panes: Vec<_> = panes.into_iter().filter(|pane| !pane.covered).collect();
+        listed.panes.retain(|pane| !pane.covered);
+        let panes = &listed.panes;
         let mut before = std::mem::take(&mut open.others);
-        for pane in &panes {
+        for pane in panes {
             if tabs.iter().any(|tab| tab.has(pane.number)) {
                 continue;
             }
@@ -415,14 +416,14 @@ impl Panel {
             }
         }
         open.machines.clear();
-        for pane in &panes {
+        for pane in panes {
             if let Some(machine) = far::machine_of(pane.number) {
                 let known = |far::Known { host, home, trouble, .. }| Machine { host, home, is_away: trouble.is_some() };
                 let found = || list.known(pane.number).map_or_default(known);
                 open.machines.entry(machine).or_insert_with(found);
             }
         }
-        open.panes = panes;
+        open.listed = listed;
     }
 
     /// Whether to take what a program changed, such as a title. Some change it many times a second, and each time the
@@ -456,10 +457,11 @@ impl Panel {
     pub fn follow(&mut self, tabs: &[Tab], here: u32, told: &HashMap<u32, Told>) -> bool {
         let Some(open) = &mut self.open else { return false };
         (open.followed, open.due) = (Some(Instant::now()), None);
-        let of_tabs = tabs.iter().flat_map(|tab| &tab.views).map(|view| (view, view.is_awake()));
+        let of_tabs = tabs.iter().flat_map(Tab::views).map(|view| (view, view.is_awake()));
         let views: Vec<_> = of_tabs.chain(open.others.iter().map(|other| (&other.view, true))).collect();
         let find = |pane: &Pane| views.iter().find(|(view, _)| view.pane.number == pane.number);
         let machine = |pane: &Pane| far::machine_of(pane.number).and_then(|machine| open.machines.get(&machine));
+        let windows = open.listed.windows();
         let entry = |pane: &Pane, is_plain: bool| {
             let found = find(pane);
             let (name, title, host) = describe(pane, found.map(|(view, _)| *view));
@@ -477,7 +479,8 @@ impl Panel {
             let Told { sign, words, since } = told.get(&pane.number).cloned().unwrap_or_default();
             Entry {
                 pane: pane.number,
-                number: if is_plain { 0 } else { index(&open.panes, pane) },
+                number: windows.of_pane(pane.number).filter(|_| !is_plain).map_or(0, |window| windows.index(window)),
+                address: far::address(&windows, pane, None),
                 tells: !is_plain && !is_shown_by_its_picture(&name, agent),
                 name: if is_all_said {
                     String::new()
@@ -504,8 +507,8 @@ impl Panel {
             }
         };
         let session = |key: &str| {
-            let is_plain = is_plain(&open.panes, key);
-            let panes = || sofya_panes::session(&open.panes, key);
+            let is_plain = windows.is_plain(key);
+            let panes = || windows.session(key).flat_map(Window::panes);
             let what_runs = |pane: &Pane| {
                 find(pane).map_or_else(|| View::new(pane.clone()).what_runs(), |(view, _)| view.what_runs())
             };
@@ -519,7 +522,7 @@ impl Panel {
                 entries: panes().map(|pane| entry(pane, is_plain)).collect(),
             }
         };
-        let now = sessions(&open.panes).into_iter().map(session).collect();
+        let now = windows.sessions().into_iter().map(session).collect();
         let is_free = open.is_free();
         self.change(|rows| {
             rows.follow(now);
@@ -535,7 +538,7 @@ impl Panel {
         let Some(open) = &mut self.open else { return false };
         let (before, slept) = (open.rows.groups().to_vec(), open.rows.fold());
         change(&mut open.rows);
-        open.rows.set_folders(self.folders.without(&folders_of(&open.panes)));
+        open.rows.set_folders(self.folders.without(&folders_of(&open.listed.panes)));
         let (after, sleep) = (open.rows.groups(), open.rows.fold());
         if after == before && sleep == slept {
             return false;
@@ -1184,12 +1187,12 @@ mod tests {
             };
             let panes: Vec<_> = (1..=sessions * 3).map(pane).collect();
             let tab = SavedTab { session: "garden-00".into(), pane: 3, ..SavedTab::default() };
-            let tabs = vec![Tab::new(&tab, &panes).unwrap()];
+            let tabs = vec![Tab::new(&tab, &Listed::from(panes.clone()).windows()).unwrap()];
             Self { panel: Panel::default(), panes, tabs, list: List::at(&folder).unwrap().into() }
         }
 
         pub fn open(&mut self, how: [bool; 2]) {
-            self.panel.open(how, self.panes.clone(), (&self.tabs, 3, &HashMap::new()), &self.list, |_, _| ());
+            self.panel.open(how, self.panes.clone().into(), (&self.tabs, 3, &HashMap::new()), &self.list, |_, _| ());
             self.panel.fit(PLACE);
         }
 
@@ -1384,7 +1387,7 @@ mod tests {
         let Wish::Go { pane, .. } = stage.panel.click(false) else { panic!("there's nothing there") };
         assert!(pane <= 3);
         stage.panes.retain(|pane| pane.number > 3);
-        stage.panel.take(stage.panes.clone(), &[], &stage.list, |_, _| ());
+        stage.panel.take(stage.panes.clone().into(), &[], &stage.list, |_, _| ());
         assert!(stage.panel.follow(&[], 0, &HashMap::new()));
         assert!(stage.panel.point(at), "a click says where it is, and it hasn't moved");
         assert_eq!(stage.panel.click(false), Wish::Nothing, "another one moved there");
@@ -1420,7 +1423,7 @@ mod tests {
         assert_eq!((fold(&stage), stage.panel.is_stale()), (Some(12), false));
         for left in [11, 0] {
             stage.panes.truncate(left);
-            stage.panel.take(stage.panes.clone(), &[], &stage.list, |_, _| ());
+            stage.panel.take(stage.panes.clone().into(), &[], &stage.list, |_, _| ());
             assert!(stage.panel.follow(&[], 0, &HashMap::new()), "it says another number");
             assert_eq!((fold(&stage), stage.panel.is_stale()), (Some(left).filter(|left| *left > 0), true));
             stage.panel.marks();

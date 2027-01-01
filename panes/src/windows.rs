@@ -126,6 +126,34 @@ impl<'a> Windows<'a> {
         self.iter().flat_map(Window::panes)
     }
 
+    #[must_use]
+    pub fn pane(&self, number: u32) -> Option<&'a Pane> {
+        self.panes().find(|pane| pane.number == number)
+    }
+
+    /// The names of the sessions, in the order of the list.
+    #[must_use]
+    pub fn sessions(&self) -> Vec<&'a str> {
+        let mut seen = HashSet::new();
+        let names = self.iter().filter(|window| window.first.damage.is_none()).map(Window::session);
+        names.filter(|name| seen.insert(*name)).collect()
+    }
+
+    /// Whether nobody asked for this session: it has one window, split or not, and nobody gave a name to either.
+    #[must_use]
+    pub fn is_plain(&self, name: &str) -> bool {
+        let mut windows = self.session(name);
+        windows.next().is_some_and(|window| window.panes().all(Pane::is_unnamed)) && windows.next().is_none()
+    }
+
+    /// Where to go in a session: to the last pane that its user was in, among those that are awake. Only if all of
+    /// them are asleep, one wakes.
+    pub fn entry(&self, name: &str, awake: impl Fn(u32) -> bool) -> Option<&'a Pane> {
+        let awake = self.session(name).flat_map(Window::panes).filter(|pane| awake(pane.number));
+        let place = |pane: &&Pane| (pane.visited, Reverse((pane.order, pane.number)));
+        awake.max_by_key(place).or_else(|| self.current(name).map(Window::current))
+    }
+
     /// The windows of a session, in the order of their row.
     pub fn session<'b>(&'b self, name: &str) -> impl Iterator<Item = &'b Window<'a>> {
         self.iter().filter(move |window| window.first.damage.is_none() && window.session() == name)

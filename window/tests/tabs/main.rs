@@ -32,6 +32,7 @@ mod refused;
 mod respawn;
 mod said;
 mod sizes;
+mod split;
 mod trust;
 mod unread;
 mod waits;
