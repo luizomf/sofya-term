@@ -196,7 +196,7 @@ before by the same `ssh`.
 - **A name is one spelling.** `me@cave` or `-p 22 cave` counts as a new name for `cave`, and is checked as one.
 - **It gets no more here than a program that prints.** It can't run anything here, nor read anything, though it can keep the app busy with large
   screens while its tab shows. Its pace is limited to 500 messages a second for a window, without the pieces of a picture, and 20 lines a second
-  for its list. Its size, to 1024 windows, 64 KB for a title or a notice, and 512 MB for all the pictures of a screen.
+  for its list. Its size, to 1024 windows, 64 KB for a title or a notice, and less than 1 GB for the pictures of one window, whether its tab shows or not.
 
 ## What another machine copies
 

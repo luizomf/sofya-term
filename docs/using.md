@@ -47,7 +47,7 @@ The first window that you ever open has one line about what stays when you close
 | type `exit`, or press `Shift+Cmd+W` or `Ctrl+B` `&` | it ends and leaves the list, for good |
 | [end a window from the panel](#end-a-window-from-the-panel) | it ends, and leaves the list when you leave the panel. Until then you can have it back |
 | quit (`Cmd+Q`), with every window in a tab and nothing running | it ends, and every window sleeps |
-| quit with something running, or a window without a tab | Sofya asks. Enter leaves all of them running |
+| quit with something running, or a window with a name and no tab | Sofya asks. Enter leaves all of them running |
 | nothing, and the app crashes | it goes on. The shells don't live in the app |
 | restart the computer | everything that ran ends. Your tabs and windows come back asleep |
 
@@ -58,8 +58,9 @@ one before. `Cmd+P` lists everything that still runs, with a tab or without one.
 background, ends when you close it. Give it a name or a second window and it stays. When Sofya can't tell what a shell is
 doing, it keeps it.
 
-**Quitting asks** when something runs, or when there are windows without a tab. Enter leaves everything as it is, idle shells
-included. The other button, *Quit and End Them*, puts everything to sleep. The next time your tabs are where they were, and a window
+**Quitting asks** when something runs, or when a window with a name has no tab. Enter leaves everything as it is, idle shells
+included. A shell with no tab and no name that only waits ends with no question: it's what is left of a tab that was closed
+while something ran in it, with what that printed. The other button, *Quit and End Them*, puts everything to sleep. The next time your tabs are where they were, and a window
 that slept has a new shell in the same folder. A tab from `sofya -e` runs its command again. Logging out or shutting down doesn't ask.
 
 Closing the last app window leaves Sofya in the Dock, and a click there opens it again. On Linux the app ends, and the shells
