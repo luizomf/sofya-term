@@ -9,8 +9,9 @@
 
 A terminal for macOS, and more recently Linux, made to work with AI agents. Close the window, and they keep going.
 
-> **Alpha, built in the open.** I work on it every day, and a lot is still being tested. Something may break on your machine: if it does,
-> [tell me](https://github.com/luizomf/sofya-term/issues). Here's [what it doesn't do yet](#what-it-keeps-and-what-it-doesnt-do).
+> **Alpha, built in the open,** and [ready to try](docs/install.md). I work on it every day, and a lot is still being tested. Something may
+> break on your machine: if it does, [tell me](https://github.com/luizomf/sofya-term/issues). Here's
+> [what it doesn't do yet](#what-it-keeps-and-what-it-doesnt-do).
 
 An agent works for an hour. Meanwhile you close its tab, forget where another one was, or restart the computer. In Sofya each shell
 runs in a server of its own, and the window only draws it: close it in the middle of the work, open it again, and the work is still going.
@@ -85,10 +86,13 @@ uses [kitty's protocol](docs/using.md#images) can, such as `timg` and yazi:
 
 ## Install
 
-> **The first download isn't out yet.** It will be on [the page of releases](https://github.com/luizomf/sofya-term/releases). Until then,
-> [build it yourself](#build-it-yourself).
+On a Mac with an Apple chip, or on Debian, Ubuntu or Fedora with Wayland, in a terminal:
 
-**[Install the alpha](docs/install.md)** on a Mac with an Apple chip, or on Debian, Ubuntu or Fedora with Wayland: it's one line in a terminal, or a package.
+```sh
+curl -fsSL https://github.com/luizomf/sofya-term/releases/latest/download/install.sh | sh
+```
+
+[**Installing the alpha**](docs/install.md) says what that line does, and has the files for those who prefer to do it by hand.
 Anything may change from one alpha to the next. An update may ask you to end your open shells first, and its notes say when.
 
 Sofya sends nothing to anybody: no telemetry, no account, no check for updates. It only reaches other machines by your own `ssh`, and only those
