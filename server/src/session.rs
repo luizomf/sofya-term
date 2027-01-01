@@ -258,7 +258,7 @@ fn first_window(listener: &UnixListener, clients: &mut Vec<Client>) -> Outcome<O
 /// for them again and again.
 fn welcome(listener: &UnixListener, clients: &mut Vec<Client>) -> bool {
     loop {
-        match listener.accept() {
+        match sofya_kernel::room().and_then(|()| listener.accept()) {
             Ok((stream, _)) => clients.extend(Client::new(stream)),
             Err(error) => return error.kind() == ErrorKind::WouldBlock,
         }

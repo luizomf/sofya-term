@@ -7,6 +7,7 @@
 //! And on any system, a program that is only starting has a copy of everything for some milliseconds.
 
 use std::{
+    fs::File,
     io,
     os::{
         fd::AsRawFd as _,
@@ -62,6 +63,16 @@ pub fn connect(to: &Path) -> io::Result<UnixStream> {
     UnixStream::connect(to)
 }
 
+/// Fails if this program, or the whole system, has no file left.
+///
+/// Ask before you accept a connection: to do that with no file left ends it on a Mac, while on Linux it goes on waiting.
+///
+/// # Errors
+/// What `accept` would have said.
+pub fn room() -> io::Result<()> {
+    File::open("/dev/null").map(drop)
+}
+
 /// As `UnixListener::accept`, but no program gets a copy by accident. After this the listener itself never blocks.
 ///
 /// # Errors
@@ -75,6 +86,7 @@ pub fn accept(listener: &UnixListener) -> io::Result<UnixStream> {
         // SAFETY: this is one struct, as the count says, and it lives until this returns. If it fails, the listener
         // says why.
         unsafe { libc::poll(&raw mut waiting, 1, -1) };
+        room()?;
         let turn = alone();
         let came = listener.accept();
         drop(turn);
