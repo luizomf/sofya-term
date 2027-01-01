@@ -71,7 +71,7 @@ impl Home {
         self.list.start_with(Path::new(env!("CARGO_BIN_EXE_sofya-server")), pane, how).unwrap();
     }
 
-    /// One whose startup files still run when it's no new shell any more by its age.
+    /// One whose startup files run until `let_go_after`.
     fn begin_slowly(&self, session: &str) -> (u32, UnixStream) {
         let (automatic, folder) = (Some(session.into()), Some(self.path.clone()));
         let pane = Pane { session: session.into(), automatic, folder, ..Pane::default() };
@@ -87,12 +87,19 @@ impl Home {
 
     fn start_slowly(&self, pane: &Pane) -> (u32, UnixStream) {
         let began = self.path.join("began");
-        fs::write(self.path.join(".profile"), "touch began; sleep 5\n").unwrap();
+        fs::write(self.path.join(".profile"), "touch began; until [ -e go ]; do sleep 0.1; done\n").unwrap();
         self.start(pane, &[], "/bin/bash");
         let window = self.show(pane.number);
         until(|| began.exists());
         fs::remove_file(began).unwrap();
         (pane.number, window)
+    }
+
+    /// Lets one that began slowly get to its prompt, after so many seconds. After three it's no new shell any more by its
+    /// age, and whoever closes it, for ten at most, looks again each second.
+    fn let_go_after(&self, seconds: u64) {
+        thread::sleep(Duration::from_secs(seconds));
+        fs::write(self.path.join("go"), "").unwrap();
     }
 
     fn show(&self, pane: u32) -> UnixStream {
@@ -255,15 +262,22 @@ fn a_command_that_a_shell_is_about_to_run_keeps_it() {
         return;
     }
     let home = Home::new("hook");
-    fs::write(home.path.join(".zshrc"), "zmodload zsh/zselect\npreexec() { zselect -t 25 }\n").unwrap();
+    // Each command waits for the file, however long this takes to ask.
+    let rc = "zmodload zsh/zselect\npreexec() { until [[ -e go ]] { zselect -t 1 } }\n";
+    fs::write(home.path.join(".zshrc"), rc).unwrap();
+    let go = home.path.join("go");
+    fs::write(&go, "").unwrap();
     let pane = home.begin_in("docs", &[], "/bin/zsh");
     for delay in [40, 80, 120] {
+        fs::remove_file(&go).unwrap();
         let window = home.show(pane);
         say(&window, &Request::Text("touch it\r".into()));
         thread::sleep(Duration::from_millis(delay));
         leave(window);
         assert!(!home.list.end_plain(pane).unwrap(), "{delay} ms later");
         assert!(!home.list.sleep_at_rest(pane).unwrap(), "{delay} ms later");
+        assert!(!home.path.join("it").exists());
+        fs::write(&go, "").unwrap();
         until(|| home.path.join("it").exists());
         fs::remove_file(home.path.join("it")).unwrap();
         thread::sleep(Duration::from_millis(100));
@@ -352,7 +366,10 @@ fn a_shell_that_takes_long_to_start_goes_with_its_tab_if_nobody_touched_it() {
     let home = Home::new("slow");
     let (pane, window) = home.begin_slowly("docs");
     leave(window);
-    assert!(home.list.close(pane, true, || false).unwrap() && !home.list.has(pane).unwrap());
+    thread::scope(|scope| {
+        scope.spawn(|| home.let_go_after(4));
+        assert!(home.list.close(pane, true, || false).unwrap() && !home.list.has(pane).unwrap());
+    });
 }
 
 /// What it does once it has started may be what somebody typed meanwhile, with an Enter or without one.
@@ -374,6 +391,7 @@ fn a_slow_shell_stays_with_what_was_typed_while_its_tab_was_closing() {
     let (pane, window) = home.begin_slowly("docs");
     let list = home.list.clone();
     let closing = thread::spawn(move || list.close(pane, true, || false).unwrap());
+    home.let_go_after(6);
     home.until_it_waits(pane);
     say(&window, &Request::Text("touch said\r".into()));
     until(|| home.path.join("said").exists());
@@ -394,6 +412,7 @@ fn a_slow_shell_goes_though_its_server_takes_long_to_answer() {
     home.signal(pane, "-STOP");
     thread::sleep(Duration::from_secs(3)); // longer than anybody waits for one answer
     home.signal(pane, "-CONT");
+    home.let_go_after(0);
     assert!(closing.join().unwrap() && !home.list.has(pane).unwrap());
 }
 
@@ -405,6 +424,7 @@ fn a_server_that_cannot_say_whether_somebody_typed_there_keeps_a_slow_shell() {
     home.make_older(pane);
     leave(window);
     assert!(!home.list.close(pane, true, || false).unwrap() && home.is_awake(pane));
+    home.let_go_after(0);
     home.until_it_waits(pane);
     assert!(home.list.close(pane, true, || false).unwrap(), "once it waits, nothing would be lost");
 }
@@ -443,8 +463,10 @@ fn close_slow_split(name: &str, alone: bool, [before, meanwhile]: [Happens; 2]) 
 #[test]
 fn a_slow_shell_beside_another_goes_unless_somebody_typed_in_it() {
     const NOTHING: Happens = |_, _, _| {};
+    let goes_on: Happens = |home, _, _| home.let_go_after(4);
     let early: Happens = |_, _, window| say(window, &Request::Text("echo hello\r".into()));
     let late: Happens = |home, slow, window| {
+        home.let_go_after(6);
         home.until_it_waits(slow);
         say(window, &Request::Text("touch said\r".into()));
         until(|| home.path.join("said").exists());
@@ -456,12 +478,13 @@ fn a_slow_shell_beside_another_goes_unless_somebody_typed_in_it() {
         home.signal(slow, "-STOP");
         thread::sleep(Duration::from_secs(3));
         home.signal(slow, "-CONT");
+        home.let_go_after(0);
     };
     // A server lives as long as its shell, and an older one can't say whether somebody typed there.
     let older: Happens = |home, slow, _| home.make_older(slow);
     thread::scope(|scope| {
         for (name, happens, goes) in [
-            ("slow", [NOTHING; 2], true),
+            ("slow", [NOTHING, goes_on], true),
             ("early", [early, NOTHING], false),
             ("late", [NOTHING, late], false),
             ("stuck", [NOTHING, stuck], true),
