@@ -41,13 +41,16 @@ fn home(name: &str, profile: &str) -> Home {
     home
 }
 
+/// What is in this file, once a whole line is there: a shell makes the file before it writes.
 fn until_there(file: &Path) -> String {
     let end = Instant::now() + PATIENCE;
-    while !file.exists() {
-        assert!(Instant::now() < end, "there's no {}", file.display());
+    loop {
+        match fs::read_to_string(file) {
+            Ok(text) if text.ends_with('\n') => return text,
+            _ => assert!(Instant::now() < end, "there's no {}", file.display()),
+        }
         thread::sleep(Duration::from_millis(10));
     }
-    fs::read_to_string(file).unwrap()
 }
 
 #[test]
