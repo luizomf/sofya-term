@@ -326,13 +326,16 @@ fn what_goes_wrong_after_the_yes_is_said_with_no_box() {
         }
         let told = || fs::read_to_string(app.folder.join("called")).unwrap_or_default();
         let boxes = || fs::read_to_string(app.folder.join("boxes")).unwrap_or_default();
-        thread::sleep(Duration::from_secs(4));
+        app.until_it_says("Sofya is on its way to box");
+        app.until_it_says("This tab stays where it is. box: Only a part of it arrived");
+        if goes_on {
+            until("it says so elsewhere too", || told().contains("What you asked for didn't come"), told);
+        }
+        thread::sleep(Duration::from_secs(1)); // for what must not come
         assert_eq!((boxes(), has_it(&there)), (String::new(), false));
         assert_eq!(told().contains("What you asked for didn't come"), goes_on, "{}", told());
         assert!(!told().contains("This tab"), "whoever reads it may be in another: {}", told());
         assert_eq!(app.panes(), [1]);
-        app.until_it_says("Sofya is on its way to box");
-        app.until_it_says("This tab stays where it is. box: Only a part of it arrived");
     }
 }
 
