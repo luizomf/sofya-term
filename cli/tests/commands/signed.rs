@@ -4,9 +4,11 @@ use rustix::process::{Pid, Signal, kill_process};
 
 use super::*;
 
-/// An agent that writes down what it's told, and asks something when told to.
+/// An agent that writes down what it's told, and asks something when told to. As an agent does, it takes each key when
+/// it comes: one that reads whole lines gets no text without its Enter.
 const AGENT: &str = r#"
 say() { printf '\033]7501;%s\a' "$1"; }
+stty -icanon min 1 time 0
 say 'state=idle:app=agent'
 while read -r line; do
   say 'state=working'; echo "$line" >> heard

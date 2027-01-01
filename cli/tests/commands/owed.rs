@@ -5,13 +5,16 @@ use sofya_cli::{News, hear};
 
 use super::*;
 
-/// An agent that runs what a message has after `run`, writes down each message, and asks something when told to.
+/// An agent that runs what a message has after `run`, writes down each message, and asks something when told to. As
+/// an agent does, it takes each key when it comes, also while it works: one that reads whole lines gets no message then.
+/// The `cat` of Alpine would keep the pipe to itself while it waits for a key.
 const AGENT: &str = r#"
 say() { printf '\033]7501;%s\a' "$1"; }
-ask() { say 'state=blocked:kind=question'; read -r answer; say 'state=working'; }
+ask() { say 'state=blocked:kind=question'; read -r answer <&3; say 'state=working'; }
 echo $$ > "process-$1"
+stty -icanon min 1 time 0; mkfifo "keys-$1"; dd bs=1 < /dev/tty > "keys-$1" 2> /dev/null & exec 3< "keys-$1"
 say 'state=idle:app=agent'
-while read -r line; do
+while read -r line <&3; do
   say 'state=working'; echo "$line" >> "heard-$1"
   case "$line" in *"run "*) eval "${line#*run }" ;; esac
   say 'state=done'

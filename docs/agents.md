@@ -424,6 +424,12 @@ message is typed, and its command fails at once with 1 and says why.
 
 **One that's at work gets your message and may read it only later,** when a step of its work ends, or all of it. `--no-wait` says so if it was
 at work, as far as that one says how it is. Sofya can't see when it takes up what you wrote. If that matters, ask for a short word back.
+A program that reads whole lines, as a script with `read` does, takes nothing while it works: your line would wait in the terminal, and its
+shell would run it if the program ended first. So while such a program says that it's at work, `type` types nothing for it and fails with
+1, and `wait-window` waits until it says that it rests. A text with no Enter isn't typed for it either, nor one with a line break in it:
+write to it one line at a time. All of this goes by what the program says and by how it reads when you write. One that never says that
+it works gets your line at any time. And one with a line editor of its own, as Python's `input()` has with readline, reads each key while
+it waits and whole lines only while it works, so it still gets a message of two lines, and the second waits there.
 
 **If the other one stops and says nothing to you, Sofya does.** Once an agent that you wrote to has been still for 10 seconds without a word to you,
 one line comes as your next message: `[from Sofya, not from your user] The agent in %20 ended its turn and wrote nothing to you`, or that it asks

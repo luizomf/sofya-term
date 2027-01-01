@@ -259,6 +259,79 @@ fn an_agent_is_heard_whatever_shell_of_the_account_began_it() {
     }
 }
 
+/// An agent that reads whole lines, as a script with `read` does, and works for as long as the file `busy` is there.
+const WORKS: &str = r#"
+say() { printf '\033]7501;%s\a' "$1"; }
+echo $$ > process
+say 'state=idle:app=agent'
+while read -r line; do
+  say 'state=working'; echo "$line" >> heard
+  while [ -e busy ]; do sleep 0.05; done
+  say 'state=done'
+done
+"#;
+
+impl Home {
+    fn with_one_that_works(name: &str) -> Self {
+        let home = Self::with_an_agent(name);
+        fs::write(home.folder.join("agent"), WORKS).unwrap();
+        home.begin();
+        home
+    }
+
+    /// In each way, and nothing of it is in the terminal for the shell once the agent is killed.
+    fn gets_nothing(&self, message: &str, words: &str) {
+        for more in [&[message][..], &["--no-wait", message], &["--anyway", message]] {
+            let (code, why) = self.type_there(more);
+            assert!(code == 1 && why.starts_with("sofya: nothing was typed: ") && why.contains(words), "{code}: {why}");
+        }
+        self.kill_the_agent();
+        assert_eq!(self.type_there(&["--shell", "touch meant"]), (0, "ended 0".into()));
+        assert!(self.folder.join("meant").exists() && !self.folder.join("ran").exists());
+    }
+}
+
+/// One that reads whole lines takes none while it works. A message for it would wait in the terminal as a line, and
+/// its shell would be the next to read it. So it isn't typed, and whoever wrote it hears when it can be.
+#[test]
+fn an_agent_that_reads_whole_lines_gets_no_message_while_it_works() {
+    let home = Home::with_one_that_works("gone-at-work");
+    let status = || home.with_zsh(&["display", "-p", "-t", "%1", "#{pane_status}"]).1;
+    for word in ["first", "second"] {
+        fs::write(home.folder.join("busy"), "").unwrap();
+        assert_eq!(home.type_there(&["--no-wait", word]).0, 0, "{word}: it rests");
+        home.until("its work", || home.file("heard").ends_with(&format!("{word}\n")) && status() == "working");
+        let (code, why) = home.type_there(&["--no-wait", "too soon"]);
+        assert!(code == 1 && why.contains("reads whole lines and is at work"), "{code}: {why}");
+        if word == "first" {
+            fs::remove_file(home.folder.join("busy")).unwrap();
+            home.until("its rest", || status() == "done");
+        }
+    }
+    home.gets_nothing(MESSAGE, "wait-window waits until it rests");
+    assert_eq!(home.file("heard"), "first\nsecond\n");
+}
+
+/// It would take the first line, and the second would wait there while it works.
+#[test]
+fn an_agent_that_reads_whole_lines_gets_one_line_at_a_time() {
+    let home = Home::with_one_that_works("gone-two-lines");
+    fs::write(home.folder.join("busy"), "").unwrap();
+    home.gets_nothing(&format!("first\n{MESSAGE}"), "one line at a time");
+    assert_eq!(home.file("heard"), "");
+}
+
+/// It would stay there, and begin the line of whoever types next: its shell, once the agent is gone.
+#[test]
+fn an_agent_that_reads_whole_lines_gets_no_text_without_its_enter() {
+    let home = Home::with_one_that_works("gone-no-enter");
+    let (code, why) = home.with_zsh(&["type", "-t", "%1", "--timeout", "20", MESSAGE]);
+    assert!(code == 1 && why.contains("nothing was typed") && why.contains("has no Enter"), "{code}: {why}");
+    home.kill_the_agent();
+    assert_eq!(home.type_there(&["--shell", "touch meant"]), (0, "ended 0".into()));
+    assert!(home.folder.join("meant").exists() && !home.folder.join("ran").exists());
+}
+
 /// Its first word comes a moment after its brief.
 #[test]
 fn an_agent_that_is_still_opening_gets_its_message_once_it_is_there() {

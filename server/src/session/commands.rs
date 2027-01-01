@@ -32,7 +32,7 @@ use crate::{
     history::bash_changes,
     keys::{encode, gives},
     outgoing::Given,
-    turn::{Mark, Runs, Verdict},
+    turn::{Mark, Record, Runs, Verdict},
     words::{self, Printed},
 };
 
@@ -103,6 +103,13 @@ const UNSURE: &str = "what said that it's an agent there is still in front, and 
                       there, or can't be told from one: it would run this. So it is when the agent is behind a pipe, \
                       between parentheses, or under a shell that gives its commands no group of their own. If it's a \
                       command and not a message, type --shell types it there";
+/// A line that waits in the terminal is for whoever reads next, and the shell of an agent that ended would run it.
+const AT_WORK: &str = "the agent there reads whole lines and is at work, so this would wait in the terminal, where its \
+                       shell would run it if the agent ended first: wait-window waits until it rests";
+const LINES: &str = "the agent there reads whole lines, and this has more than one. The second would wait in the \
+                     terminal, where its shell would run it if the agent ended first: write it one line at a time";
+const NO_ENTER: &str = "the agent there reads whole lines, and this has no Enter. It would wait in the terminal and \
+                        begin the next line that anybody types there, also for its shell: send it with --enter";
 
 /// At the beginning of a line, this has zsh take each `!` of it as it is, and disappears by itself (`zshexpn`, History
 /// Expansion).
@@ -437,6 +444,27 @@ impl Session<'_> {
         Ok(has_enter)
     }
 
+    /// Why these can't be for a program that reads whole lines, if they can't. It takes one line and then works, so a
+    /// second one would wait in the terminal, and so would a text with no Enter after it.
+    fn is_no_line(&mut self, steps: &[Step]) -> Outcome<Option<&'static str>> {
+        let mut has_ended = false;
+        for step in steps {
+            if has_ended {
+                return Ok(Some(LINES));
+            }
+            match step {
+                Step::Paste(text) | Step::Text(text) if text.contains(['\n', '\r']) => return Ok(Some(LINES)),
+                Step::Paste(_) | Step::Text(_) => {}
+                Step::Key(key) => {
+                    let mut bytes = vec![];
+                    encode(&mut self.encoder, &self.terminal, key.clone(), false, &mut bytes)?;
+                    has_ended = gives(key, &bytes);
+                }
+            }
+        }
+        Ok((!has_ended).then_some(NO_ENTER))
+    }
+
     /// Whether an Enter would send what somebody else has begun: a line, or a draft in an input box that is known. In
     /// any other program it may be for a menu, or answer a question.
     fn has_a_line_to_send(&self, now: Instant) -> Outcome<bool> {
@@ -543,11 +571,19 @@ impl Session<'_> {
         if let Some(wait) = self.turn.may_tell(now).filter(|_| typing.awaited && reader == Reader::Any) {
             return Ok(Progress::Going(Errand::Type(typing, reader, since), Some(wait)));
         }
+        // By what it says of itself. Whether a stop answers the last Enter is another matter, and may never be said.
+        let for_lines = reader == Reader::Agent && self.gives_lines();
+        let no_line = if for_lines { self.is_no_line(&typing.steps)? } else { None };
         let trouble = match () {
             () if reader == Reader::Agent && !self.has_agent() => Some(self.why_no_agent().to_owned()),
             () if !typing.anyway && self.turn.is_open() => Some(OPEN.to_owned()),
             () if !typing.anyway && self.turn.is_over() => Some(OVER.into()),
             () if !typing.anyway && self.turn.is_blocked() => Some(ASKS.into()),
+            // As far as the agent says how it is, nothing for it waits in the terminal for a shell to read after it.
+            () if let Some(why) = no_line => Some(why.into()),
+            () if for_lines && self.turn.reports().iter().any(|part| part.record == Record::Working) => {
+                Some(AT_WORK.into())
+            }
             () if typing.awaited && self.reads_untold()? => Some(READS.into()),
             () if typing.awaited && self.turn.is_running() => Some(BUSY.into()),
             () if typing.awaited && !self.turn.will_tell() => Some(self.why_silent(SILENT).to_owned()),
