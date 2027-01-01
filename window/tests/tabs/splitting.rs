@@ -354,6 +354,16 @@ fn a_shell_goes_to_another_tab_or_to_one_of_its_own() {
     app.say("release 240 15");
     app.lift([700, 40], [240, 15]);
     app.until_in("it opens", 2);
+    app.say("drag 720 15");
+    app.until_in("and so does its own", 3);
+    app.say("drag 240 15");
+    app.until_in("and the other again", 2);
+    app.say("drag 720 15");
+    app.say("release 720 15");
+    app.until_in("let go where it is, nothing changes", 3);
+    until_drawn(&app.list, "nothing", &["2", "1", "(4 | 3)"]);
+    app.lift([700, 40], [240, 15]);
+    app.until_in("it opens again", 2);
     app.say("drag 480 560");
     app.say("release 480 560");
     until_drawn(&app.list, "below the one that is alone", &["(2 - 3)", "1", "4"]);
@@ -389,6 +399,34 @@ fn a_tab_whose_session_was_emptied_goes_back_to_its_terminal_or_goes() {
     app.until_in("the terminal where somebody typed the way here", 1);
     assert_eq!(app.tabs().len(), 2);
     app.until_awake("and nothing ended", &[1, 2, 3, 4, 5]);
+
+    app.run(&["new", "-d", "-s", "far", "cat"]);
+    app.run(&["join-pane", "-d", "-h", "-s", "%4", "-t", "far"]);
+    app.press("13 w", "command");
+    app.until_awake("what went on from there isn't of that tab any more", &[2, 3, 4, 5, 6]);
+}
+
+/// The two may be in different windows of the app.
+#[test]
+fn a_session_never_has_two_tabs_even_in_two_windows() {
+    let mut app = App::with_two("two-windows");
+    app.press("45 n", "command");
+    app.until_awake("a window of its own", &[1, 2, 3, 4]);
+    app.until_the_shell_answers();
+    for pane in ["%2", "%3"] {
+        app.run(&["join-pane", "-d", "-h", "-s", pane, "-t", "%4"]);
+    }
+    until_drawn(&app.list, "all there", &["1", "((4 | 3) | 2)"]);
+    let shown = || {
+        let saved = fs::read(app.folder.join("windows.json")).unwrap_or_default();
+        let saved: serde_json::Value = serde_json::from_slice(&saved).unwrap_or_default();
+        let windows = saved["windows"].as_array().cloned().unwrap_or_default();
+        let tabs = windows.iter().flat_map(|window| window["tabs"].as_array().cloned().unwrap_or_default());
+        let mut shown: Vec<_> = tabs.filter_map(|tab| tab["pane"].as_u64()).collect();
+        shown.sort_unstable();
+        shown
+    };
+    until("one has it, and the other is back where it began", || shown() == [1, 4], || format!("{:?}", shown()));
 }
 
 /// Its program runs there, so that is where it stays.

@@ -42,7 +42,7 @@ pub enum Order {
     CloseWindow(u32, bool),
     /// A new shell beside another, in this folder or else in that of the other. The answer has its number.
     Split(Spot, #[serde(with = "text::path")] Option<PathBuf>),
-    /// Takes a window, or a shell of one, to a place beside another of its session. The answer has its number.
+    /// Takes a window, or a shell of one, to a place beside another, also of another session. The answer has its number.
     Join(u32, Spot),
     /// Makes a shell of a split window a window of its own, the last of its session. The answer has its number.
     Break(u32),

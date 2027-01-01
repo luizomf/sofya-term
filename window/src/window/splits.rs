@@ -285,13 +285,18 @@ impl TerminalWindow {
         has_room.then_some((target, layout))
     }
 
-    /// The tab under the mouse that isn't its own, and where it would be there: at the right of all.
-    fn tab_for(&self, pane: u32) -> Option<(usize, Spot)> {
+    /// The tab under the mouse where this pane may go, or where it is.
+    fn tab_under(&self, pane: u32) -> Option<usize> {
         let (_, Some(Slot::On(index)), ids) = self.chrome.slot() else { return None };
-        let index = self.tabs.iter().position(|tab| ids.get(index) == Some(&tab.id))?;
-        let tab = &self.tabs[index];
-        let spot = Spot { of: tab.group().front(), whole: true, side: Side::Right, share: HALF };
-        (!tab.has(pane) && !is_barred(tab, pane)).then_some((index, spot))
+        let is_it = |tab: &Tab| ids.get(index) == Some(&tab.id) && !is_barred(tab, pane);
+        self.tabs.iter().position(is_it)
+    }
+
+    /// That tab if it isn't its own and has room, and where it would be there: at the right of all.
+    fn tab_for(&self, pane: u32) -> Option<(usize, Spot)> {
+        let index = self.tab_under(pane).filter(|index| !self.tabs[*index].has(pane))?;
+        let spot = Spot { of: self.tabs[index].group().front(), whole: true, side: Side::Right, share: HALF };
+        self.has_room_in(index, spot).then_some((index, spot))
     }
 
     /// Whether the window in front of that tab has room for one more there.
@@ -305,17 +310,14 @@ impl TerminalWindow {
     /// Shows where a pane that goes with the mouse would land.
     pub(super) fn carry(&mut self, pane: u32, at: [f64; 2]) {
         self.point_out(None);
-        let tab = self.tab_for(pane);
         let landing = match self.chrome.slot() {
             (_, Some(Slot::Between(index)), _) => Some(Landing::Between(index)),
-            (_, Some(Slot::On(_)), _) => {
-                tab.filter(|(tab, spot)| self.has_room_in(*tab, *spot)).map(|(tab, _)| Landing::Tab(self.tabs[tab].id))
-            }
+            (_, Some(Slot::On(_)), _) => self.tab_for(pane).map(|(tab, _)| Landing::Tab(self.tabs[tab].id)),
             _ => self.target(pane, at).and_then(|(target, after)| {
                 Some(Landing::In(after.place(pane).block?, matches!(target, Target::Swap(_))))
             }),
         };
-        let opens = tab.map(|(tab, _)| tab).filter(|tab| *tab != self.current).map(|tab| self.tabs[tab].id);
+        let opens = self.tab_under(pane).filter(|tab| *tab != self.current).map(|tab| self.tabs[tab].id);
         let barred = self.tabs.iter().filter(|tab| is_barred(tab, pane)).map(|tab| tab.id).collect();
         self.chrome.show_landing(landing, barred, opens);
     }
@@ -345,23 +347,36 @@ impl TerminalWindow {
         if !self.chrome.give_up() {
             return false;
         }
-        if let Some(index) = carried.and_then(|pane| self.tabs.iter().position(|tab| tab.has(pane))) {
-            self.show(index);
+        if let Some(pane) = carried {
+            self.show_tab_of(pane);
         }
         true
     }
 
-    /// Puts it there, if that is a place for it. What goes to another tab is for the app to do.
+    fn show_tab_of(&mut self, pane: u32) {
+        let index = self.tabs.iter().position(|tab| tab.has(pane));
+        if let Some(index) = index.filter(|index| *index != self.current) {
+            self.show(index);
+        }
+    }
+
+    /// Puts it there. If that is no place for it, it stays where it was, and so does its user. What goes to another tab is
+    /// for the app to do.
     pub(super) fn put_pane(&mut self, pane: u32, at: [f64; 2]) -> Option<Wish> {
+        let wish = self.land(pane, at);
+        if wish.is_none() {
+            self.show_tab_of(pane);
+        }
+        wish
+    }
+
+    fn land(&mut self, pane: u32, at: [f64; 2]) -> Option<Wish> {
         if let (_, Some(slot), ids) = self.chrome.slot() {
             return match slot {
                 Slot::Between(index) => {
                     Some(Wish::CarryOut(pane, index.checked_sub(1).and_then(|before| ids.get(before).copied())))
                 }
-                Slot::On(_) => {
-                    let (_, spot) = self.tab_for(pane).filter(|(tab, spot)| self.has_room_in(*tab, *spot))?;
-                    Some(Wish::CarryTo(pane, spot))
-                }
+                Slot::On(_) => self.tab_for(pane).map(|(_, spot)| Wish::CarryTo(pane, spot)),
             };
         }
         let moved = match self.target(pane, at)?.0 {

@@ -163,7 +163,7 @@ sofya join-pane [OPTIONS]
 also joinp, move-pane, movep
 
   -s WINDOW             which shell; without it, the one where you type this
-  -t WINDOW             beside which one. If that is in another session, it goes there
+  -t WINDOW             beside which one, also of another session
   -h -v -b -f -l SIZE   at which side and how large, as in split-window
   -d                    without going there
 ---

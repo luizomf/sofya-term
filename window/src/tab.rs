@@ -3,6 +3,7 @@
 use std::{
     iter, mem,
     sync::atomic::{AtomicU64, Ordering},
+    time::Instant,
 };
 
 use sofya_cli::Hop;
@@ -96,6 +97,8 @@ pub struct Tab {
     pub over: Vec<u32>,
     /// Panes that somebody took from here to another session, so they aren't to end with this tab.
     pub carried: Vec<u32>,
+    /// When this session came to this tab.
+    pub since: Instant,
 }
 
 impl Tab {
@@ -124,6 +127,7 @@ impl Tab {
             through: through.clone(),
             over: vec![],
             carried: vec![],
+            since: Instant::now(),
         })
     }
 
@@ -330,7 +334,15 @@ impl Tab {
         let most = own.iter().rev().max_by_key(|pane| count(&pane.session)).filter(|_| !stays);
         let session = most.map_or_else(|| self.session.clone(), |pane| pane.session.clone());
         self.carried.extend(own.iter().filter(|pane| pane.session != session).map(|pane| pane.number));
-        self.session = session;
+        if self.session != session {
+            (self.session, self.since) = (session, Instant::now());
+        }
+    }
+
+    /// Leaves all to another tab, which has this session too.
+    pub fn give_all(&mut self) {
+        let all: Vec<_> = self.groups.drain(..).flat_map(|group| group.views).map(|view| view.pane.number).collect();
+        self.carried.extend(all);
     }
 
     /// Which window to show when the pane in front ended: the one where that was, with those that were `beside` it. If

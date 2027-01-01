@@ -425,7 +425,21 @@ impl App {
     /// Has the windows follow the list. When a session ends, its tab goes back to the one that it showed before. A tab
     /// that never showed another closes, unless it's the only one, since it was opened just for that. So does one whose
     /// user chose to leave the earlier session.
+    ///
+    /// A command may carry the last pane of a session to another one that has a tab. Then the first tab follows it there,
+    /// with nothing of its own any more, and it's the one that goes.
     fn follow_list(&mut self, listed: &Listed, asked: bool) {
+        self.follow_but(listed, asked, &HashSet::new());
+        let mut tabs: Vec<_> = self.tabs().collect();
+        tabs.sort_by_key(|tab| tab.since);
+        let mut sessions = HashSet::new();
+        let twice: HashSet<_> = tabs.iter().filter(|tab| !sessions.insert(&tab.session)).map(|tab| tab.id).collect();
+        if !twice.is_empty() {
+            self.follow_but(listed, asked, &twice);
+        }
+    }
+
+    fn follow_but(&mut self, listed: &Listed, asked: bool, twice: &HashSet<u64>) {
         let (panes, windows) = (&listed.panes, listed.windows());
         let mut taken = self.taken(panes);
         let is_only = self.tabs().count() == 1;
@@ -447,7 +461,7 @@ impl App {
             taken.insert(next.session.clone());
             Some(SavedTab::from(next))
         };
-        self.windows.iter_mut().for_each(|window| window.sync(listed, asked, &mut back));
+        self.windows.iter_mut().for_each(|window| window.sync(listed, asked, twice, &mut back));
     }
 
     /// Whether a tab may go to this pane by itself: it's awake, and shown here or nowhere.

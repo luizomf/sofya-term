@@ -18,7 +18,7 @@ mod splits;
 
 pub use pasting::{Found, Spot, Use};
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     fs::File,
     io::{self, LineWriter, Write},
     mem,
@@ -650,30 +650,38 @@ impl TerminalWindow {
     }
 
     /// Follows the list: windows that began or ended, and new names. Panes whose shell ended go. A tab with none left
-    /// shows what `back` returns, or goes too.
-    pub fn sync(&mut self, listed: &Listed, asked: bool, mut back: impl FnMut(&Tab) -> Option<SavedTab>) {
+    /// shows what `back` returns, or goes too. So does one of `twice`, whose session has another tab.
+    pub fn sync(
+        &mut self,
+        listed: &Listed,
+        asked: bool,
+        twice: &HashSet<u64>,
+        mut back: impl FnMut(&Tab) -> Option<SavedTab>,
+    ) {
         let front = self.tabs.get(self.current).map(|tab| tab.id);
         let shape = self.tabs.get(self.current).map(|tab| tab.group().shown());
         let saved = self.saved();
         let mut stays = true;
-        let names: Vec<_> = self.tabs.iter().map(|tab| tab.session.clone()).collect();
+        let session = self.tabs.get(self.current).map(|tab| tab.session.clone());
         for tab in &mut self.tabs {
-            stays &= tab.follow(listed, |pane| !self.list.is_gone(pane)) || Some(tab.id) != front;
-        }
-        let other = self.end_those_twice(&names);
-        for tab in &mut self.tabs {
+            let same = tab.follow(listed, |pane| !self.list.is_gone(pane));
+            if twice.contains(&tab.id) {
+                tab.give_all();
+            }
             if tab.groups.is_empty()
                 && let Some(other) = back(tab).and_then(|other| Tab::new(&other, &listed.windows()))
             {
                 tab.turn_to(other);
             }
             tab.listen(&self.list, teller(&self.proxy));
+            stays &= same || Some(tab.id) != front;
         }
         let before = self.tabs[..self.current.min(self.tabs.len())].iter().filter(|tab| tab.groups.is_empty()).count();
         self.tabs.retain(|tab| !tab.groups.is_empty());
         self.current = (self.current - before).min(self.tabs.len().saturating_sub(1));
         if front.is_some_and(|front| self.tabs.iter().all(|tab| tab.id != front)) {
-            self.current = self.tabs.iter().position(|tab| Some(tab.id) == other).unwrap_or(self.current);
+            self.current =
+                self.tabs.iter().position(|tab| Some(&tab.session) == session.as_ref()).unwrap_or(self.current);
         }
         self.stale |= self.saved() != saved;
         if self.tabs.is_empty() {
@@ -703,31 +711,13 @@ impl TerminalWindow {
         self.follow_carried();
     }
 
-    /// A command may carry the last pane of a session to another one that has a tab here. Then the first tab has nothing of
-    /// its own any more. `names` are those that the tabs had. Returns the other tab of the one in front.
-    fn end_those_twice(&mut self, names: &[String]) -> Option<u64> {
-        let moved: Vec<_> = self.tabs.iter().zip(names).map(|(tab, name)| tab.session != *name).collect();
-        let mut of_front = None;
-        for index in (0..self.tabs.len()).filter(|index| moved[*index]) {
-            let other = self.tabs.iter().enumerate().find(|(other, tab)| {
-                let was_there = !moved[*other] || *other < index;
-                was_there && *other != index && !tab.groups.is_empty() && tab.session == self.tabs[index].session
-            });
-            if let Some(other) = other.map(|(_, tab)| tab.id) {
-                self.tabs[index].groups.clear();
-                of_front = of_front.or_else(|| (index == self.current).then_some(other));
-            }
-        }
-        of_front
-    }
-
     pub fn open_window(&mut self) -> Outcome<()> {
         let folder = self.list.folder_in_sight(&self.view().pane);
         let pane = add_window(self.list.here(), &self.tab().session, folder)?;
         // First of all, since a new line of tabs changes the size. The shell that was in front would draw its prompt
         // again, and out of sight that would count as news.
         self.let_go();
-        self.sync(&self.list.read()?, true, |_| None);
+        self.sync(&self.list.read()?, true, &HashSet::new(), |_| None);
         if !self.go_to(pane.number) && !self.is_empty() {
             self.enter(false); // it may have ended already
         }
@@ -752,7 +742,7 @@ impl TerminalWindow {
         match self.list.read() {
             // With nothing left here, the app follows the list instead, and removes the window too.
             Ok(listed) if listed.panes.iter().any(|pane| self.tabs.iter().any(|tab| tab.has(pane.number))) => {
-                self.sync(&listed, true, |_| None);
+                self.sync(&listed, true, &HashSet::new(), |_| None);
             }
             Ok(_) => {}
             Err(error) => eprintln!("the list can't be read: {error}"),
