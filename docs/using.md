@@ -43,8 +43,8 @@ The first window that you ever open has one line about what stays when you close
 | --- | --- |
 | close a tab (`Cmd+W`) or an app window (`Option+Cmd+W`) | what runs goes on, out of sight |
 | close a tab that sits at an empty prompt | it ends. `Shift+Cmd+T` opens a new one in the same folder |
-| close one shell of a window that has several (`Cmd+W`) | it ends at an empty prompt, and otherwise goes on as a window of its own, the last in the status line |
-| close the tab with all of them (`Ctrl+Cmd+W`, or `Ctrl+B` `X`) | as for any tab. They end together, or all go on |
+| close one shell of a window that has several (`Cmd+W`) | it ends at an empty prompt that nothing but you has used, and otherwise goes on as a window of its own, the last in the status line |
+| close the tab with all of them (`Ctrl+Cmd+W`, or `Ctrl+B` `X`) | as for any tab. All of them have to be at an empty prompt, or all go on |
 | put a window to sleep (`Ctrl+B` `x`) | it ends, and the window keeps its name and folder |
 | type `exit`, or press `Shift+Cmd+W` | it ends and leaves the list, for good |
 | end the window (`Ctrl+B` `&`) | the same, for all the shells in it |
@@ -112,7 +112,7 @@ other key.
 - `Ctrl+B` `x` puts a window to sleep, where tmux kills the pane.
 - `Ctrl+B` `<` and `>` move the window along the status line, where tmux opens a menu.
 - `sofya set status off` is for the app window where you type it, with all its tabs, and `set -g` for all app windows. There's no other option to set.
-- `Ctrl+B` `o`, `q` and `Space` do nothing among [shells side by side](#side-by-side), which are only numbered from 1, as windows are.
+- `Ctrl+B` `q` and `Space` do nothing among [shells side by side](#side-by-side), which are only numbered from 1, as windows are.
 - There's no copy mode: select with the mouse, or [search](#search-copy-paste-links).
 - The prefix is always `Ctrl+B`.
 - A command that types in a window or ends one takes a single `-t`, where tmux goes by the last. `wait-window` takes [several](agents.md#several-at-once).

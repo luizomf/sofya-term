@@ -182,7 +182,7 @@ const COMMANDS: [(&str, &str, Command); 32] = [
 ];
 
 /// What tmux has and Sofya doesn't, with what to use instead.
-const OTHERS: [(&[&str], &str); 11] = [
+const OTHERS: [(&[&str], &str); 14] = [
     (&["wait-for"], "wait-window waits until a window is done, and says how that went"),
     (
         &[
@@ -211,6 +211,9 @@ const OTHERS: [(&[&str], &str); 11] = [
     ),
     (&["kill-server"], "each window has a server of its own, and kill-window or kill-session ends it"),
     (&["start-server", "start"], "each window has a server of its own, which begins with it"),
+    (&["swap-pane", "swapp", "rotate-window", "rotatew"], "join-pane -h -s %18 -t %17 puts %18 at the right of %17"),
+    (&["select-layout", "selectl"], "resize-pane -t %17 -x 30% gives a shell that much of the room"),
+    (&["last-pane", "lastp"], "select-pane -t %17 takes the keyboard of whoever types it there"),
     (&["resize-window", "resizew"], "a window has the size of the tab that shows it"),
     (&["detach-client", "detach"], "Control B d leaves a window that shows in another terminal"),
     (&["list-clients", "lsc"], "list-sessions says which sessions somebody sees"),
@@ -221,12 +224,12 @@ const OTHERS: [(&[&str], &str); 11] = [
 const MISSING: &str = "
 bind-key bind choose-buffer choose-client clear-history clearhist clear-prompt-history clearphist
 clock-mode command-prompt confirm-before confirm copy-mode customize-mode delete-buffer deleteb display-menu menu
-display-panes displayp display-popup popup if-shell if last-pane lastp link-window linkw list-buffers
+display-panes displayp display-popup popup if-shell if link-window linkw list-buffers
 lsb list-commands lscm lock-client lockc lock-server lock lock-session locks next-layout nextl
-previous-layout prevl refresh-client refresh rotate-window rotatew run-shell run save-buffer saveb select-layout selectl
+previous-layout prevl refresh-client refresh run-shell run save-buffer saveb
 send-prefix server-access set-hook set-window-option setw show-buffer showb show-environment showenv
 show-hooks show-messages showmsgs show-options show show-prompt-history showphist show-window-options showw source-file
-source suspend-client suspendc swap-pane swapp unbind-key unbind unlink-window unlinkw";
+source suspend-client suspendc unbind-key unbind unlink-window unlinkw";
 
 /// Not in any list, and not found by its beginning: whoever finds it does so by themselves.
 const CANDLE: &str = "candle";

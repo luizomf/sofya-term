@@ -117,7 +117,8 @@ pub fn find(key: &Logical, modifiers: ModifiersState) -> Option<Shortcut> {
 
 /// Whether a key that is held repeats this. If not, no program gets it either. Not if it would end one shell after
 /// another, close all windows, open and close the panel, skip a pane that calls, put a mark and take it off, have all
-/// the lines move up and down, or open the settings many times.
+/// the lines move up and down, or open the settings many times. `Close` is not here, since `window.rs` knows
+/// when another one would go: among several shells, or after the press that closed one.
 pub const fn may_repeat(shortcut: Shortcut) -> bool {
     !matches!(
         shortcut,
