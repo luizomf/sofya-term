@@ -291,6 +291,36 @@ fn the_header_of_a_shell_splits_it_gives_it_all_the_room_and_closes_it_wherever_
     until_drawn(&app.list, "it only waited, so it ends", &["((2 - 5) | 3)", "1"]);
 }
 
+#[test]
+fn keys_move_the_line_beside_a_shell_and_give_all_the_same_room() {
+    let mut app = App::with_two("line-keys");
+    app.press(SPLIT.0, SPLIT.1);
+    until_drawn(&app.list, "three across", &["((2 | 4) | 3)", "1"]);
+    app.until_in("the one in the middle", 4);
+    app.until_the_shell_answers();
+    let widths = |list: &List| {
+        let (panes, splits) = list.read_windows().unwrap();
+        let shape = Windows::of(&panes, &splits).iter().map(|window| window.shape.places()).max_by_key(Vec::len);
+        shape.unwrap().into_iter().map(|(_, [(_, wide), _])| wide).collect::<Vec<_>>()
+    };
+    let is_about =
+        |list: &List, wanted: [f64; 3]| widths(list).iter().zip(wanted).all(|(wide, one)| (wide - one).abs() < 0.01);
+    assert!(is_about(&app.list, [0.25, 0.25, 0.5]), "{:?}", widths(&app.list));
+
+    app.press("24 =", "control+command");
+    until("all the same", || is_about(&app.list, [1.0 / 3.0; 3]), || format!("{:?}", widths(&app.list)));
+    let before = (app.size(), widths(&app.list));
+    app.press(RIGHT, "control+command");
+    until("the one after it goes right", || widths(&app.list)[1] > before.1[1], || format!("{:?}", widths(&app.list)));
+    // It shares what comes with the one at its left.
+    until("the shell hears", || app.size()[1] > before.0[1], || format!("{before:?}"));
+    app.press(LEFT, "control+command");
+    until("and left", || app.size()[1] == before.0[1], || format!("{before:?}"));
+    app.press("126 \u{f700}", "control+command");
+    thread::sleep(Duration::from_millis(300)); // for what must not come
+    assert_eq!(app.size(), before.0, "nothing is above it");
+}
+
 /// Nothing is written before the button is up, and nothing at all if one of them ends before that.
 #[test]
 fn the_line_between_two_goes_with_the_mouse_and_stays_where_it_is_left() {

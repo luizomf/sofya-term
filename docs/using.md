@@ -147,7 +147,8 @@ with half of the room. On Linux they are `Ctrl+Shift+D` and `Ctrl+Shift+Alt+D`. 
 | put it at another side, or in the place of another | drag its header | |
 | take it to another tab, or to one of its own | drag its header to the tabs | |
 | bring a window beside this shell, also from another session | drag its tab, or the window in the row below, over this one | `sofya join-pane -h -s notes:3` |
-| give it more of the room, or less | drag the line between two | `sofya resize-pane -R 10`, `-x 30%` |
+| give it more of the room, or less | `Control+Cmd` and an arrow, or drag the line between two | `sofya resize-pane -R 10`, `-x 30%` |
+| give all of them the same | `Control+Cmd+=` | |
 
 With the mouse, go to the top of a shell, above its first row. A header comes there with what runs in it, how its agent is and since when, what
 the agent asks, and the folder if the others here are in another one. At its right are four buttons: a shell at the right, one below, all the room or
@@ -298,6 +299,8 @@ does, and `docs.rs/x` doesn't, since it looks like a file. A file is only shown 
 | one more at the right, below | `Cmd+D`, `Shift+Cmd+D` | `Ctrl+Shift+D`, `Ctrl+Shift+Alt+D` |
 | to the one at a side; the program's when there's only one | `Option+Cmd` and an arrow | `Ctrl+Alt` and an arrow |
 | to the next one, to the one before; the program's when there's only one | `Cmd+]`, `Cmd+[` | `Ctrl+Shift+]`, `Ctrl+Shift+[` |
+| move the line beside it; the program's when there's only one | `Control+Cmd` and an arrow | `Ctrl+Shift+Super` and an arrow |
+| give all of them the same room | `Control+Cmd+=` | `Ctrl+Shift+Super+=` |
 | all the room for this one, and back; the program's when there's only one | `Shift+Cmd+Enter` | `Ctrl+Shift+Alt+Enter` |
 | **Get around** | | |
 | the panel | `Cmd+P` | `Ctrl+Shift+P` |

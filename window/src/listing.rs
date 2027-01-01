@@ -44,7 +44,7 @@ const MODIFIERS: [(ModifiersState, &str); 4] = [
 const TABS: usize = 8;
 const WINDOWS: usize = 9;
 
-const SHORTCUTS: [(Shortcut, &str); 51] = [
+const SHORTCUTS: [(Shortcut, &str); 53] = [
     (Shortcut::Copy, "copy what is selected"),
     (Shortcut::CopyOutput, "copy what the last command printed"),
     (Shortcut::Paste, "paste"),
@@ -82,6 +82,8 @@ const SHORTCUTS: [(Shortcut, &str); 51] = [
     (Shortcut::NextShell, "to the next shell of this window"),
     (Shortcut::PreviousShell, "to the one before"),
     (Shortcut::Zoom, "give all the room to this shell, or back to the others"),
+    (Shortcut::Stretch(Side::Left), "move the line beside this shell to that side"),
+    (Shortcut::Even, "give all the shells of this window the same room"),
     (Shortcut::Row, "hide the row of tabs, or show it"),
     (Shortcut::Bar, "show the title bar, or hide it"),
     (Shortcut::FullScreen, "full screen, and back"),
@@ -151,7 +153,7 @@ impl Several for Shortcut {
     fn told(self) -> Option<String> {
         match self {
             Self::Tab(0) => Some(format!("{{}} to {TABS}")),
-            Self::Go(Side::Left) => Some("{} or another arrow".into()),
+            Self::Go(Side::Left) | Self::Stretch(Side::Left) => Some("{} or another arrow".into()),
             _ => None,
         }
     }
@@ -219,7 +221,10 @@ mod tests {
     fn every_key_that_does_something_is_told_with_what_it_does() {
         for (key, shortcut) in shortcuts() {
             let is_told = SHORTCUTS.iter().any(|(told, _)| *told == shortcut);
-            assert!(is_told || matches!(shortcut, Shortcut::Tab(1..TABS) | Shortcut::Go(_)), "{key}: {shortcut:?}");
+            assert!(
+                is_told || matches!(shortcut, Shortcut::Tab(1..TABS) | Shortcut::Go(_) | Shortcut::Stretch(_)),
+                "{key}: {shortcut:?}"
+            );
         }
         for (key, command) in commands() {
             let is_told = COMMANDS.iter().any(|(told, _)| *told == command);

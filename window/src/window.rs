@@ -1169,7 +1169,8 @@ impl TerminalWindow {
         // Shortcuts that type something are for a shell.
         let shortcut = shortcut.filter(|one| !(self.is_in_bar() && matches!(one, Shortcut::Type(_))));
         // And these keys are the program's while a shell is alone.
-        let shortcut = shortcut.filter(|one| !one.needs_several() || self.tab().group().is_split());
+        let shortcut =
+            shortcut.and_then(|one| if self.tab().group().is_split() { Some(one) } else { one.with_one_shell() });
         if let Some(shortcut) = shortcut {
             let is_split = self.tab().group().is_split();
             self.spent.take_if(|spent| *spent == event.physical_key && !event.repeat);
@@ -1320,6 +1321,8 @@ impl TerminalWindow {
             Shortcut::Go(side) => self.move_toward(side),
             Shortcut::NextShell | Shortcut::PreviousShell => self.move_along(shortcut == Shortcut::NextShell),
             Shortcut::Zoom => self.zoom(),
+            Shortcut::Stretch(side) => self.stretch(side),
+            Shortcut::Even => self.even(),
             Shortcut::Panel => self.toggle_panel(),
             Shortcut::Pin => self.toggle_pin(),
             Shortcut::Emoji => system::pick_emoji(),

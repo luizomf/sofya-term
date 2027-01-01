@@ -313,10 +313,34 @@ impl TerminalWindow {
         }
     }
 
+    /// Moves the line beside the pane in front to this side, or the one above or below it.
+    pub(super) fn stretch(&mut self, side: Side) {
+        let down = matches!(side, Side::Up | Side::Down);
+        let group = self.tab().group();
+        let line = group.shape().line_of(group.front(), down).map(|line| line.between);
+        let line = self.layout.lines().iter().find(|one| Some(one.between) == line);
+        // A row is about twice as high as a column is wide.
+        let step = if down { 1 } else { 2 };
+        let step = if matches!(side, Side::Left | Side::Up) { -step } else { step };
+        let Some((between, share)) = line.and_then(|line| Some((line.between, line.moved(step)?))) else { return };
+        self.move_line(between, share);
+        self.keep_line(between, share);
+    }
+
+    /// Gives all the panes the same room, as far as the lines between them allow.
+    pub(super) fn even(&mut self) {
+        for (between, share) in self.tab().group().shape().evened() {
+            self.move_line(between, share);
+            self.keep_line(between, share);
+        }
+    }
+
     /// Writes in the list where a line stays. That is only now, so one that lost a terminal halfway changes nothing.
     pub(super) fn keep_line(&mut self, between: [u32; 2], share: f64) {
         if let Err(error) = self.list.share(between, share) {
             eprintln!("the line between two shells goes back to where it was: {error}");
+        } else if machine_of(between[0]).is_some() {
+            return; // what the list has is older until that machine answers, and the line would go back and forth
         }
         self.catch_up();
     }

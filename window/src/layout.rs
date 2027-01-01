@@ -75,6 +75,12 @@ pub struct Line {
 }
 
 impl Line {
+    /// The same, when it goes this many columns to the right or rows down.
+    pub fn moved(&self, cells: i32) -> Option<f64> {
+        let by = f64::from(cells * self.cell);
+        self.share([0, 1].map(|axis| f64::from(self.area[axis]) + f64::from(self.area[2 + axis]) / 2.0 + by))
+    }
+
     /// How much of the room the first part has when the line goes to the mouse. It gets there by whole columns or
     /// rows. None if there isn't enough room to move it.
     pub fn share(&self, at: [f64; 2]) -> Option<f64> {

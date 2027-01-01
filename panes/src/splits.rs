@@ -16,6 +16,7 @@ use std::{
     collections::{BTreeMap, HashMap, HashSet},
     fs,
     io::{self, ErrorKind},
+    iter,
     path::PathBuf,
 };
 
@@ -230,9 +231,26 @@ impl Shape {
         let is_first = two.first.has(number);
         let (part, share) = if is_first { (&two.first, two.share) } else { (&two.second, 1.0 - two.share) };
         let is_along = two.down == down;
-        let between = [&two.first, &two.second].map(|part| part.nearest(Side::Left));
+        let between = Self::beside_line(&two.first, &two.second);
         let own = is_along.then_some(Line { between, share: two.share, room, is_after: is_first });
         own.into_iter().chain(part.lines(number, down, if is_along { room * share } else { room })).collect()
+    }
+
+    /// Where each line would be with the same room for all the panes along it, and a pane at each side of it.
+    #[must_use]
+    pub fn evened(&self) -> Vec<([u32; 2], f64)> {
+        let Self::Two(two) = self else { return vec![] };
+        let [first, second] = [&two.first, &two.second].map(|part| part.along(two.down));
+        let own = (Self::beside_line(&two.first, &two.second), first / (first + second));
+        iter::once(own).chain(two.first.evened()).chain(two.second.evened()).collect()
+    }
+
+    /// How many panes are one after another in this direction, where what is cut in the other one counts as one.
+    fn along(&self, down: bool) -> f64 {
+        match self {
+            Self::Two(two) if two.down == down => two.first.along(down) + two.second.along(down),
+            _ => 1.0,
+        }
     }
 
     /// How this grows out of one of its panes: each of the others, and its place beside one that is there by then.
@@ -690,6 +708,21 @@ mod tests {
     }
 
     #[test]
+    fn lines_give_all_the_panes_along_them_the_same() {
+        let mut uneven = shape(
+            r#"{"across":0.8,"first":1,"second":{"across":0.1,"first":{"down":0.9,"first":2,"second":3},"second":4}}"#,
+        );
+        for ([one, other], share) in uneven.evened() {
+            assert!(uneven.move_line(one, other, share));
+        }
+        let wanted = shape(
+            r#"{"across":0.3333333333333333,"first":1,"second":{"across":0.5,"first":{"down":0.5,"first":2,"second":3},"second":4}}"#,
+        );
+        assert_eq!(uneven, wanted);
+        assert_eq!(Shape::One(1).evened(), []);
+    }
+
+    #[test]
     fn a_pane_knows_what_is_around_it() {
         let text = r#"{"across":0.5,"first":{"down":0.25,"first":1,"second":2},
             "second":{"down":0.5,"first":3,"second":{"across":0.5,"first":4,"second":5}}}"#;
@@ -701,7 +734,7 @@ mod tests {
         assert!(around(9).iter().all(Vec::is_empty));
 
         let line = |of, down| shape.line_of(of, down).map(|line| (line.between, line.share, line.room, line.is_after));
-        assert_eq!(line(1, false), Some(([1, 3], 0.5, 1.0, true)));
+        assert_eq!(line(1, false), Some(([2, 3], 0.5, 1.0, true)));
         assert_eq!(line(1, true), Some(([1, 2], 0.25, 1.0, true)));
         assert_eq!(line(2, true), Some(([1, 2], 0.25, 1.0, false)), "nothing is below it");
         assert_eq!(line(4, false), Some(([4, 5], 0.5, 0.5, true)));
