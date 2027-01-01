@@ -223,8 +223,10 @@ fn a_key_opens_a_shell_beside_one_of_another_machine() {
     }
     let moved = || share(&there.list).is_some_and(|share| share > 0.7);
     until("the line goes with the mouse", moved, || format!("{:?}", share(&there.list)));
+    let narrow = app.size()[1];
     app.carry([800, 40], [300, 320]);
     until_drawn(&there.list, "they change places", &["(2 | 1)"]);
+    until("here too, a moment later", || app.size()[1] > narrow, String::new);
     app.carry([300, 40], [480, 628]);
     until_drawn(&there.list, "one goes below", &["(1 - 2)"]);
     app.say("prefix 18 ! shift");

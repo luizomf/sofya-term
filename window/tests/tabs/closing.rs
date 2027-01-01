@@ -103,7 +103,12 @@ fn a_busy_one_goes_on_as_a_window_of_its_own_until_it_is_brought_back() {
     app.until("the keyboard goes to the other", &["garden"], 2);
     until_together(&app.list, "it's a window of its own", &[]);
     assert_eq!((app.list(), app.list.process(3).unwrap()), (vec![1, 2, 3], process), "where it goes on");
-    app.say("prefix 45 n");
+    let end = Instant::now() + PATIENCE;
+    while app.shown() != Some(3) {
+        assert!(Instant::now() < end, "it's in the row, once the app has read the list");
+        app.say("prefix 45 n");
+        thread::sleep(Duration::from_millis(500));
+    }
     app.until("in the row", &["garden"], 3);
     app.say("prefix 45 n");
     app.until("and back", &["garden"], 2);
