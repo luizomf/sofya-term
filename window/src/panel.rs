@@ -534,15 +534,7 @@ impl Panel {
             let what_runs = |pane: &Pane| {
                 find(pane).map_or_else(|| View::new(pane.clone()).what_runs(), |(view, _)| view.what_runs())
             };
-            let run = |window: &Window| {
-                let mut run = vec![];
-                for name in window.panes().map(what_runs) {
-                    if !run.contains(&name) {
-                        run.push(name);
-                    }
-                }
-                run.join(", ")
-            };
+            let run = |window: &Window| look::each_once(window.panes().map(what_runs));
             let name = first.filter(|_| is_plain).map_or_else(|| far::name(key).into(), run);
             // Two machines may have sessions of the same name.
             let host = first.map(Window::first).and_then(machine).map(|machine| machine.host.clone());

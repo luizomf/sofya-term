@@ -201,6 +201,13 @@ fn a_window_whose_first_shell_ended_stays_in_its_place_with_the_cursor() {
 }
 
 #[test]
+fn a_window_with_no_name_is_called_by_what_runs_in_it_and_each_is_said_once() {
+    use super::look::each_once;
+    assert_eq!(each_once(["zsh", "vim", "zsh"].into_iter()), "zsh, vim");
+    assert_eq!(each_once(["zsh", "zsh"].into_iter()), "zsh");
+}
+
+#[test]
 fn the_menu_says_how_many_shells_go_with_the_window() {
     let mut several = Several::new("menu-several", &[3, 4, 5, 6]);
     several.open(true);

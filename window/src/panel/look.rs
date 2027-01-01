@@ -551,13 +551,23 @@ fn lead(entry: &Entry, look: &Look) -> i32 {
     before
 }
 
+/// What runs in the shells of a window, where two that run the same say it once.
+pub fn each_once<T: AsRef<str>>(names: impl Iterator<Item = T>) -> String {
+    let mut all: Vec<T> = vec![];
+    for name in names {
+        if all.iter().all(|one| one.as_ref() != name.as_ref()) {
+            all.push(name);
+        }
+    }
+    all.iter().map(AsRef::as_ref).collect::<Vec<_>>().join(", ")
+}
+
 /// The name of a window in a line, where nothing else tells what it is.
 fn name_in_line(entry: &Entry) -> String {
     if !entry.name.is_empty() || !entry.is_split() {
         return entry.name.clone();
     }
-    let names: Vec<_> = entry.splits.iter().map(|split| split.name.as_str()).collect();
-    names.join(", ")
+    each_once(entry.splits.iter().map(|split| split.name.as_str()))
 }
 
 fn length_in_line(entry: &Entry, starts: bool, look: &Look) -> i32 {
