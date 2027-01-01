@@ -82,6 +82,7 @@ pub const SIZE: LogicalSize<f64> = LogicalSize::new(960.0, 640.0);
 /// The size of the letters in logical pixels, when the settings have none.
 pub const FONT_SIZE: f32 = 13.0;
 pub const FONT_SIZES: RangeInclusive<f32> = 4.0..=100.0;
+const NO_KEY: &str = "Control B has nothing on that key: sofya list-keys says what there is";
 const MARGIN: f32 = 8.0;
 /// How far a new window is from the last one, in logical pixels.
 const STEP: f64 = 30.0;
@@ -926,7 +927,6 @@ impl TerminalWindow {
         self.notices.push(notice::Notice { pane: view.pane.number, title, subtitle, body, calls: false });
     }
 
-    /// Gives what was dropped on the window to whatever has the keyboard.
     /// Gives the keyboard to the shell that something was dropped on, as a click does.
     pub fn go_to_drop(&mut self, at: [f64; 2]) {
         let at = at.map(|at| at * f64::from(scale(&self.window)));
@@ -935,6 +935,7 @@ impl TerminalWindow {
         }
     }
 
+    /// Gives what was dropped on the window to whatever has the keyboard.
     pub fn take_dropped(&mut self, pieces: Vec<Piece>) {
         self.acted = Instant::now();
         if pieces.is_empty() {
@@ -1106,7 +1107,7 @@ impl TerminalWindow {
                 Step::Through => {}
                 Step::Taken => return None,
                 Step::Unknown => {
-                    self.remark("Control B has nothing on that key: sofya list-keys says what there is".into());
+                    self.remark(NO_KEY.into());
                     return None;
                 }
                 Step::Split => {
@@ -1201,6 +1202,7 @@ impl TerminalWindow {
             Command::NameWindow => self.begin_naming(false),
             Command::NameSession => self.begin_naming(true),
             Command::Panel => self.toggle_panel(),
+            Command::Toward(_) | Command::Zoom if !self.tab().group().is_split() => self.remark(NO_KEY.into()),
             Command::Toward(side) => self.move_toward(side),
             Command::Zoom => self.zoom(),
         }

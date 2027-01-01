@@ -197,6 +197,9 @@ impl TerminalWindow {
     /// the last one, and so it is while a button that went down there isn't up.
     pub(super) fn aim(&mut self) -> bool {
         let shows = |pane: u32| self.layout.places().any(|place| place.pane == pane);
+        if !shows(self.under) {
+            self.held.clear(); // that one is gone with what went down in it, and no other hears that it's up
+        }
         let found = self.layout.under(self.mouse).filter(|_| self.held.is_empty() || !shows(self.under));
         let under = found.or_else(|| Some(self.under).filter(|pane| shows(*pane)));
         let under = under.unwrap_or_else(|| self.layout.front().pane);
@@ -205,6 +208,7 @@ impl TerminalWindow {
         let pointer = [self.mouse[0] - left, self.mouse[1] - top].map(|at| at.floor() as i32);
         let has_moved = (under, pointer) != (self.under, self.pointer);
         if under != self.under {
+            self.point_out(None); // it was about the other one
             self.wheel = [0.0; 2];
             self.glide.stop();
         }

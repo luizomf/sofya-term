@@ -131,6 +131,67 @@ fn a_click_goes_to_the_shell_under_it_and_its_program_gets_only_the_next_one() {
     assert!(!fs::read_to_string(left).unwrap().contains("typed"));
 }
 
+/// As a click there does, or the path of a file would be typed in another program.
+#[test]
+fn what_is_dropped_goes_to_the_shell_that_it_is_dropped_on() {
+    let mut app = App::with_two("dropped");
+    app.say("focus");
+    app.say(&format!("prefix {RIGHT}"));
+    app.until("the one at the right", &["garden"], 3);
+    let right = app.write_down("right");
+    app.say(&format!("prefix {LEFT}"));
+    app.until("the one at the left", &["garden"], 2);
+    let left = app.write_down("left");
+    app.say("drop-at 700 300 /a picture.png");
+    app.until("the one that it was dropped on", &["garden"], 3);
+    app.say("text ");
+    let heard = || fs::read_to_string(&right).unwrap();
+    until("its path is there", || heard().contains("picture.png"), heard);
+    assert!(!fs::read_to_string(left).unwrap().contains("picture"));
+}
+
+/// Its card stays and says so, and the tab goes nowhere while there's another shell awake beside it. Here the app hears
+/// later that it sleeps, as on Linux after a question.
+#[test]
+fn a_shell_of_another_machine_that_sleeps_leaves_its_user_in_their_window_too() {
+    let (mut app, machines) = App::with_machines("far-beside", &["box"]);
+    let there = &machines[0];
+    let here = sofya_panes::name_after(Some(&app.folder));
+    app.until("it opens", &[&here], 1);
+    app.until_the_shell_answers();
+    app.type_in("--host box");
+    app.until_tabs("a tab there", &[&here, &App::there(1, "home")]);
+    app.place();
+    let whole = app.size()[1];
+    there.split(1);
+    until("they come together", || app.size()[1] < whole / 2, String::new);
+    app.say(&format!("prefix {RIGHT}"));
+    app.until_panes("the one at the right", &[1, far(1, 2)]);
+    app.enter();
+    there.until_awake("both are awake", &[1, 2]);
+    app.place();
+    app.say("prefix 7 x");
+    there.until_awake("it sleeps", &[1]);
+    for _ in 0..25 {
+        assert_eq!(app.panes(), [1, far(1, 2)], "the keyboard goes nowhere");
+        thread::sleep(Duration::from_millis(40));
+    }
+}
+
+/// Those keys are for windows that are split, and say what any other key with no use does.
+#[test]
+fn the_keys_of_a_split_window_say_that_they_do_nothing_in_one_with_a_single_shell() {
+    let mut app = App::open("unsplit");
+    app.until("it opens", &[&sofya_panes::name_after(Some(&app.folder))], 1);
+    app.until_the_shell_answers();
+    for key in [RIGHT, "6 z"] {
+        app.hear_labels();
+        app.say(&format!("prefix {key}"));
+        app.until_it_says("Control B has nothing on that key");
+        app.say("text "); // the next key takes the remark away
+    }
+}
+
 /// The keyboard of each app is its own: what its user does moves nobody else's.
 #[test]
 fn another_app_takes_a_whole_window_and_gives_it_back_and_each_has_its_own_keyboard() {

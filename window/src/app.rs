@@ -41,6 +41,7 @@ use crate::{
     calls::Calls,
     door::{self, Ask, Caller, door},
     far::{self, machine_of},
+    group::Group,
     keys::{Shortcut, without_window},
     leftover::Leftovers,
     link::News,
@@ -55,6 +56,7 @@ use crate::{
     shells::{Listed, Shells},
     system,
     tab::{AppEvent, Tab},
+    view::View,
     window::TerminalWindow,
 };
 
@@ -438,8 +440,14 @@ impl App {
         self.tabs().any(|tab| tab.is_here(pane)) && self.list.is_awake(pane) || self.list.is_free(pane)
     }
 
-    /// Goes from a pane that was put to sleep to the one used before it. If nothing is awake, it stays.
+    /// Goes from a pane that was put to sleep to the one used before it. If nothing is awake, it stays. So it does
+    /// while another shell of its window is awake, since the window still shows.
     fn leave(&mut self, events: &ActiveEventLoop, slept: u32) -> Outcome<()> {
+        let is_awake = |view: &View| view.pane.number != slept && view.is_awake();
+        let still_shows = |group: &Group| group.has(slept) && group.views.iter().any(is_awake);
+        if self.tabs().any(|tab| tab.groups.iter().any(still_shows)) {
+            return Ok(());
+        }
         let Listed { mut panes, .. } = self.list.read()?;
         let Some(slept) = panes.iter().find(|pane| pane.number == slept).cloned() else { return Ok(()) };
         if self.keeper.is_none() {
@@ -921,6 +929,7 @@ impl ApplicationHandler<AppEvent> for App {
             }
             AppEvent::Dropped(id, pieces, at) => {
                 if let Some(window) = self.windows.iter_mut().find(|window| window.id() == id) {
+                    window.go_to_drop(at);
                     window.take_dropped(pieces);
                 }
             }
