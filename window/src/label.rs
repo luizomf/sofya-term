@@ -339,6 +339,20 @@ mod tests {
         }
     }
 
+    /// `tab::one_line` leaves these in a title, as many as a program wants.
+    #[test]
+    fn what_joins_letters_or_chooses_their_shape_takes_no_room() {
+        let labels = Labels::new(25.0);
+        let alone = labels.width("work · cave");
+        let kept: Vec<char> =
+            (0..=0x10_ffff).filter_map(char::from_u32).filter(|one| crate::tab::shapes(*one)).collect();
+        assert_eq!(kept.len(), 2 + 16 + 240);
+        for kept in kept {
+            let wide = labels.width(&format!("work{} · cave", kept.to_string().repeat(200)));
+            assert!((wide - alone).abs() < 1.0, "{kept:?} takes {}", wide - alone);
+        }
+    }
+
     #[test]
     fn whoever_types_more_than_fits_sees_the_end_of_it() {
         let mut labels = Labels::new(25.0);

@@ -32,6 +32,27 @@ const LONGEST: usize = 256;
 /// How many of them the title of the window has before what Sofya knows of the tab, since the system cuts that one, at
 /// its end.
 const SAID_AT_MOST: usize = 48;
+/// `Default_Ignorable_Code_Point` in `DerivedCoreProperties.txt` of Unicode 16.0: what a font shows as nothing, or as an
+/// empty space.
+const IGNORED: [std::ops::RangeInclusive<char>; 17] = [
+    '\u{ad}'..='\u{ad}',
+    '\u{34f}'..='\u{34f}',
+    '\u{61c}'..='\u{61c}',
+    '\u{115f}'..='\u{1160}',
+    '\u{17b4}'..='\u{17b5}',
+    '\u{180b}'..='\u{180f}',
+    '\u{200b}'..='\u{200f}',
+    '\u{202a}'..='\u{202e}',
+    '\u{2060}'..='\u{206f}',
+    '\u{3164}'..='\u{3164}',
+    '\u{fe00}'..='\u{fe0f}',
+    '\u{feff}'..='\u{feff}',
+    '\u{ffa0}'..='\u{ffa0}',
+    '\u{fff0}'..='\u{fff8}',
+    '\u{1bca0}'..='\u{1bca3}',
+    '\u{1d173}'..='\u{1d17a}',
+    '\u{e0000}'..='\u{e0fff}',
+];
 
 #[derive(Debug)]
 pub enum AppEvent {
@@ -291,13 +312,29 @@ impl Tab {
 /// What can be read of a title, in one line and in the order it was written. A program may write anything there, even
 /// text that came from elsewhere.
 pub fn one_line(title: &str) -> String {
-    let hidden = |character: &char| {
-        // The last ones turn the direction of the text around, or take no room.
-        character.is_control() && !character.is_whitespace()
-            || matches!(character, '\u{200b}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}' | '\u{feff}')
-    };
-    let shown: String = title.chars().filter(|character| !hidden(character)).take(LONGEST).collect();
+    let seen = title.chars().filter(|character| !is_unseen(*character));
+    let shown: String = seen.map(|character| if is_blank(character) { ' ' } else { character }).take(LONGEST).collect();
     shown.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// Whether it shows as nothing: a control code, or one of `IGNORED`, which also has what turns the direction of the text
+/// around.
+fn is_unseen(character: char) -> bool {
+    let is_ignored = || IGNORED.iter().any(|range| range.contains(&character));
+    character.is_control() && !character.is_whitespace() || !shapes(character) && !is_blank(character) && is_ignored()
+}
+
+/// Whether it's one of `IGNORED` that only joins the letters beside it or chooses their shape: the two joiners and the
+/// variation selectors. These stay in a title, since an emoji and many scripts need them, and they take no room, as a
+/// test of `label.rs` asks. The selectors of Mongolian and the tags of a flag take room when they stand alone, and go.
+pub const fn shapes(character: char) -> bool {
+    matches!(character, '\u{200c}' | '\u{200d}' | '\u{fe00}'..='\u{fe0f}' | '\u{e0100}'..='\u{e01ef}')
+}
+
+/// Whether it's a letter or a sign that shows as an empty space, of which a row would look like the end of a name: the
+/// fillers of Hangul, the braille pattern with no dots and the note with no head.
+const fn is_blank(character: char) -> bool {
+    matches!(character, '\u{115f}' | '\u{1160}' | '\u{3164}' | '\u{ffa0}' | '\u{2800}' | '\u{1d159}')
 }
 
 #[cfg(test)]
@@ -643,6 +680,33 @@ mod tests {
             "emoji stay whole"
         );
         assert_eq!(one_line("\n \u{0}"), "");
+        assert_eq!(
+            one_line("work\u{2800}\u{3164}\u{115f}\u{1160}\u{ffa0}\u{1d159}\u{3000}\u{a0} ."),
+            "work .",
+            "no row of blanks"
+        );
+        assert_eq!(
+            one_line("a\u{ad}\u{34f}\u{61c}\u{180e}\u{2060}\u{2065}\u{206f}\u{fff8}\u{1d173}\u{e0001}\u{e0fff}b"),
+            "ab"
+        );
+        assert_eq!(
+            one_line("نمی\u{200c}خواهم 葛\u{e0100}"),
+            "نمی\u{200c}خواهم 葛\u{e0100}",
+            "letters keep their shape"
+        );
+        assert_eq!(one_line("🏴\u{e0067}\u{e0062}\u{e007f}"), "🏴", "but such a flag is only a flag");
+        for character in (0..=0x10_ffff).filter_map(char::from_u32) {
+            let text = format!("a{}b", character.to_string().repeat(9));
+            let shown = one_line(&text);
+            let is_ignored = IGNORED.iter().any(|range| range.contains(&character));
+            if character.is_whitespace() || is_blank(character) {
+                assert_eq!(shown, "a b", "{character:?}");
+            } else if character.is_control() || is_ignored && !shapes(character) {
+                assert_eq!(shown, "ab", "{character:?}");
+            } else {
+                assert_eq!(shown, text, "{character:?}");
+            }
+        }
         assert_eq!(one_line(&"é".repeat(100_000)).chars().count(), LONGEST);
     }
 }

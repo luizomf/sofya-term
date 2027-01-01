@@ -180,9 +180,10 @@ before by the same `ssh`.
   what `cave` says.
 - **Where a tab is comes last in its name, and only Sofya writes it.** The name of a session, a title, a program and a folder come from
   that machine or from a program, and they may read like the name of a machine. So they never end the name of a tab of another machine,
-  nor a title that of any tab: `· cave` comes after them, and when the name doesn't fit they're cut and it isn't. With so many tabs that `· box via cave` has no room
-  by itself, its end stays. The system draws the title of the window and cuts it as it likes, so that one has only the first 48
-  characters of what was said.
+  nor a title that of any tab: `· cave` comes after them, and when the name doesn't fit they're cut and it isn't. Characters that show as
+  nothing are left out of them, and a row of blank ones is one space. With so many tabs that `· box via cave` has no room by itself, its
+  end stays. The system draws the title of the window and cuts it as it likes, so that one has only the first 48 characters of what
+  was said.
 - **One machine can't pass for another that Sofya knows.** Each has a number of its own, which isn't secret, so Sofya goes by its own way to
   a machine that it knows, and believes a new name only with the key that `ssh` took from it. **It can't check that key** with an OpenSSH older than
   8.5, where your `~/.ssh/config` has a `KnownHostsCommand` for that host, or for a machine that it only reached through another. There, a
