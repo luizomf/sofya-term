@@ -1,11 +1,15 @@
 use std::{
     ffi::{CStr, OsString, c_char, c_int, c_void},
-    fs::File,
+    fs::{File, Metadata},
     io::{self, Read},
     mem::MaybeUninit,
     os::{
         fd::{AsRawFd, FromRawFd, OwnedFd},
-        unix::{ffi::OsStringExt, fs::OpenOptionsExt, net::UnixStream},
+        unix::{
+            ffi::OsStringExt,
+            fs::{MetadataExt, OpenOptionsExt},
+            net::UnixStream,
+        },
     },
     path::{Path, PathBuf},
     ptr,
@@ -99,22 +103,17 @@ pub fn beside(pid: u32) -> Vec<u32> {
     found.into_iter().filter_map(|process| process.try_into().ok()).filter(|process| *process > 0).collect()
 }
 
-/// The file of the terminal of a process of this user, such as `/dev/ttys012`.
+/// The file of the terminal of a process of this user, such as `/dev/ttys012`. None if that isn't a window's, as the
+/// console.
+///
+/// `devname` would say it too. But it reads all of `/dev` each time, and while other terminals come and go, it may not
+/// find one that is there: 3 times in 80,000, and the next time it did.
 #[must_use]
 pub fn terminal(pid: u32) -> Option<PathBuf> {
-    unsafe extern "C" {
-        fn devname_r(device: libc::dev_t, kind: libc::mode_t, name: *mut c_char, room: c_int) -> *mut c_char;
-    }
     let device = libc::dev_t::from_ne_bytes(about(pid)?.e_tdev.to_ne_bytes());
-    let mut name = [0_u8; 64];
-    let room = c_int::try_from(name.len()).ok()?;
-    // SAFETY: it writes no more than there's room for.
-    let found = unsafe { devname_r(device, libc::S_IFCHR, name.as_mut_ptr().cast(), room) };
-    if found.is_null() {
-        return None;
-    }
-    let name = CStr::from_bytes_until_nul(&name).ok()?.to_str().ok()?;
-    Some(Path::new("/dev").join(name))
+    let file = PathBuf::from(format!("/dev/ttys{:03}", libc::minor(device)));
+    let is_it = |found: Metadata| found.rdev() == u64::from(device.cast_unsigned());
+    file.metadata().is_ok_and(is_it).then_some(file)
 }
 
 /// Whether the program that reads the terminal of a process of this user takes each key as it comes, and shows it by
@@ -359,9 +358,28 @@ impl Notices {
 
 #[cfg(test)]
 mod tests {
-    use std::{os::unix::process::CommandExt as _, process::Command, thread, time::Duration};
+    use std::{
+        os::{fd::AsFd as _, unix::process::CommandExt as _},
+        process::Command,
+        thread,
+        time::Duration,
+    };
 
     use super::*;
+
+    /// To see `devname` miss one takes many terminals that come and go. A test that did so made the system refuse them to
+    /// other programs, and hang.
+    #[test]
+    fn the_terminal_of_a_process_is_the_one_it_runs_on() {
+        let (_controller, its) = pty_process::blocking::open().unwrap();
+        let device = File::from(its.as_fd().try_clone_to_owned().unwrap()).metadata().unwrap().rdev();
+        let mut shell = pty_process::blocking::Command::new("/bin/sleep").arg("60").spawn(its).unwrap();
+        let file = terminal(shell.id());
+        shell.kill().unwrap();
+        shell.wait().unwrap();
+        assert_eq!(file.unwrap().metadata().unwrap().rdev(), device);
+        assert_eq!(terminal(shell.id()), None, "it's gone");
+    }
 
     /// Until this process asks, both keep their numbers, as an orphan does until launchd has noticed.
     #[test]
