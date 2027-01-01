@@ -21,7 +21,7 @@ machine. [The signs](using.md#the-signs) say at a glance who works, who answered
 | it answered or failed, a minute or more after your last Enter | calls at once |
 | it answered sooner than that | calls when the minute is over, if you haven't been there |
 | you're looking at that window | doesn't call, unless you touch nothing for two minutes |
-| another agent, or a script, gave it the work | never calls. It's for whoever asked |
+| another agent, or a script, gave it the work | never calls. It's for whoever asked, even if that one is gone by then: `sofya list-windows -a` says how each one is |
 
 It makes no sound while a program listens to a microphone, or when nobody has touched the Mac for half an hour. While the screen is
 recorded or shared it shows only the marks, and the newest notification comes after. System Settings, Notifications and
@@ -239,7 +239,7 @@ of its history isn't typed there, and the command says what to do: single quotes
 ## For the agent
 
 `sofya` controls the windows of this terminal, with tmux's names for the commands. A window is one shell, and it has no panes. If
-`$SOFYA_PANE` is set, you're in one, and that's its id. `sofya --help` lists the commands, and `sofya COMMAND --help` the options of each.
+`$SOFYA_PANE` is set, you're in one, and that's its id. `sofya --help` lists the commands, and `sofya COMMAND --help` the options of each, as `sofya help COMMAND` does.
 
 If the shell doesn't find `sofya`, it's in `/Applications/Sofya.app/Contents/MacOS` on a Mac and in `~/.local/bin` or `/usr/bin` on Linux.
 
@@ -311,6 +311,28 @@ So does a bash that you begin inside another shell or an `ssh`, or one that expo
 `sofya type --help` has them too. After an `exec zsh` the window marks nothing either: open another. A window that began with a command, as `new-window -dP 'just test'`, needs none of
 this. It closes when that ends well, and its output goes with it. The exit code is kept for a day after that, and `wait-window` says it.
 
+### Several at once
+
+Give each one its work without waiting, and then wait for all of them in one command. It ends with the first that's done or asks something:
+
+```sh
+sofya type -t %17 --enter --no-wait 'just test'
+sofya type -t %18 --enter --no-wait 'claude "Fix the first typo in the docs"'
+sofya type -t %19 --enter --no-wait 'just lint'
+sofya wait-window -t %17 -t %18 -t %19           # %18 blocked permission approve Edit: README.md
+sofya send-keys -t %18 Enter
+sofya wait-window -t %17 -t %18 -t %19           # %17 ended 0
+sofya wait-window -t %18 -t %19                  # without %17, which you've seen to
+```
+
+- The exit code is the one that this window alone would give.
+- Name only windows that have something to do. One at its prompt ends the wait at once with `idle`, and one that sleeps makes it fail.
+- Leave out the one that you've seen to, unless it got an answer or something else to do: it's still done, and would end the next wait at once.
+  For the same reason you don't miss one that ends while you're busy with another.
+- `sofya list-windows -a` shows all of them at one look, each with how it is at the end of its line: `notes:3 %18 awake claude ~/notes: working`.
+- If you're told when a command in your background ends, wait there, and your user can go on talking with you.
+- With `--host`, it's one wait for each machine.
+
 ### A program that doesn't say how it is
 
 Gemini CLI, aider, Python, or a shell at the other end of an `ssh`: none of them says when it's done. Give it work without waiting, and then wait.
@@ -379,6 +401,17 @@ it. A command for that shell goes with `--shell`: `sofya type -t $pane --shell -
 If an agent reads nothing for 10 seconds, it hangs: `type` fails with 1 and takes back what the agent hasn't read, so that no shell gets it once
 somebody ends that agent.
 
+### When two work together for hours
+
+Messages don't get lost. What costs time is not knowing what the other one is at, since all that it can see of you is `working`. So:
+
+- **Say that you have it, and for how long.** "Got it, some 20 minutes", after a first look at it, and another word if it takes longer.
+- **Put what's long in a file,** such as a plan, a patch or the output of a run, and write its path.
+- **Keep one list of what's open,** in a file of both, and strike what's done. "No answer needed" and "I'll tell you later" get lost in messages.
+- **Ask about something in particular.** "Could this end a shell?" finds more than "please review". Say which commits, and say it again when you add one.
+- **Tell a result once you have it,** in a command after the one that makes it. Say what you ran, and what you only read.
+- **Each in a folder of its own,** such as a git worktree, or one builds what the other is still writing.
+
 ### When somebody is typing there too
 
 A line that somebody left begun is theirs, so don't erase it. `type` waits 10 seconds for them, or less with a shorter `--timeout`, and then
@@ -394,10 +427,10 @@ can come from a file, too: `sofya type -t %17 < notes.txt`. Typing in a window t
 
 - `sofya capture-pane -S - > FILE` saves the whole scrollback. `-e` keeps the colors, and `-J` joins the lines that were wrapped.
 - `sofya display -p -t %17 '#{pane_status}'` prints `working`, or one of the words above.
-- `sofya list-windows -a` lists every window: where it is, its id, whether it's awake, its program and its folder. `-F '…'` takes tmux's names:
+- `sofya list-windows -a` lists every window: where it is, its id, whether it's awake, its program, its folder and how it is. `-F '…'` takes tmux's names:
   `session_name`, `session_windows`, `session_attached`, `window_id`, `window_index`,
   `window_name`, `window_active`, `window_activity`, `pane_id`, `pane_index`, `pane_active`, `pane_pid`, `pane_tty`, `pane_current_command`,
-  `pane_current_path`, `pane_title`, and two of ours, `pane_status` and `window_asleep`. `#S`, `#I`, `#W`, `#T`, `#D` and `#P` work too, and
+  `pane_current_path`, `pane_title`, `pane_width`, `pane_height`, and two of ours, `pane_status` and `window_asleep`. `#S`, `#I`, `#W`, `#T`, `#D` and `#P` work too, and
   conditions don't.
 - `window_activity` is when the window last printed something, in seconds since 1970. Silence may only be a pause.
 - `pane_tty` tells in which window a process is: compare it with `ps -o tty=`, after `/dev/`.

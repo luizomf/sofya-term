@@ -184,6 +184,22 @@ fn whoever_closes_a_window_knows_that_it_is_gone() {
     assert_eq!(home.told(1).len(), 1, "{:?}", home.told(1));
 }
 
+/// Then nobody hears of the other one. The list still says how that is.
+#[test]
+fn a_shell_gets_no_word_for_the_agent_that_died_there() {
+    let home = Home::agents("owed-orphan", 2);
+    home.give("$SOFYA type -t %2 --enter --no-wait 'run sleep 3'");
+    home.until("somebody who watches", || home.folder.join("between/watch-1-2").exists());
+    home.kill_agent(1);
+    thread::sleep(LATE);
+    home.until("the end of the watch", || !home.folder.join("between/owed-1-2").exists());
+    let screen = home.run(&["capture-pane", "-t", "%1"]).unwrap();
+    assert!(!screen.contains("from Sofya"), "{screen}");
+    let listed = home.run(&["list-windows", "-a"]).unwrap();
+    let ends: Vec<_> = listed.lines().filter_map(|line| Some(line.rsplit_once(": ")?.1)).collect();
+    assert_eq!(ends, ["ended 137", "done"], "{listed}");
+}
+
 /// The second one gave the work on and ended its turn, as it should. The third says nothing, so the second hears of it
 /// and tells the first, who never hears of a chain that holds.
 #[test]

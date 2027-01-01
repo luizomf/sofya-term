@@ -8,11 +8,12 @@ use std::{
 
 use sofya_cli::{
     Outcome, USAGE, asks_for_report, called, go_to_last, is_called_from_afar, is_in_another_terminal, report, run,
+    without_help_first,
 };
 use sofya_wire::name_and_version;
 
 fn main() -> ExitCode {
-    let arguments: Vec<_> = env::args_os().skip(1).collect();
+    let arguments = without_help_first(env::args_os().skip(1).collect());
     if asks_for_report(&arguments) {
         return print(&report()); // no window here, so no GPU
     }

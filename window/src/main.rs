@@ -90,7 +90,7 @@ use window::FONT_SIZES;
 type Outcome<T> = Result<T, Box<dyn std::error::Error>>;
 
 fn main() -> ExitCode {
-    let arguments: Vec<OsString> = env::args_os().skip(1).collect();
+    let arguments = sofya_cli::without_help_first(env::args_os().skip(1).collect());
     if arguments == [report::GPU] {
         let _ = writeln!(io::stdout(), "gpu: {}", report::gpu());
         return ExitCode::SUCCESS;

@@ -10,6 +10,7 @@ mod come;
 mod drive;
 mod far;
 mod files;
+mod first;
 mod format;
 mod give;
 mod help;
@@ -33,7 +34,7 @@ use std::{
 use between::Pair;
 pub use bring::{TO_REMOVE, There, Why, bring, can_bring, can_go, longest_wait, look_at, renew};
 pub use come::receive;
-use drive::{capture_pane, send_keys, type_in, wait_window};
+use drive::{activity, capture_pane, send_keys, type_in, wait_window};
 pub use far::{Hop, ssh};
 pub use files::{Landed, Parcel, Ready};
 use format::Format;
@@ -287,6 +288,18 @@ pub fn is_command(name: &OsStr) -> bool {
         || elsewhere(name).is_some()
         || is_far(name)
         || name == CANDLE
+}
+
+/// `help type` is `type --help`.
+#[must_use]
+pub fn without_help_first(mut words: Vec<OsString>) -> Vec<OsString> {
+    let asks = words.first().is_some_and(|first| first == "help");
+    if asks && words.get(1).is_some_and(|name| !name.as_encoded_bytes().starts_with(b"-")) {
+        words.truncate(2);
+        words.swap(0, 1);
+        words[1] = "--help".into();
+    }
+    words
 }
 
 #[must_use]
@@ -655,8 +668,8 @@ fn list_panes(list: &List, arguments: &[OsString]) -> Done {
     say_all(panes.iter().filter(wanted).map(|pane| line(list, &panes, pane, format.as_ref())))
 }
 
-/// `notes:2 %17 awake vim ~/notes`, with the window's name if it has one. For a window that can't be read, its number
-/// and its file.
+/// `notes:2 %17 awake vim ~/notes`, with the window's name if it has one, and how it is if that's known. For a window
+/// that can't be read, its number and its file.
 fn line(list: &List, panes: &[Pane], pane: &Pane, format: Option<&Format<'_>>) -> io::Result<String> {
     if let Some(format) = format {
         return format.say(list, panes, pane);
@@ -672,7 +685,11 @@ fn line(list: &List, panes: &[Pane], pane: &Pane, format: Option<&Format<'_>>) -
     let folder = folder.or_else(|| pane.folder.clone()).map_or_else(|| "-".into(), |folder| short(&folder));
     let awake = if is_awake { "awake" } else { "asleep" };
     let name = if pane.name.is_empty() { String::new() } else { format!(" ({})", pane.name) };
-    Ok(format!("{} %{} {awake} {program} {folder}{name}", address(panes, pane), pane.number))
+    // Last, since it may have any words, and a script may count on where the others are.
+    let details = if status.is_some() { answered(list.details(pane.number))? } else { None };
+    let does = details.map(|details| activity(&details.activity)).filter(|does| !does.is_empty());
+    let does = does.map_or_default(|does| format!(": {does}"));
+    Ok(format!("{} %{} {awake} {program} {folder}{name}{does}", address(panes, pane), pane.number))
 }
 
 fn short(folder: &Path) -> String {

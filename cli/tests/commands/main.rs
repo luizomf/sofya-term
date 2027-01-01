@@ -30,6 +30,7 @@ mod owed;
 mod report;
 mod respawn;
 mod round;
+mod several;
 mod signed;
 
 use sofya_panes::{List, Pane};
@@ -265,7 +266,7 @@ fn a_command_runs_with_nobody_there_and_its_window_goes_with_it() {
         "{variables}"
     );
     let line = home.run(&["list-panes", "-t", "a:it"]).unwrap();
-    assert!(line.starts_with("a:2 %2 awake ") && line.ends_with("(it)"), "{line}");
+    assert!(line.starts_with("a:2 %2 awake ") && line.ends_with("(it): working"), "{line}");
     assert_eq!(home.run(&["ls"]).unwrap(), "a: 2 windows, 1 awake");
     fs::remove_file(home.folder.join("go")).unwrap();
     home.until("end", || names(&home.panes()).len() == 1);
