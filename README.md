@@ -45,7 +45,8 @@ The commands have tmux's names, which agents already know. Send yours to [the pa
 and bash 5.1 need nothing for this, and [an older bash two lines](docs/agents.md#bash).
 
 Claude Code has all of it today, with nothing to set up. Any other agent goes on without the window and can use the others. The signs and
-the calls work with every program that [says how it's doing](docs/agents.md#any-other-agent), and [the conversations of some of them](docs/agents.md#what-each-agent-has) come back too.
+the calls work with every program that [says how it's doing](docs/agents.md#any-other-agent), and the conversations of seven more come back too:
+[what was tried with each](docs/agents.md#what-was-tried).
 
 ![Claude Code in a tab of another machine, asking whether it may edit a file](docs/pictures/agent.webp)
 

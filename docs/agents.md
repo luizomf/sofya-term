@@ -5,6 +5,7 @@ part alone.
 
 - [When an agent needs you](#when-an-agent-needs-you), Sofya calls you
 - [What each agent has](#what-each-agent-has): Claude Code, Pi, Qwen Code, Grok Build, Crush, Codex, Copilot, Kimi Code, and any other
+- [What was tried with each](#what-was-tried), and with which version
 - [Let an agent use other windows](#let-an-agent-use-other-windows), and what happens to yours
 - [For the agent](#for-the-agent): the commands, how a wait ends, the exit codes
 
@@ -193,6 +194,27 @@ rings, and a notification when it sends one (OSC 9 or 777). For a build, ring th
 
 One that reports its way back by [OSC 7577](https://superlogical.com/rex/docs/build/program-resume), as Pi does, still needs a file in Sofya
 that says which of its options may be typed for you. Sofya never types a command as a program gave it.
+
+### What was tried
+
+Each of these ran in Sofya, with a made-up model that answers and asks for a command. The signs were tried on Linux, and the way back on Linux and,
+where it says so, on macOS. "Comes back" is the whole round: the shell is killed, the line is there, Enter brings the conversation with what
+was said in it, and nothing is left after you quit. A later version may do it in another way.
+
+| | says that it works | that it ended | that it needs you | comes back |
+| --- | --- | --- | --- | --- |
+| Claude Code 2.1.358 | yes | yes | yes | yes |
+| Pi 1.11.0 | yes | yes | it ran the command without asking | yes |
+| Qwen Code 0.31.0 | yes | yes | yes | yes, on macOS too |
+| Grok Build 1.0.119 | yes | yes | yes | yes, on macOS too |
+| Crush 1.1.0 | yes | yes | yes | yes, on macOS too |
+| Codex 0.180.0 | yes | yes | yes | yes, on macOS too |
+| Copilot 1.0.129 | yes | yes | yes | yes, on macOS too |
+| Kimi Code 2.11.0 | yes | yes | yes | yes, on macOS too |
+| OpenCode 2.6.7 | yes | yes | yes | no: it doesn't report its way back |
+| Gemini CLI, Antigravity CLI, Cursor, Amp, Droid | not tried | not tried | not tried | not tried |
+
+OpenCode says "done" after a request that failed, too.
 
 ## Let an agent use other windows
 
