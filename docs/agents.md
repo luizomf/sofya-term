@@ -13,27 +13,31 @@ part alone.
 
 ## When an agent needs you
 
-Give an agent something to do and go away. When it answers, or asks something, Sofya calls: a notification with a sound, and
+Give an agent something to do and go away. When its turn ends, or it asks something, Sofya calls: a notification with a sound, and
 a mark in the panel and on the tab. A click on the notification goes there, and `Cmd+J` goes to the next window that needs you, on any
-machine. [The signs](using.md#the-signs) say at a glance who works, who answered and who needs you. Looked, but have no time to read it now?
+machine. [The signs](using.md#the-signs) say at a glance whose turn it is. Looked, but have no time to read it now?
 `Shift+Cmd+U` [marks it as not seen](using.md#the-signs).
-
-**Behind other windows, or with none open,** Sofya's icon says how many wait for you: those with a yellow dot or a green check. That's in the
-Dock of a Mac, if Sofya may notify you, and on Linux in the taskbar of KDE and in other docks that know of it. No number on your Mac? Turn on
-*Badge application icon* in System Settings, Notifications, Sofya.
 
 | | |
 | --- | --- |
+| its turn ends: it answered, or failed | calls within a second or two, whatever of it still runs. Also when it wasn't you who began that turn but one that works for it, or a command, once it's yours |
 | it asks for a permission, a decision or a login | calls at once |
-| it answered or failed, a minute or more after your last Enter | calls at once |
-| it answered sooner than that | calls when the minute is over, if you haven't been there |
 | you're looking at that window | doesn't call, unless you touch nothing for two minutes |
-| another agent, or a script, gave it the work | never calls. It's for whoever asked, even if that one is gone by then. [A small, dim sign](using.md#the-signs) says how it is |
+| only another agent, or a script, ever gave it work | never calls. It's for whoever asked, even if that one is gone by then. [A small, dim sign](using.md#the-signs) says how it is. If you type something to it yourself, it calls for the answer to that, and for what it asks |
 | that one asks something, and the agent that gave it the work knows and ends its turn without an answer | calls some ten seconds later, once for each question: nobody else is left to answer. The notification has the question, and goes to the agent you talk with |
 
+**The ring turns while its turn goes on, and then it's yours.** An agent may end its turn with something still running: others that
+work for it, a server, a watcher. That's an answer like any other, and what still runs is said in the panel beside the terminal. When
+one of those ends and the agent has something to say of it, that's another turn, and another call. [Each agent](#what-each-agent-has) tells its turns apart as well as it can.
+
+**A banner is gone in a few seconds, and these stay:** the check or the yellow dot, in the panel and on the tab, `Cmd+J`, and the
+number on Sofya's icon, which counts the windows with one of the two. That's in the Dock of a Mac, if Sofya may notify you, and on
+Linux in the taskbar of KDE and in other docks that know of it. On a Mac, System Settings, Notifications, Sofya has the rest: *Badge
+application icon* for the number, and *Persistent* for a notification that stays until you close it. Notifications and your Focus
+there decide what comes through, and by default a Mac shows none while its display is mirrored or shared.
+
 It makes no sound while a program listens to a microphone, or when nobody has touched the Mac for half an hour. While the screen is
-recorded or shared it shows only the marks, and the newest notification comes after. System Settings, Notifications and
-your Focus decide the rest.
+recorded or shared it shows only the marks, and the newest notification comes after.
 
 If you also have that window open in Sofya on another Mac, the one where you typed calls you.
 
@@ -50,19 +54,43 @@ If you also have that window open in Sofya on another Mac, the one where you typ
 
 It says how it's doing by itself, and there's nothing to set up.
 
-**When it answers and leaves a command running,** such as a server or a watcher, that's an answer: the ring stops, and Sofya calls you.
-While a subagent works the ring goes on, and the call comes at the end of it all.
+**When its turn ends and a command still runs,** such as a server or a watcher, it says so: the ring stops, and Sofya calls you.
 
-That's enough for most. If you also want to be called for what it answers while a subagent still works, which Claude Code doesn't report,
-one hook does it at the end of each turn. In `~/.claude/settings.json`:
+**While a subagent works it reports work, whether its turn goes on or not.** So by itself the ring turns until the last one is
+done, and of all that it says meanwhile only a question calls. Two hooks tell Sofya when each turn ends: the first with a
+notification that has the first words of the answer, or a bell if there were none, and the second when you stop it with `Escape`.
+After its first answer with words, such a bell calls nobody. Then each answer calls, the ring stops, and the panel says which subagents still work. In
+`~/.claude/settings.json`:
 
 ```json
 {
   "hooks": {
-    "Stop": [{ "hooks": [{ "type": "command", "command": "[ -z \"$SOFYA_PANE\" ] || echo '{\"terminalSequence\":\"\\u001b]777;notify;Claude Code;Answered, and still at work\\u0007\"}'" }] }]
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ -z \"$SOFYA_PANE\" ] || jq -c '.last_assistant_message // \"\" | gsub(\"[\\\\p{Cc}\\\\s]+\"; \" \") | .[:100] | {terminalSequence: (if test(\"\\\\S\") then \"\\u001b]777;notify;Claude Code;\\(.)\\u0007\" else \"\\u0007\" end)}' 2>/dev/null || true"
+          }
+        ]
+      }
+    ],
+    "Interrupt": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ -z \"$SOFYA_PANE\" ] || printf '{\"terminalSequence\":\"\\\\u0007\"}'"
+          }
+        ]
+      }
+    ]
   }
 }
 ```
+
+The first needs `jq`, and both do nothing outside Sofya. Nothing says when a turn begins, so the
+ring comes back with your Enter, or when what the agent does changes, as when a subagent ends.
 
 <a id="claude-code-where-you-left-it"></a>**After a restart,** or when you go back to a window that slept with a Claude Code in the middle of
 something, the way back is already typed:
@@ -311,7 +339,7 @@ sofya kill-window -t $pane                       # when you're done with it
 | --- | --- |
 | `ended 1` | the command ended with this exit code |
 | `idle` | the shell is at its prompt |
-| `done` | an agent finished its turn, and what it left in the background |
+| `done` | an agent finished its turn, and what it left in the background. You asked for a result, and a turn that ended with work still going has none yet. One that left a server running never gets here: give a `--timeout`, or wait for a `--text` |
 | `blocked permission approve …` | an agent asks something, and says so itself. Look, and answer with `send-keys`. A plain `read`, `less` or an editor is a command that still runs |
 | `error …` | a program says that it failed |
 | `found` | what `--text` waited for |

@@ -140,7 +140,7 @@ fn a_notification_of_another_machine_says_which_whatever_the_title_there() {
 }
 
 #[test]
-fn an_agent_calls_once_for_whoever_gave_it_something_and_never_for_a_command() {
+fn an_agent_calls_whoever_typed_to_it_and_never_one_that_only_commands_gave_work() {
     let mut app = App::open("calls");
     let first = sofya_panes::name_after(Some(&app.folder));
     app.until("it opens", &[&first], 1);
@@ -163,15 +163,16 @@ fn an_agent_calls_once_for_whoever_gave_it_something_and_never_for_a_command() {
     let call = format!("1|bash · {first}||Needs you: tea?");
     app.until_called("it needs them", &[&call]);
 
-    // A command gives it work, as another agent does. It answers, and long after the Enter of its user it asks
-    // something. Its answer calls nobody, but the question is for its user.
+    // A command gives it more, as one that works for it does when that is done. It stays theirs, so its answer calls
+    // them, and so does what it asks long after their Enter.
     app.run(&["type", "-t", "%1", "--enter", "--no-wait", "--anyway", "go now"]);
     until_logged(&log, "go now");
     thread::sleep(4 * SETTLED);
     app.run(&["type", "-t", "%1", "--enter", "--no-wait", "--anyway", "ask now"]);
     until_logged(&log, "ask now");
     thread::sleep(LONG_ENOUGH);
-    assert_eq!(app.called(), [&*call, &call], "nobody else can answer");
+    let answer = format!("1|bash · {first}||Done");
+    assert_eq!(app.called(), [&*call, &answer, &call], "it answers them, and nobody else can answer it");
 
     app.say("answer 1");
     app.until("a click goes there, in the same tab", &[&first], 1);
@@ -182,7 +183,7 @@ fn an_agent_calls_once_for_whoever_gave_it_something_and_never_for_a_command() {
     app.until("in another tab", &[&first, &format!("{first}-2")], 3);
     app.until_the_shell_answers();
     let_go(&log, "later");
-    far::until("again", || app.called().len() == 3, || format!("{:?}", app.called()));
+    far::until("again", || app.called().len() == 4, || format!("{:?}", app.called()));
 
     // A program that isn't an agent notifies by itself.
     let oven = log.with_extension("oven");
@@ -191,8 +192,8 @@ fn an_agent_calls_once_for_whoever_gave_it_something_and_never_for_a_command() {
     app.press("18 1", "command");
     app.until("they went away again", &[&first, &format!("{first}-2")], 1);
     let_go(&log, "oven");
-    far::until("the oven", || app.called().len() == 4, || format!("{:?}", app.called()));
-    assert!(app.called()[3].starts_with("3|Oven|") && app.called()[3].ends_with("|Ready"), "{:?}", app.called());
+    far::until("the oven", || app.called().len() == 5, || format!("{:?}", app.called()));
+    assert!(app.called()[4].starts_with("3|Oven|") && app.called()[4].ends_with("|Ready"), "{:?}", app.called());
 
     app.say("text go now");
     thread::sleep(SETTLED);
@@ -204,10 +205,10 @@ fn an_agent_calls_once_for_whoever_gave_it_something_and_never_for_a_command() {
     let_go(&log, "film");
     until_logged(&log, "ask film");
     thread::sleep(LONG_ENOUGH);
-    assert_eq!(app.called().len(), 4, "it would be in the recording");
+    assert_eq!(app.called().len(), 5, "it would be in the recording");
     fs::remove_file(app.folder.join("watched")).unwrap();
-    far::until("once it's over", || app.called().len() == 5, || format!("{:?}", app.called()));
-    assert_eq!(app.called()[4], call);
+    far::until("once it's over", || app.called().len() == 6, || format!("{:?}", app.called()));
+    assert_eq!(app.called()[5], call);
 
     // An agent that only got its work from commands.
     let (agent, theirs) = (app.folder.join("agent"), app.folder.join("theirs"));
@@ -216,7 +217,7 @@ fn an_agent_calls_once_for_whoever_gave_it_something_and_never_for_a_command() {
     app.run(&["type", "-t", "work", "--enter", "--no-wait", "ask now"]);
     until_logged(&theirs, "ask now");
     thread::sleep(LONG_ENOUGH);
-    assert_eq!(app.called().len(), 5, "that's for whoever typed it");
+    assert_eq!(app.called().len(), 6, "that's for whoever typed it");
 }
 
 /// The Enter that opened it may have given it something too, as in `agent "do this"`.
@@ -240,7 +241,6 @@ fn an_agent_that_they_have_just_opened_calls_nobody_for_what_a_command_gives_it(
 
 /// Both here and on another machine, in panes that nobody looks at.
 #[test]
-#[ignore = "an answer calls only a minute after what was asked"]
 fn an_answer_calls_though_something_of_it_still_runs() {
     let (mut near, _machines) = App::with_machines("word", &[]);
     let first = sofya_panes::name_after(Some(&near.folder));
@@ -264,12 +264,13 @@ fn an_answer_calls_though_something_of_it_still_runs() {
     app.say("text  tell gone");
     app.press("19 2", "command");
     app.until_the_shell_answers();
-    thread::sleep(Duration::from_secs(62));
+    // The answer to what they first typed there has called already.
+    let before = format!("{}|bash · {first} · box||Done", far(1, 1));
     let_go(&here, "gone");
-    app.until_called("here", &[&format!("1|bash · {own}||Answered")]);
+    app.until_called("here", &[&before, &format!("1|bash · {own}||Answered")]);
     let_go(&there, "gone");
-    far::until("there", || app.called().len() == 2, || format!("{:?}", app.called()));
-    assert_eq!(app.called()[1], format!("{}|bash · {first} · box||Answered", far(1, 1)));
+    far::until("there", || app.called().len() == 3, || format!("{:?}", app.called()));
+    assert_eq!(app.called()[2], format!("{}|bash · {first} · box||Answered", far(1, 1)));
     assert_eq!(near.called(), [""; 0], "nobody typed there");
 }
 
@@ -494,8 +495,9 @@ fn only_the_app_where_they_typed_calls() {
     other.until_the_shell_answers(); // so they went away
     let_go(&log, "gone");
     until_logged(&log, "ask gone");
-    let call = format!("{}|bash · {first} · box||Needs you: tea?", far(1, 1));
-    other.until_called("it needs them", &[&call]);
+    // Nobody looks at this app, so the answer to what they typed first called too.
+    let calls = ["Done", "Needs you: tea?"].map(|said| format!("{}|bash · {first} · box||{said}", far(1, 1)));
+    other.until_called("it needs them", &[&calls[0], &calls[1]]);
     assert_eq!(near.called(), [""; 0], "nobody typed here");
     let shown = other.tabs();
     other.press("18 1", "command");
@@ -529,11 +531,11 @@ fn what_an_agent_brings_of_another_one_calls() {
     app.type_there(&there);
     app.press("19 2", "command");
     app.until_the_shell_answers(); // so they are at neither
-    let calls = [
-        format!("1|bash · {own}||Another agent waits for an answer: tea?"),
-        format!("{}|bash · {first} · box||Another agent waits for an answer: tea?", far(1, 1)),
-    ];
-    for (one, log, calls) in [(&app, &here, &calls[..1]), (&near, &there, &calls[..])] {
+    // Each ends its turn, which calls, and then the question that it left open does.
+    let place = [format!("1|bash · {own}"), format!("{}|bash · {first} · box", far(1, 1))];
+    let said = ["Done", "Another agent waits for an answer: tea?"];
+    let calls: Vec<_> = place.iter().flat_map(|place| said.map(|said| format!("{place}||{said}"))).collect();
+    for (one, log, calls) in [(&app, &here, &calls[..2]), (&near, &there, &calls[..])] {
         let worker = log.with_extension("worker");
         let agent = one.folder.join("agent");
         one.run(&["new", "-d", "-s", "work", "/bin/sh", agent.to_str().unwrap(), worker.to_str().unwrap()]);

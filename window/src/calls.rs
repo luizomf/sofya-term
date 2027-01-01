@@ -1,5 +1,5 @@
 //! Decides when to call the user, who is elsewhere: an agent that they gave something to has an answer, or needs them.
-//! This knows no window, no server and no clock.
+//! This knows no window and no server.
 //!
 //! An agent is a program that reports how it is (OSC 7501), so a build isn't one. It belongs to the user once an Enter
 //! from the keyboard of this app gave it something. What a command types doesn't come by here, so an agent that works
@@ -7,14 +7,17 @@
 //! opened it may have given it something too, unless its server says that a command did. And of two apps that show a
 //! pane, only the one where the user typed calls.
 //!
-//! An Enter is worth two calls at most: the first answer after it, and the end of everything that came of it. What the
-//! agent says in between, or later by itself, only gets a mark. A question always calls, since only the user can answer
-//! it. And so does the question of another agent that it was told of, if it ends its turn with that still open: see
-//! `calls/asked.rs`.
+//! Each turn of theirs that ends calls once, and at once: then it's the user's turn, whatever began that one and
+//! whatever of it still runs. An agent that they took over from another one calls only for what they gave it. A
+//! question always calls, since only the user can answer it. And so does the question of another agent that it was
+//! told of, if it ends its turn with that still open: see `calls/asked.rs`.
 //!
-//! An agent that left something running says that it works until all of that is done, though its answer is there. So if
-//! it rings or notifies while it works, that counts as an answer. Claude Code also reports when its turn is over and
-//! only commands go on, such as a server that may never end. That's an answer too.
+//! An agent that left something running says that it works until all of that is done, though its turn is over. Some
+//! say so in their words, and then that's the end of a turn: no ring, and what still runs is told beside it. So is a
+//! bell or a notification of one that works, as its hooks may send: the turn is over until another begins, which shows
+//! in what it does, or in the next end. When the rest ends and nothing else is said, that's no news.
+//!
+//! One that is known to say what it answered, as by a hook, is silent for a turn that ended with no words.
 //!
 //! One glance at a pane is enough for its answer to count as seen. So its user can mark it as not seen, and then it
 //! stays so until they come back to it from elsewhere, give it something, or take the mark off. That's no news, so it
@@ -26,7 +29,7 @@ mod follower;
 use std::{
     collections::{BTreeSet, HashMap, HashSet},
     mem,
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 use asked::Brings;
@@ -37,8 +40,7 @@ use sofya_wire::{Activity, Details, Doing, Past, Stop};
 
 use crate::{limiter::Limiter, link::News, signs::State, tab::one_line};
 
-/// In a chat the answer comes sooner than this, and the user is still there to see it. A question doesn't wait for
-/// this. And if an agent goes on after resting longer than this, it isn't because of that Enter.
+/// If an agent goes on after resting longer than this, it isn't because of the last Enter.
 const CHAT: Duration = Duration::from_mins(1);
 /// How long the user may leave the pane in front of them alone after it stopped, until they count as gone. Somebody who
 /// reads scrolls or moves the mouse within this time.
@@ -48,8 +50,8 @@ const READING: Duration = Duration::from_mins(2);
 /// that it's done.
 const MOMENT: Duration = Duration::from_secs(1);
 
-/// If an agent says that it's done this soon after its first answer, it did nothing else: it may only have waited for
-/// its hooks.
+/// What an agent says of the end of a turn this soon after it said so in another way is the same end: it may only have
+/// waited for its hooks.
 const LAG: Duration = Duration::from_secs(10);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -133,10 +135,15 @@ enum Owner {
 
 /// An end that nobody has seen.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[expect(clippy::struct_excessive_bools, reason = "each tells of something else")]
 struct Unseen {
     since: Instant,
     /// When to call for it. None if that's done, or if it only gets a mark.
     call: Option<Instant>,
+    /// There was another one before it, which nobody has seen either.
+    is_second: bool,
+    /// And nobody was called for that one yet.
+    owes: bool,
     /// Nobody had the pane in front of them.
     alone: bool,
     /// It's of something that the user gave it.
@@ -157,19 +164,40 @@ struct Agent {
     /// between two screens and will soon report again.
     left: Option<Instant>,
     owner: Owner,
+    /// It has worked for somebody else.
+    served: bool,
+    /// Its user gave it something after that. Only what comes of their Enter is theirs, and the rest is of whoever
+    /// gave it the work before.
+    lent: bool,
     stop: Option<Stop>,
     /// Since when it goes on, or has stopped.
     since: Instant,
     began: Instant,
+    /// When the turn that goes on began by itself, in milliseconds since 1970. Its server only knows since when
+    /// something there works.
+    turn: Option<u64>,
     /// The last Enter of its user, until everything that came of it is over.
     enter: Option<Instant>,
     /// That Enter opened it, and it has had nothing to do since.
     is_opened: bool,
     /// What its server said last of who began what goes on there.
     by_hand: Option<bool>,
-    /// When the first answer after that Enter came.
+    /// When it last said that a turn ended, until another one begins.
     answered: Option<Instant>,
+    /// When it rang or notified while it said that it works, which ends a turn until another begins.
+    over: Option<Instant>,
+    /// The same, while it asks something after that: what the turn left running asks, and then goes on.
+    paused: Option<Instant>,
+    /// The turn that just ended was told by a bell alone.
+    rang: bool,
+    /// What it said of the turn that goes on, or has just ended.
     word: String,
+    /// What it said of the end before, which nobody has seen yet.
+    unread: String,
+    /// It has said so at the end of a turn, as by a hook. So a turn that ends without a word had none for its user.
+    speaks: bool,
+    /// The end of such a turn, which called nobody, until somebody is there.
+    hushed: Option<Instant>,
     /// What its server says of its work. None if the server is too old for that.
     doing: Option<Doing>,
     /// Its turn is over, and only commands go on.
@@ -200,14 +228,23 @@ impl Agent {
             found: false,
             left: None,
             owner,
+            served: false,
+            lent: false,
             stop: None,
             since: now,
             began: now,
+            turn: None,
             enter: None,
             is_opened: false,
             by_hand: None,
             answered: None,
+            over: None,
+            paused: None,
+            rang: false,
             word: String::new(),
+            unread: String::new(),
+            speaks: false,
+            hushed: None,
             doing: None,
             is_waiting: false,
             has_told: false,
@@ -240,8 +277,29 @@ impl Agent {
             return;
         }
         (self.enter, self.is_opened, self.answered, self.unseen) = (Some(now), false, None, None);
+        self.word.clear();
         if self.reports {
+            self.lent = self.served && (self.lent || self.owner == Owner::Others);
             self.owner = Owner::User;
+        }
+        if self.over.take().is_some() {
+            self.look_for_a_wait(now);
+        }
+    }
+
+    /// Another turn begins, by itself or by what somebody gave it.
+    fn begin(&mut self) {
+        (self.answered, self.hushed, self.over, self.paused, self.rang) = (None, None, None, None, false);
+        self.turn_the_page();
+    }
+
+    /// The words of a turn aren't those of the next, which may have none. Until then they're what nobody has seen.
+    fn turn_the_page(&mut self) {
+        let word = mem::take(&mut self.word);
+        if self.unseen.is_none() {
+            self.unread.clear();
+        } else if !word.is_empty() {
+            self.unread = word;
         }
     }
 
@@ -267,7 +325,14 @@ impl Agent {
         self.is_waiting = self.waits();
         let has_ended = self.is_waiting || matches!(self.stop, Some(Stop::Done(_) | Stop::Error(_)));
         let is_unseen = !self.seen && has_ended;
-        self.unseen = is_unseen.then_some(Unseen { since: now, call: None, alone: true, is_theirs });
+        self.unseen = is_unseen.then_some(Unseen {
+            since: now,
+            call: None,
+            is_second: false,
+            owes: false,
+            alone: true,
+            is_theirs,
+        });
         // Its work came of an Enter, though it isn't known when that was.
         self.enter = self.enter.or_else(|| (is_theirs && (self.stop.is_none() || self.is_blocked())).then_some(now));
     }
@@ -283,8 +348,24 @@ impl Agent {
 
     /// Whether its turn is over, and only what it began goes on.
     fn waits(&self) -> bool {
-        let only_left_commands = |doing: &Doing| AGENTS.iter().any(|agent| (agent.only_left_commands)(&doing.words));
-        self.stop.is_none() && self.tells() && self.doing.as_ref().is_some_and(only_left_commands)
+        self.stop.is_none() && self.tells() && (self.over.is_some() || self.says_that_it_waits())
+    }
+
+    /// In the words of its report, which stand until that's over or another turn begins.
+    fn says_that_it_waits(&self) -> bool {
+        let is_over = |doing: &Doing| AGENTS.iter().any(|agent| (agent.only_left_commands)(&doing.words));
+        self.doing.as_ref().is_some_and(is_over)
+    }
+
+    /// What it does changed. After a turn that a bell or a notification ended, that's how another one shows: what
+    /// the first one left has ended, or something new runs. Its own report of that end may come right after it.
+    fn does(&mut self, doing: Doing, now: Instant) {
+        let is_other = self.doing.as_ref().is_some_and(|before| before.words != doing.words);
+        self.doing = Some(doing);
+        if is_other && self.over.is_some_and(|over| now > over + MOMENT) {
+            self.over = None;
+        }
+        self.look_for_a_wait(now);
     }
 
     /// Its answer is there when this begins. How it is and its words come one after the other, so this is called after
@@ -301,6 +382,12 @@ impl Agent {
         }
         if self.is_waiting && !waited {
             self.answer(false, now);
+        } else if waited && !waits && self.stop.is_none() {
+            self.began = now;
+            self.begin();
+            // Its server still counts from when the first of all this began.
+            let clock = SystemTime::now().duration_since(UNIX_EPOCH).ok();
+            self.turn = clock.and_then(|clock| clock.as_millis().try_into().ok());
         }
     }
 
@@ -348,21 +435,25 @@ impl Agent {
             self.is_opened = true;
         }
         if !reports && (self.stop.is_some() || self.owner == Owner::User) {
-            self.owner = Owner::Others; // the next agent there is another
+            // The next agent there is another.
+            (self.owner, self.served, self.lent, self.speaks, self.over) = (Owner::Others, false, false, false, None);
         }
+        self.served |= self.tells() && self.stop.is_none() && self.owner == Owner::Others;
     }
 
     /// It no longer reports. What it last said stays, except for a question, which would call again if it came back. It
     /// keeps its owner until an Enter of the user begins something else.
     fn leave(&mut self, now: Instant) {
         self.left = self.left.or(Some(now));
-        self.rested = None;
+        (self.rested, self.over, self.paused, self.speaks) = (None, None, None, false);
         if self.is_blocked() {
             self.unseen = None;
         }
     }
 
     fn change(&mut self, stop: Option<Stop>, now: Instant) {
+        let asked = self.is_blocked();
+        self.turn = self.turn.filter(|_| asked && stop.is_none() || matches!(stop, Some(Stop::Blocked { .. })));
         // Work after a rest belongs to whoever asked for it. After a question it goes on as before.
         if self.stop.is_some() && !self.is_blocked() {
             self.enter = self.enter.filter(|enter| *enter + MOMENT >= self.since && now <= *enter + CHAT);
@@ -377,44 +468,96 @@ impl Agent {
             self.unseen = None; // somebody answered
         }
         (self.stop, self.since, self.is_opened) = (stop, now, false);
+        // What a turn left running may ask something, and goes on with the answer: no other turn began.
+        match &self.stop {
+            Some(Stop::Blocked { .. }) => self.paused = self.over.take().or(self.paused),
+            Some(_) => (self.over, self.paused) = (None, None),
+            None if asked && self.paused.is_some() => (self.over, self.is_waiting) = (self.paused.take(), self.tells()),
+            None => {}
+        }
         self.rested = matches!(self.stop, Some(Stop::Done(_) | Stop::Error(_))).then_some(now);
         self.take_back();
         match &self.stop {
-            None => return self.began = now,
+            None => {
+                self.began = now;
+                // After a question the same turn goes on.
+                if !asked {
+                    self.begin();
+                }
+            }
             Some(Stop::Blocked { .. }) if self.may_ask_them() => self.miss(Some(now), now),
             Some(Stop::Done(_) | Stop::Error(_)) => self.answer(true, now),
             Some(Stop::Idle | Stop::Ended(_) | Stop::Gone) => self.unseen = None,
             Some(Stop::Blocked { .. }) => {}
         }
-        self.word.clear();
     }
 
     /// It rang, or notified with these words.
     fn speak(&mut self, word: String, now: Instant) {
         let is_unknown = self.owner == Owner::Unknown;
-        if self.stop.is_some() && (!is_unknown || self.is_blocked() || self.has_told) {
-            return; // that's known
+        // One that ended a turn in this way has ended another, which didn't show when it began: long after, or with
+        // other words.
+        let is_other = !word.is_empty() && !self.word.is_empty() && word != self.word;
+        let since = if is_other { MOMENT } else { LAG };
+        if self.stop.is_none() && !self.says_that_it_waits() && self.over.is_some_and(|over| now > over + since) {
+            (self.over, self.answered) = (None, None);
+            self.look_for_a_wait(now);
         }
-        if !word.is_empty() {
-            self.word = word;
+        // The words of an end that had none a moment ago.
+        if !word.is_empty() && !self.is_blocked() && self.hushed.take_if(|since| now <= *since + LAG).is_some() {
+            self.word.clone_from(&word);
+            return self.miss(Some(now), now);
         }
-        self.has_told = true;
-        if is_unknown { self.miss(Some(now), now) } else { self.answer(false, now) }
+        // It said so in its report, and some say a minute later that they still wait.
+        let is_known = self.is_waiting || self.stop.is_some() && (!is_unknown || self.is_blocked() || self.has_told);
+        // The words of a turn that ends with them, or that it has just said to be over.
+        let is_of_the_end = self.stop.is_none() && !is_known || !self.is_blocked() && self.has_just_answered(now);
+        if !is_known {
+            self.has_told = true;
+            if is_unknown {
+                self.miss(Some(now), now);
+            } else if self.stop.is_none() {
+                (self.over, self.rang) = (Some(now), word.is_empty());
+                self.look_for_a_wait(now);
+            } else {
+                self.answer(false, now);
+            }
+        }
+        if is_of_the_end && !word.is_empty() {
+            (self.word, self.speaks, self.rang) = (word, true, false);
+        }
     }
 
-    /// The first answer after an Enter calls, and so does the end of all, which is when `is_over`.
+    fn has_just_answered(&self, now: Instant) -> bool {
+        self.answered.is_some_and(|answered| now <= answered + LAG)
+    }
+
+    /// A turn ended, which calls its user once, however it's told and whatever began it. Nothing of it goes on when
+    /// `is_over`.
     fn answer(&mut self, is_over: bool, now: Instant) {
         match self.owner {
             Owner::User => {}
             Owner::Others => return self.miss(None, now),
             Owner::Unknown | Owner::Unsure => return,
         }
-        let enter = self.enter.filter(|enter| *enter <= self.began || *enter + MOMENT < now);
-        let is_another = self.answered.is_none_or(|answered| is_over && now > answered + LAG);
-        let call = enter.filter(|_| is_another).map(|enter| now.max(enter + CHAT));
-        self.answered = self.answered.or_else(|| enter.map(|_| now));
-        self.enter = self.enter.filter(|_| !is_over || enter.is_none());
-        self.miss(call, now);
+        // An end right after an Enter that came while it worked is of the work before, and that Enter is for the next.
+        let is_before = self.enter.is_some_and(|enter| enter > self.began && now <= enter + MOMENT);
+        // What it does after the answer to what its user gave it is for whoever it worked for before.
+        let is_theirs = !self.lent || self.enter.is_some();
+        let is_another = !self.has_just_answered(now);
+        if is_another {
+            self.turn_the_page();
+            // Unless this one is silent, what it says is of itself.
+            if !(self.rang && self.speaks) {
+                self.unread.clear();
+            }
+        }
+        let calls = !is_before && is_theirs && is_another;
+        self.answered = Some(now);
+        if !is_before && (is_over || self.lent) {
+            self.enter = None;
+        }
+        self.miss(calls.then_some(now), now);
     }
 
     /// Notes an end that nobody has seen. If it needs no call, one that is still due stays.
@@ -426,9 +569,19 @@ impl Agent {
             Some(before) if call.is_none() => Some(before),
             before => {
                 let first = before.and_then(|before| before.call).into_iter().chain(call).min();
-                Some(Unseen { since: now, call: first, alone: false, is_theirs: self.owner != Owner::Others })
+                let is_theirs = self.owner != Owner::Others;
+                let owes = before.is_some_and(|before| before.call.is_some());
+                Some(Unseen { since: now, call: first, is_second: before.is_some(), owes, alone: false, is_theirs })
             }
         };
+    }
+
+    /// Whether the turn that just ended had no words for its user: an agent that says them when there are some only
+    /// rang. Not while an end before it is still to call.
+    const fn is_silent(&self) -> bool {
+        let owes = matches!(self.unseen, Some(Unseen { owes: true, .. }));
+        let may_have_none = matches!(self.stop, None | Some(Stop::Done(_))) && self.tells();
+        self.rang && self.speaks && self.word.is_empty() && self.brings.is_none() && !owes && may_have_none
     }
 
     /// Whether to call its user now. `touched` is when they last did something there, if they have it in front of them.
@@ -440,14 +593,22 @@ impl Agent {
         let Some(unseen) = &mut self.unseen else { return false };
         unseen.alone |= touched.is_none() || now >= unseen.since + READING;
         let Some(call) = unseen.call else { return false };
+        let since = unseen.since;
+        // An agent says in more than one way that a turn is over, and its words may come last.
         let least = match touched {
             Some(_) => READING,
-            None if self.stop.is_none() => MOMENT,
+            None if self.stop.is_none() || self.speaks && !self.is_blocked() => MOMENT,
             None => Duration::ZERO,
         };
-        let call = call.max(unseen.since + least);
+        let call = call.max(since + least);
         if now < call {
             self.due = Some(call);
+            return false;
+        }
+        if self.is_silent() {
+            // If its words still come, that's the call.
+            (self.answered, self.hushed) = (None, Some(since));
+            self.unseen = self.unseen.filter(|unseen| unseen.is_second).map(|unseen| Unseen { call: None, ..unseen });
             return false;
         }
         let calls = self.limiter.may_say(&self.call(), now);
@@ -467,6 +628,7 @@ impl Agent {
     /// Its user was there at this time.
     fn see(&mut self, then: Instant) {
         self.unseen = self.unseen.filter(|unseen| then <= unseen.since + MOMENT);
+        self.hushed = self.hushed.filter(|since| then <= *since + MOMENT);
     }
 
     const fn sign(&self) -> Option<Sign> {
@@ -488,9 +650,12 @@ impl Agent {
 
     fn said(&self) -> String {
         let (what, why) = match &self.stop {
-            None if self.word.is_empty() && self.left.is_some() => return "Answered".into(),
-            None if self.word.is_empty() => return "Answered, and something of it still runs".into(),
-            None => return self.word.clone(),
+            None | Some(Stop::Done(_)) if !self.word.is_empty() => return self.word.clone(),
+            None | Some(Stop::Done(_)) if !self.unread.is_empty() && self.unseen.is_some() => {
+                return self.unread.clone();
+            }
+            None if self.left.is_some() => return "Answered".into(),
+            None => return "Answered, and something of it still runs".into(),
             Some(Stop::Blocked { kind, why }) if why.is_empty() => return needs(kind).into(),
             Some(Stop::Blocked { why, .. }) => ("Needs you", why.as_str()),
             Some(Stop::Error(why)) => ("Failed", why.as_str()),
@@ -521,10 +686,13 @@ impl Agent {
             Some(Stop::Error(_) | Stop::Ended(_)) => self.said(),
             Some(Stop::Idle | Stop::Gone) => String::new(),
         };
-        // Since when it works says nothing of how long its answer waits.
+        // Since when something there works says nothing of how long its answer waits, or what it left goes on.
         let is_known = sign.is_some() || is_unseen || !matches!(self.stop, Some(Stop::Idle | Stop::Done(_)));
-        let since = self.doing.as_ref().filter(|_| is_known && !(has_answered && self.stop.is_none()));
-        Some(Told { sign, words: one_line(&words), since: since.map(|doing| doing.since), marked: false })
+        let rests = self.stop.is_none() && (has_answered || self.is_waiting);
+        let since = self.doing.as_ref().filter(|_| is_known && !rests).map(|doing| doing.since);
+        // A turn that began by itself is younger than that.
+        let since = since.map(|since| self.turn.filter(|_| self.stop.is_none()).unwrap_or(since));
+        Some(Told { sign, words: one_line(&words), since, marked: false })
     }
 }
 
@@ -581,12 +749,17 @@ impl Calls {
         match heard {
             Heard::Does(details, says) => self.agent(pane, now).hear(details, says, now),
             Heard::Doing(doing) => {
-                let agent = self.agent(pane, now);
-                agent.doing = Some(doing);
-                agent.look_for_a_wait(now);
+                self.agent(pane, now).does(doing, now);
             }
             Heard::Past(past) => self.agent(pane, now).learn(past),
-            Heard::Asked(asked) => self.agent(pane, now).asked = asked,
+            Heard::Asked(asked) => {
+                let agent = self.agent(pane, now);
+                // It was told of another one, which is a turn for it, though nothing else may show that.
+                if asked.len() > agent.asked.len() && agent.over.take().is_some() {
+                    agent.look_for_a_wait(now);
+                }
+                agent.asked = asked;
+            }
             Heard::Word(word) if self.takes_words(pane) => self.agent(pane, now).speak(word, now),
             Heard::Word(_) => {}
         }
@@ -952,6 +1125,133 @@ mod tests {
         assert_eq!((stage.sign(), stage.heard()), (Some(Sign::OtherEnded), vec![]), "somebody else gave it that");
     }
 
+    /// A day with an agent that leads three others, as it comes with hooks that notify with the first words of each
+    /// answer, and ring for a turn that had none. All the while its own report says that it works.
+    #[test]
+    fn a_conversation_with_an_agent_that_leads_others_calls_when_it_is_the_users_turn() {
+        let mut stage = Stage::new();
+        stage.touch().give().does("").wait(3).does("a · b · c").wait(7).leave();
+        assert_eq!((stage.sign(), stage.heard()), (Some(Sign::Works), vec![]));
+        stage.speaks("Three are at it").does("Run the tests").does("a · b · c");
+        assert_eq!((stage.heard(), stage.wait(1).heard()), (vec![], vec!["Three are at it".into()]), "in a second");
+        assert_eq!(stage.wait(600).sign(), Some(Sign::Ended));
+        assert_eq!((stage.touch().sign(), stage.heard()), (None, vec![]), "no ring: it's their turn");
+        let told = stage.calls.told().remove(&PANE).unwrap();
+        assert_eq!((told.words.as_str(), told.since), ("a · b · c", None), "what goes on is said beside");
+        // One of them ends, and it has something to say of that, which nobody could expect.
+        stage.leave().wait(600).does("b · c");
+        let told = stage.calls.told().remove(&PANE).unwrap();
+        assert!(told.sign == Some(Sign::Works) && told.since > Some(0), "a turn of its own, since now: {told:?}");
+        stage.wait(20).speaks("The first is done").wait(2);
+        assert_eq!((stage.heard(), stage.sign()), (vec!["The first is done".into()], Some(Sign::Ended)));
+        // The next one ends, and it has nothing to say.
+        stage.wait(600).does("c").wait(3).speaks("").wait(600);
+        assert_eq!((stage.heard(), stage.sign()), (vec![], Some(Sign::Ended)), "nothing is new");
+        assert_eq!(stage.calls.told()[&PANE].words, "The first is done", "and that's still to read");
+        assert_eq!(stage.touch().leave().sign(), None);
+        // They give it something, and it asks in the middle of that.
+        stage.touch().give().leave().wait(3);
+        assert_eq!(stage.sign(), Some(Sign::Works));
+        stage.says(asks());
+        assert_eq!((stage.heard(), stage.sign()), (vec!["Needs you: run it".into()], Some(Sign::Needs)));
+        stage.touch().give().leave().wait(5);
+        assert_eq!(stage.sign(), Some(Sign::Works), "the same turn goes on");
+        stage.speaks("That's removed").wait(2);
+        assert_eq!(stage.heard(), ["That's removed"]);
+        // They stop it in the middle of the next.
+        stage.touch().give().wait(5).speaks("").leave().wait(600);
+        assert_eq!((stage.heard(), stage.sign()), (vec![], None));
+        // The last one ends: its words, and then its report that nothing is left.
+        stage.does("").wait(9).speaks("All three are done").says(done()).wait(600);
+        assert_eq!((stage.heard(), stage.sign()), (vec!["All three are done".into()], Some(Sign::Ended)));
+        assert_eq!((stage.touch().leave().wait(9000).sign(), stage.heard()), (None, vec![]));
+    }
+
+    /// Its own report of an end comes right after the hook's, and a turn may begin before anything shows it.
+    #[test]
+    fn a_turn_that_nothing_showed_to_begin_calls_at_its_end() {
+        let mut stage = Stage::new();
+        stage.give().does("a · b").wait(30).speaks("Two are at it").wait(2);
+        assert_eq!(stage.heard(), ["Two are at it"]);
+        assert_eq!(stage.wait(60).speaks("One more thing").wait(2).heard(), ["One more thing"]);
+        assert_eq!(stage.touch().leave().sign(), None);
+    }
+
+    /// Without them it says that it works until the last of the others is done, and nobody can tell its turns apart.
+    #[test]
+    fn an_agent_that_says_nothing_of_its_turns_calls_for_a_question_and_at_the_end_of_it_all() {
+        let mut stage = Stage::new();
+        stage.give().does("a · b · c").wait(3000).does("b · c").wait(3000).says(asks());
+        assert_eq!(stage.heard(), ["Needs you: run it"]);
+        stage.touch().give().does("").leave().wait(3000);
+        assert_eq!((stage.sign(), stage.heard()), (Some(Sign::Works), vec![]));
+        stage.says(done());
+        assert_eq!((stage.heard(), stage.sign()), (vec!["Done".into()], Some(Sign::Ended)));
+    }
+
+    /// The command that a turn left may never end. When it does, the agent takes a turn for that.
+    #[test]
+    fn what_a_turn_left_running_is_no_work_and_its_end_is_another_turn() {
+        let mut stage = Stage::new();
+        stage.give().wait(30).does("1 shell still running").wait(2);
+        assert_eq!(stage.heard(), [STILL]);
+        assert_eq!(stage.wait(60).speaks("It waits for your input").wait(300).heard(), NOBODY, "that's known");
+        assert_eq!(stage.touch().leave().wait(300).sign(), None);
+        stage.does("");
+        assert_eq!(stage.sign(), Some(Sign::Works));
+        stage.wait(5).says(done()).wait(300);
+        assert_eq!((stage.heard(), stage.sign()), (vec!["Done".into()], Some(Sign::Ended)));
+    }
+
+    /// Two ends may come close to each other, and the second one without anything that showed it to begin.
+    #[test]
+    fn the_words_of_another_end_call_again_and_those_of_the_same_end_dont() {
+        let mut stage = Stage::new();
+        stage.give().does("a · b").wait(30).speaks("One is done").wait(3).speaks("And so is the other").wait(2);
+        assert_eq!(stage.heard(), ["One is done", "And so is the other"]);
+        stage.wait(60).speaks("The same words").wait(3).speaks("The same words").wait(30);
+        assert_eq!(stage.heard(), ["The same words"]);
+    }
+
+    /// One that only rings when it's done has nothing else to say it with.
+    #[test]
+    fn a_bell_is_silent_only_for_an_agent_that_would_have_sent_words() {
+        let mut stage = Stage::new();
+        stage.give().wait(30).speaks("").wait(2);
+        assert_eq!(stage.heard(), [STILL]);
+        stage.touch().give().leave().wait(30).speaks("Here it is").wait(2);
+        assert_eq!(stage.heard(), ["Here it is"]);
+        stage.touch().give().leave().wait(30).speaks("").wait(300);
+        assert_eq!((stage.heard(), stage.sign()), (vec![], None));
+        // Its words may come after the bell, and an end that it only reports isn't one that it rang for.
+        stage.give().wait(30).speaks("").wait(3).speaks("Late words").wait(2);
+        assert_eq!(stage.heard(), ["Late words"]);
+        stage.touch().give().leave().wait(30).says(done()).wait(300);
+        assert_eq!(stage.heard(), ["Done"]);
+    }
+
+    /// The pane is in front of nobody in particular: the call for the first end waits, and the next turn has no words.
+    #[test]
+    fn an_answer_that_still_has_to_call_does_so_though_a_silent_turn_follows() {
+        let mut stage = Stage::new();
+        stage.touch().give().does("a · b").wait(30).speaks("One is done").wait(20);
+        assert_eq!(stage.heard(), NOBODY, "they may be reading");
+        stage.does("b").wait(5).speaks("").wait(300);
+        assert_eq!((stage.heard(), stage.sign()), (vec!["One is done".into()], Some(Sign::Ended)));
+    }
+
+    /// What a turn left running asks, and goes on with the answer. That's no turn of the agent.
+    #[test]
+    fn a_question_of_what_a_turn_left_running_brings_no_ring_back() {
+        let mut stage = Stage::new();
+        stage.give().does("a").wait(30).speaks("One is at it").wait(2).heard();
+        stage.touch().leave().says(asks());
+        assert_eq!((stage.heard(), stage.sign()), (vec!["Needs you: run it".into()], Some(Sign::Needs)));
+        assert_eq!((stage.touch().give().leave().wait(300).sign(), stage.heard()), (None, vec![]));
+        stage.does("").wait(5).speaks("All done").says(done()).wait(2);
+        assert_eq!(stage.heard(), ["All done"]);
+    }
+
     #[test]
     fn after_a_restart_a_command_left_behind_is_no_work_either() {
         for (seen, sign) in [(false, Some(Sign::Ended)), (true, None)] {
@@ -1014,23 +1314,19 @@ mod tests {
     }
 
     #[test]
-    fn a_quick_end_is_marked_and_calls_a_minute_after_the_enter_if_nobody_came() {
+    fn an_end_calls_at_once_however_soon_it_comes() {
         let mut stage = Stage::new();
-        stage.give().wait(20).says(done()).wait(39);
-        assert_eq!((stage.heard(), stage.sign()), (vec![], Some(Sign::Ended)));
-        assert_eq!(stage.calls.due(), Some(stage.now + Duration::from_secs(1)));
-        stage.wait(1);
-        assert_eq!(stage.heard(), ["Done"]);
-        stage.give().wait(20).says(done()).touch().leave().wait(300);
-        assert_eq!((stage.heard(), stage.sign()), (vec![], None));
-        // The minute also counts from the answer to a question, and nothing is lost by it.
-        stage.give().wait(300).says(asks()).touch().give().leave().wait(45).says(done()).heard();
-        assert_eq!(stage.wait(14).heard(), NOBODY);
-        assert_eq!(stage.wait(1).heard(), ["Done"]);
+        stage.give().wait(2).says(done());
+        assert_eq!((stage.heard(), stage.sign()), (vec!["Done".into()], Some(Sign::Ended)));
+        stage.touch().give().wait(2).says(done()).touch().leave().wait(300);
+        assert_eq!((stage.heard(), stage.sign()), (vec![], None), "they were there");
+        // After the answer to a question too.
+        stage.give().wait(300).says(asks()).touch().give().leave().wait(5).says(done());
+        assert_eq!(stage.heard(), ["Needs you: run it", "Done"]);
         // However quick it was, unlike the end of what it did before that Enter.
         stage.give();
         stage.now += Duration::from_millis(500);
-        assert_eq!(stage.says(done()).wait(60).heard(), ["Done"]);
+        assert_eq!(stage.says(done()).wait(5).heard(), ["Done"]);
         stage.give().wait(100).give().says(done()).works().wait(100).says(done());
         assert_eq!(stage.heard(), ["Done"]);
     }
@@ -1057,12 +1353,12 @@ mod tests {
         let mut stage = Stage::new();
         assert_eq!(stage.works().sign(), Some(Sign::OtherWorks));
         stage.wait(300).speaks("").wait(9);
-        assert_eq!(stage.sign(), Some(Sign::OtherWorks), "its turn goes on");
+        assert_eq!(stage.sign(), Some(Sign::OtherEnded), "that turn is over, and the next shows by a question");
         stage.says(asks()).wait(300);
         assert_eq!((stage.heard(), stage.sign()), (vec![], Some(Sign::OtherAsks)));
         // An answer by hand doesn't make it the user's.
         stage.touch().give().leave();
-        assert_eq!(stage.sign(), Some(Sign::OtherWorks));
+        assert_eq!(stage.sign(), None, "as before it asked");
         stage.wait(300).says(done()).wait(300);
         assert_eq!((stage.heard(), stage.sign()), (vec![], Some(Sign::OtherEnded)));
         assert_eq!(stage.works().sign(), Some(Sign::OtherWorks), "whoever gave it more has read that");
@@ -1105,43 +1401,65 @@ mod tests {
         assert_eq!((next_call(&all, 9), next_call(&all, 8)), (Some(8), None));
     }
 
-    /// As when something that it left running is done, or a command types there.
+    /// As when a command tells it that one of those that work for it is done, and it has something to say of that.
     #[test]
-    fn what_goes_on_by_itself_after_an_answer_has_a_mark_and_calls_only_to_ask() {
+    fn what_the_agent_of_its_user_goes_on_with_by_itself_calls_too() {
         let mut stage = Stage::new();
         stage.give().wait(300).says(done()).touch().leave().heard();
-        stage.works().wait(300).says(done()).wait(300);
-        assert_eq!((stage.heard(), stage.sign()), (vec![], Some(Sign::Ended)));
+        stage.works().wait(300).says(done());
+        assert_eq!((stage.heard(), stage.sign()), (vec!["Done".into()], Some(Sign::Ended)));
         stage.works().wait(300).says(asks());
         assert_eq!((stage.heard(), stage.sign()), (vec!["Needs you: run it".into()], Some(Sign::Needs)));
         stage.works().wait(300).says(done());
-        assert_eq!((stage.heard(), stage.sign()), (vec![], Some(Sign::Ended)));
-        // Nor is a command of the agent itself, which it doesn't report.
-        stage.touch().give().leave().wait(15).says(Stop::Idle).wait(6).works().wait(300).says(done()).wait(60);
-        assert_eq!((stage.heard(), stage.sign()), (vec![], Some(Sign::Ended)));
+        assert_eq!((stage.heard(), stage.sign()), (vec!["Done".into()], Some(Sign::Ended)));
+        // A command of the agent itself, which it doesn't report, is no answer.
+        stage.touch().give().leave().wait(15).says(Stop::Idle).wait(300);
+        assert_eq!((stage.heard(), stage.sign()), (vec![], None));
     }
 
-    /// It says that it works until all that it left running is done, and rings at the end of each turn.
+    /// Its user typed in the window of an agent that works for another one. What that one gives it later is no news.
     #[test]
-    fn an_answer_calls_though_something_still_runs_and_so_does_the_end_of_it_all() {
+    fn a_worker_that_its_user_gave_something_calls_for_that_alone() {
+        let mut stage = Stage::new();
+        stage.works().wait(300).says(done()).wait(300);
+        assert_eq!((stage.heard(), stage.sign()), (vec![], Some(Sign::OtherEnded)));
+        stage.touch().give().leave().wait(300).says(done());
+        assert_eq!((stage.heard(), stage.sign()), (vec!["Done".into()], Some(Sign::Ended)));
+        stage.touch().leave().works().wait(300).says(done()).wait(300);
+        assert_eq!((stage.heard(), stage.sign()), (vec![], Some(Sign::Ended)), "the other one gave it that");
+        stage.works().wait(300).says(asks());
+        assert_eq!(stage.heard(), ["Needs you: run it"], "a question may be for them");
+        stage.touch().give().leave().wait(300).says(done()).works().wait(300).says(done());
+        assert_eq!(stage.heard(), ["Done"], "and the next Enter is theirs again");
+        // One that they only opened, or that never worked for anybody else, is theirs in all it does.
+        let mut stage = Stage::new();
+        stage.give().wait(300).says(done()).works().wait(300).says(done());
+        assert_eq!(stage.heard(), ["Done"; 2]);
+    }
+
+    /// It says that it works until all that it left running is done, and rings or notifies at the end of each turn.
+    #[test]
+    fn each_turn_that_ends_calls_though_something_still_runs() {
         let mut stage = Stage::new();
         stage.give().wait(120).speaks("");
-        assert_eq!(stage.heard(), NOBODY, "it may be about to say that it's done");
+        assert_eq!(stage.heard(), NOBODY, "it may be about to say that it's done, or what it answered");
         stage.wait(1);
         assert_eq!((stage.heard(), stage.sign()), (vec![STILL.into()], Some(Sign::Ended)));
-        // Two of the three things that it left are done, and it rings for each.
-        stage.wait(300).speaks("").wait(300).speaks("").wait(300);
-        assert_eq!((stage.heard(), stage.sign()), (vec![], Some(Sign::Ended)));
-        stage.speaks("").says(done()).wait(300);
-        assert_eq!(stage.heard(), ["Done"]);
-        stage.works().wait(300).speaks("").says(done()).wait(300);
-        assert_eq!(stage.heard(), NOBODY, "that was all of it");
-        // It rings as it's done, which is one call.
-        stage.give().wait(120).speaks("").says(done()).wait(300);
-        assert_eq!(stage.heard(), ["Done"]);
+        // Two of the three things that it left are done, and it has something to say of each.
+        stage.wait(300).speaks("one is done").wait(300).speaks("two are").wait(300);
+        assert_eq!((stage.heard(), stage.sign()), (vec!["one is done".into(), "two are".into()], Some(Sign::Ended)));
+        // It tells the last end twice, which is one call, with its words.
+        stage.speaks("all built").says(done()).wait(300);
+        assert_eq!(stage.heard(), ["all built"]);
+        stage.give().wait(120).says(done()).speaks("built again").wait(300);
+        assert_eq!(stage.heard(), ["built again"], "in any order, once it's known to say them");
         // Or a little later, once its hooks have ended.
+        let mut stage = Stage::new();
         stage.give().wait(120).speaks("").wait(9).says(done()).wait(300);
         assert_eq!(stage.heard(), [STILL]);
+        // The words of one end aren't those of the next.
+        stage.give().wait(120).speaks("on it").wait(300).says(Stop::Error("no network".into())).wait(300);
+        assert_eq!(stage.heard(), ["on it", "Failed: no network"]);
         // Its question, while the others still work.
         stage.give().wait(120).speaks("").wait(1).heard();
         stage.wait(300).says(asks());
@@ -1149,13 +1467,13 @@ mod tests {
     }
 
     #[test]
-    fn whoever_read_the_first_answer_is_called_for_the_result() {
-        for (answered, ended) in [(20, 900), (300, 900), (20, 30)] {
+    fn whoever_read_one_answer_is_called_for_the_next() {
+        for (answered, ended) in [(20, 900), (300, 900), (2, 30)] {
             let mut stage = Stage::new();
             stage.touch().give().wait(answered).speaks("on it").wait(5).touch().leave();
             stage.wait(ended / 2).speaks("one is done").wait(ended / 2).speaks("all built").says(done());
-            assert_eq!(stage.wait(60).heard(), ["Done"], "{answered}, {ended}");
-            // Nor somebody who was there for the second one too.
+            assert_eq!(stage.wait(60).heard(), ["one is done", "all built"], "{answered}, {ended}");
+            // Nor somebody who was there for all of them.
             stage
                 .touch()
                 .give()
@@ -1169,17 +1487,6 @@ mod tests {
                 .touch();
             assert_eq!((stage.leave().wait(300).heard(), stage.sign()), (vec![], None));
         }
-    }
-
-    #[test]
-    fn a_quick_answer_with_work_still_going_on_calls_by_the_same_minute() {
-        let mut stage = Stage::new();
-        stage.give().wait(20).speaks("on it").wait(39);
-        assert_eq!((stage.heard(), stage.sign()), (vec![], Some(Sign::Ended)));
-        assert_eq!(stage.wait(1).heard(), ["on it"]);
-        // Everything is over within that minute, which is one call.
-        stage.give().wait(20).speaks("on it").wait(20).says(done()).wait(300);
-        assert_eq!(stage.heard(), ["Done"]);
     }
 
     #[test]
@@ -1493,10 +1800,10 @@ mod tests {
     }
 
     #[test]
-    fn a_question_does_not_wait_for_the_minute_of_an_end_before_it() {
+    fn a_question_calls_right_after_an_end_did() {
         let mut stage = Stage::new();
         stage.give().wait(5).says(done()).wait(9).works().says(asks());
-        assert_eq!(stage.heard(), ["Needs you: run it"]);
+        assert_eq!(stage.heard(), ["Done", "Needs you: run it"]);
         stage.wait(300);
         assert_eq!(stage.heard(), NOBODY, "and that was all of it");
     }
@@ -1619,8 +1926,7 @@ mod tests {
 
         let mut stage = Stage::new();
         stage.give().mark().says(done());
-        assert_eq!((stage.sign(), stage.heard()), (Some(Sign::Ended), vec![]));
-        assert_eq!(stage.wait(60).heard(), ["Done"], "as without the mark");
+        assert_eq!((stage.sign(), stage.wait(60).heard()), (Some(Sign::Ended), vec!["Done".into()]), "as without it");
     }
 
     /// A shell, or an agent that works for another one. Whoever marks it wants to come back to it.
@@ -1637,8 +1943,8 @@ mod tests {
     #[test]
     fn an_answer_that_nobody_saw_is_marked_as_seen_and_calls_no_more() {
         let mut stage = Stage::new();
-        stage.give().says(done()).mark();
-        assert_eq!((stage.sign(), stage.wait(200).heard()), (None, vec![]));
+        stage.give().wait(9).speaks("");
+        assert_eq!((stage.mark().sign(), stage.wait(200).heard()), (None, vec![]), "it was about to call");
         stage.mark().works().says(done()).wait(2).mark();
         assert_eq!(stage.sign(), None, "nor is another sign left under the mark");
 
