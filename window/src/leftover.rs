@@ -227,7 +227,7 @@ mod tests {
         let mut leftovers = Leftovers::default();
         leftovers.follow(&list, iter::once(&tab));
         assert_eq!(leftovers.panes(), HashSet::from([one.number, two.number]));
-        let spot = Spot { of: other.number, whole: false, side: Side::Right, share: 0.5 };
+        let spot = Spot { of: other.number, whole: false, with: None, side: Side::Right, share: 0.5 };
         list.here().join(two.number, spot).unwrap().unwrap();
         tab.follow(&list.read().unwrap(), |_| false);
         leftovers.follow(&list, iter::once(&tab));

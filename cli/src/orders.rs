@@ -313,11 +313,11 @@ mod tests {
             (Order::CloseSplit(1, "a1".into()), r#"{"CloseSplit":[1,"a1"]}"#),
             (Order::CloseWindow(1, true), r#"{"CloseWindow":[1,true]}"#),
             (
-                Order::Split(Spot { of: 1, whole: false, side: Side::Right, share: 0.5 }, None),
+                Order::Split(Spot { of: 1, whole: false, with: None, side: Side::Right, share: 0.5 }, None),
                 r#"{"Split":[{"of":1,"whole":false,"side":"Right","share":0.5},null]}"#,
             ),
             (
-                Order::Join(2, Spot { of: 1, whole: true, side: Side::Up, share: 0.25 }),
+                Order::Join(2, Spot { of: 1, whole: true, with: None, side: Side::Up, share: 0.25 }),
                 r#"{"Join":[2,{"of":1,"whole":true,"side":"Up","share":0.25}]}"#,
             ),
             (Order::Break(1), r#"{"Break":1}"#),

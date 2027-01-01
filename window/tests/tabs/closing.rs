@@ -6,7 +6,7 @@ use sofya_panes::{Shape, Side};
 
 use super::{
     far::{far, until},
-    split::{LEFT, RIGHT},
+    split::{LEFT, RIGHT, UP},
     *,
 };
 
@@ -130,6 +130,29 @@ fn one_comes_back_though_the_shell_beside_it_is_gone() {
     app.hit(BACK);
     app.until("it's back", &["garden"], 3);
     until_together(&app.list, "at the right", &[&[4, 3]]);
+}
+
+#[test]
+fn one_beside_several_comes_back_beside_all_of_those() {
+    let mut app = App::with_two("close-group");
+    app.say(&format!("prefix {RIGHT}"));
+    app.until("the one at the right", &["garden"], 3);
+    app.until_the_shell_answers();
+    app.press("2 d", "shift+command");
+    app.until("one below it", &["garden"], 4);
+    app.until_the_shell_answers();
+    app.press("2 d", "command");
+    app.until("and another beside that", &["garden"], 5);
+    app.until_the_shell_answers();
+    until_together(&app.list, "one over two", &[&[2, 3, 4, 5]]);
+    let before = shapes(&app.list);
+    app.say(&format!("prefix {UP}"));
+    app.until("the one above them", &["garden"], 3);
+    app.busy_in(3);
+    app.hit(CLOSE);
+    until_together(&app.list, "the others stay", &[&[2, 4, 5]]);
+    app.hit(BACK);
+    until("as it was", || shapes(&app.list) == before, || format!("{:?}, and before {before:?}", shapes(&app.list)));
 }
 
 /// The next tab with no name has the same automatic name, and it's for something else.

@@ -283,7 +283,7 @@ fn nothing_shows_in_a_window_of_sofya_or_with_nobody_to_see_it() {
 
 /// The second window of `three`, with another shell at its right.
 fn split(home: &Home, two: u32) -> u32 {
-    let spot = Spot { of: two, whole: false, side: Side::Right, share: 0.5 };
+    let spot = Spot { of: two, whole: false, with: None, side: Side::Right, share: 0.5 };
     let pane = home.list.split(spot, Clone::clone).unwrap().unwrap();
     home.start(&server(), &pane, &["/bin/sh", "-c", "echo this is beside; exec cat"]);
     pane.number

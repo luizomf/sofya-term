@@ -20,7 +20,7 @@ fn three(name: &str) -> (Home, [String; 3]) {
 
 /// Another shell beside this one, which runs.
 fn split(home: &Home, of: u32, side: Side) -> u32 {
-    let spot = Spot { of, whole: false, side, share: 0.5 };
+    let spot = Spot { of, whole: false, with: None, side, share: 0.5 };
     let pane = home
         .list
         .split(spot, |beside| Pane { command: vec!["cat".into()], rerun: true, ..beside.clone() })

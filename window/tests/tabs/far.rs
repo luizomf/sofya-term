@@ -88,7 +88,7 @@ pub fn until(what: &str, mut done: impl FnMut() -> bool, now: impl Fn() -> Strin
 impl Machine {
     /// Opens a shell there at the right of this one, in the same window.
     pub(super) fn split(&self, of: u32) {
-        let spot = Spot { of, whole: false, side: Side::Right, share: 0.5 };
+        let spot = Spot { of, whole: false, with: None, side: Side::Right, share: 0.5 };
         self.list.split(spot, |beside| Pane { command: vec![], ..beside.clone() }).unwrap().unwrap();
     }
 

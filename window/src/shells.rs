@@ -361,7 +361,7 @@ impl Shells {
 
     /// See `List::join`.
     pub fn join(&self, pane: u32, spot: Spot) -> io::Result<()> {
-        let sent = self.order(pane, |pane| Order::Join(pane, Spot { of: far::number(spot.of), ..spot }));
+        let sent = self.order(pane, |pane| Order::Join(pane, spot.renumbered(far::number)));
         sent.unwrap_or_else(|| self.here.join(pane, spot)?.map_err(io::Error::other))
     }
 

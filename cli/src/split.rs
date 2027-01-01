@@ -188,7 +188,7 @@ fn spot(list: &List, windows: &Windows<'_>, given: &Given, joins: Option<u32>) -
     }
     let mut new = of;
     new[axis] *= share;
-    let spot = Spot { of: beside.number, whole: is_whole, side, share };
+    let spot = Spot { of: beside.number, whole: is_whole, with: None, side, share };
     #[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "a part of a size that had 16 bits")]
     let new = new.map(|size| size.round().max(1.0) as u16);
     Ok((spot, new))

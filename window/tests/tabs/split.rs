@@ -11,12 +11,12 @@ use super::{
 
 pub const LEFT: &str = "123 \u{f702}";
 pub const RIGHT: &str = "124 \u{f703}";
-const UP: &str = "126 \u{f700}";
+pub const UP: &str = "126 \u{f700}";
 
 impl App {
     /// Opens a shell beside this one, in the same window. It sleeps until somebody goes to that window.
     pub(super) fn split(&self, of: u32, side: Side) {
-        let spot = Spot { of, whole: false, side, share: 0.5 };
+        let spot = Spot { of, whole: false, with: None, side, share: 0.5 };
         self.list.split(spot, |beside| Pane { folder: beside.folder.clone(), ..Pane::default() }).unwrap().unwrap();
     }
 

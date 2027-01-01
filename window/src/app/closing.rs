@@ -63,12 +63,12 @@ impl App {
         let others = windows.session(session).filter(|window| !window.has(pane));
         let last = others.map(Window::current).max_by_key(|pane| pane.visited);
         let last = last.filter(|last| found.is_some() || !last.is_unnamed());
-        let aside = last.map(|last| Place { of: last.number, whole: true, side: Side::Right, share: HALF });
+        let aside = last.map(|last| Place { of: last.number, whole: true, with: None, side: Side::Right, share: HALF });
         let is_beside = windows.of_pane(pane).is_some_and(Window::is_split);
         let spot = if windows.pane(spot.of).is_some() { Some(spot) } else { aside }.filter(|_| !is_beside);
         let show = Spot::default();
         let machine = machine_of(pane);
-        let there = |spot: Place| Place { of: far::number(spot.of), ..spot };
+        let there = |spot: Place| spot.renumbered(far::number);
         let shown = match (found, spot) {
             (None, None) => return Ok(false),
             (Some(_), None) => pane,

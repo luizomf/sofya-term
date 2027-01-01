@@ -21,7 +21,7 @@ fn whoever_has_no_files_left_never_hears_that_a_window_is_gone_or_asleep() {
     let automatic = |name: &str| Pane { session: name.into(), automatic: Some(name.into()), ..Pane::default() };
     let panes = ["a", "b", "c"].map(|name| list.add(|_| Ok::<_, io::Error>(automatic(name))).unwrap().number);
     let [awake, asleep, _] = panes;
-    let spot = Spot { of: panes[2], whole: false, side: Side::Right, share: 0.5 };
+    let spot = Spot { of: panes[2], whole: false, with: None, side: Side::Right, share: 0.5 };
     let split = list.split(spot, |_| Pane::default()).unwrap().unwrap().number;
     let panes = [panes[0], panes[1], panes[2], split];
     // This process claims to be its server. It answers nobody, so the shell must never be taken for one that only

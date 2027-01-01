@@ -878,7 +878,7 @@ impl Client<'_> {
 
     /// Opens a shell at this side. This terminal shows one at a time, and an app shows both.
     fn split(&self, side: Side) -> io::Result<u32> {
-        split(self.list, Spot { of: self.link.pane.number, whole: false, side, share: 0.5 }, None)
+        split(self.list, Spot { of: self.link.pane.number, whole: false, with: None, side, share: 0.5 }, None)
     }
 
     fn break_off(&mut self) -> io::Result<Option<u32>> {

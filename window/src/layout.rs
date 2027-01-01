@@ -604,7 +604,7 @@ mod tests {
     /// Each new one halves the last, so those would get the least, and with less room than all need even nothing.
     #[test]
     fn with_too_little_room_all_get_less_and_none_is_over_another_or_out_of_its_border() {
-        let beside = |of, side| Spot { of, whole: false, side, share: 0.5 };
+        let beside = |of, side| Spot { of, whole: false, with: None, side, share: 0.5 };
         let mut shape = three([0.4, 0.4]);
         for (of, side) in [(3, Side::Right), (4, Side::Right), (5, Side::Right), (6, Side::Right)] {
             shape = shape.with(of + 1, beside(of, side)).unwrap();

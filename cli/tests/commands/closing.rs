@@ -29,7 +29,7 @@ impl Garden {
     }
 
     fn beside(&self, one: u32) -> u32 {
-        let spot = Spot { of: one, whole: false, side: Side::Right, share: 0.5 };
+        let spot = Spot { of: one, whole: false, with: None, side: Side::Right, share: 0.5 };
         let other = self.home.list.split(spot, |_| Pane::default()).unwrap().unwrap().number;
         [one, other].into_iter().filter(|pane| !self.home.list.is_awake(*pane)).for_each(|pane| self.wake(pane));
         other

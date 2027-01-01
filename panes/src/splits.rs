@@ -51,9 +51,20 @@ pub struct Spot {
     pub of: u32,
     /// Beside all the panes of that window, and not that one alone.
     pub whole: bool,
+    /// Beside the smallest part of that window that has this pane too. If it isn't there any more, beside `of` alone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub with: Option<u32>,
     pub side: Side,
     /// How much of the room it takes there, from 0 to 1.
     pub share: f64,
+}
+
+impl Spot {
+    /// The same place, where the panes have other numbers.
+    #[must_use]
+    pub fn renumbered(self, number: impl Fn(u32) -> u32) -> Self {
+        Self { of: number(self.of), with: self.with.map(number), ..self }
+    }
 }
 
 /// What a window shows: one pane, or two parts with a line between them.
@@ -122,8 +133,8 @@ pub struct Former {
 }
 
 impl Shape {
-    /// Where to put this pane back once it's gone: beside what shares a line with it now. If that is several panes, and
-    /// not all the others, then beside the closest one. None if it's alone, or isn't here.
+    /// Where to put this pane back once it's gone: beside what shares a line with it now. None if it's alone, or isn't
+    /// here.
     #[must_use]
     pub fn spot_of(&self, number: u32) -> Option<Spot> {
         self.spot_in(number, true)
@@ -137,7 +148,13 @@ impl Shape {
             (_, true) => (&two.first, if two.down { Side::Down } else { Side::Right }, 1.0 - two.share),
             _ => return two.first.spot_in(number, false).or_else(|| two.second.spot_in(number, false)),
         };
-        Some(Spot { of: beside.nearest(side), whole: is_all && matches!(beside, Self::Two(_)), side, share })
+        let of = beside.nearest(side);
+        // The smallest part with one pane of each half is all of it.
+        let with = match beside {
+            Self::Two(two) if !is_all => Some(if two.first.has(of) { &two.second } else { &two.first }.nearest(side)),
+            _ => None,
+        };
+        Some(Spot { of, whole: is_all && matches!(beside, Self::Two(_)), with, side, share })
     }
 
     /// The pane of these that is the closest to whatever is at this side of them.
@@ -227,7 +244,7 @@ impl Shape {
             (&two.first, if two.down { Side::Up } else { Side::Left }, two.share)
         };
         let new = other.nearest(Side::Left);
-        let begins = vec![(new, Spot { of, whole: false, side, share })];
+        let begins = vec![(new, Spot { of, whole: false, with: None, side, share })];
         let inside = |part: &Self| part.growth(if part.has(of) { of } else { new });
         [begins, inside(&two.first), inside(&two.second)].concat()
     }
@@ -284,8 +301,12 @@ impl Shape {
         if !self.has(spot.of) {
             return false;
         }
+        let is_split_here = |two: &Two, with| {
+            two.first.has(with) && two.second.has(spot.of) || two.second.has(with) && two.first.has(spot.of)
+        };
         if let Self::Two(two) = self
             && !spot.whole
+            && !spot.with.is_some_and(|with| is_split_here(two, with))
         {
             return two.first.add(number, spot) || two.second.add(number, spot);
         }
@@ -580,7 +601,7 @@ mod tests {
         let mut splits = read(text).unwrap();
         let as_written = |splits: &Splits| serde_json::to_value(splits).unwrap();
         assert_eq!(as_written(&splits), serde_json::from_str::<Value>(text).unwrap());
-        splits.add(29, Spot { of: 23, whole: false, side: Side::Left, share: 0.25 }).unwrap();
+        splits.add(29, Spot { of: 23, whole: false, with: None, side: Side::Left, share: 0.25 }).unwrap();
         assert!(splits.share(17, 23, 0.3));
         splits.exchange(17, 19);
         let second =
@@ -634,7 +655,12 @@ mod tests {
             (
                 r#"{"down":0.3,"first":1,"second":{"down":0.6,"first":{"across":0.5,"first":2,"second":4},"second":3}}"#,
                 3,
-                false,
+                true,
+            ),
+            (
+                r#"{"down":0.3,"first":1,"second":{"across":0.6,"first":3,"second":{"down":0.5,"first":2,"second":4}}}"#,
+                3,
+                true,
             ),
         ] {
             let before = shape(before);
@@ -646,8 +672,21 @@ mod tests {
             assert_eq!(after.panes().len(), before.panes().len());
         }
         let inner = shape(r#"{"down":0.3,"first":{"across":0.5,"first":1,"second":2},"second":3}"#);
-        assert_eq!(inner.spot_of(3), Some(Spot { of: 1, whole: true, side: Side::Down, share: 0.7 }));
+        assert_eq!(inner.spot_of(3), Some(Spot { of: 1, whole: true, with: None, side: Side::Down, share: 0.7 }));
         assert_eq!((inner.spot_of(4), Shape::One(1).spot_of(1)), (None, None));
+    }
+
+    #[test]
+    fn a_place_beside_a_group_that_lost_a_pane_is_beside_the_closest_one() {
+        let before = shape(
+            r#"{"down":0.3,"first":1,"second":{"across":0.6,"first":3,"second":{"down":0.5,"first":2,"second":4}}}"#,
+        );
+        let spot = before.spot_of(3).unwrap();
+        assert_eq!((spot.of, spot.with), (2, Some(4)));
+        let after = before.with_only(&mut |one| ![3, 4].contains(&one)).unwrap().with(3, spot).unwrap();
+        let wanted = shape(r#"{"down":0.3,"first":1,"second":{"across":0.6,"first":3,"second":2}}"#);
+        assert_eq!(format!("{after:.3?}"), format!("{wanted:.3?}"));
+        assert_eq!(spot.renumbered(|one| one + 10).with, Some(14));
     }
 
     #[test]
@@ -721,7 +760,7 @@ mod tests {
     #[test]
     fn a_window_takes_no_more_than_can_be_read_back() {
         let mut splits = Splits::default();
-        let spot = |of| Spot { of, whole: false, side: Side::Right, share: 0.5 };
+        let spot = |of| Spot { of, whole: false, with: None, side: Side::Right, share: 0.5 };
         let most = (1..=1000).take_while(|of| splits.add(of + 1, spot(*of)).is_ok()).count();
         assert_eq!(most, DEEPEST);
         splits.retain(|number| number <= 65);

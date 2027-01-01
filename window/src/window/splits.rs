@@ -306,7 +306,8 @@ impl TerminalWindow {
     /// That tab if it isn't its own and has room, and where it would be there: at the right of all.
     fn tab_for(&self, pane: u32) -> Option<(usize, Spot)> {
         let index = self.tab_under(pane).filter(|index| !self.tabs[*index].has(pane))?;
-        let spot = Spot { of: self.tabs[index].group().front(), whole: true, side: Side::Right, share: HALF };
+        let spot =
+            Spot { of: self.tabs[index].group().front(), whole: true, with: None, side: Side::Right, share: HALF };
         self.has_room_in(index, spot).then_some((index, spot))
     }
 

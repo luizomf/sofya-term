@@ -438,7 +438,7 @@ mod tests {
     /// Its shell may run on as a window of the same session, which is no reason to open a tab for it.
     #[test]
     fn a_shell_closed_out_of_a_split_window_waits_to_be_asked_for_and_says_where_it_was() {
-        let spot = Place { of: 1, whole: false, side: sofya_panes::Side::Right, share: 0.25 };
+        let spot = Place { of: 1, whole: false, with: None, side: sofya_panes::Side::Right, share: 0.25 };
         let split = Some(ClosedSplit { spot, folder: Some("/a".into()) });
         let closed = vec![Closed { window: window(1, 0, &[("b", 3)]), left: vec![], split }];
         let saved = Saved { windows: vec![window(1, 0, &[("a", 1)])], closed };

@@ -469,7 +469,7 @@ mod tests {
 
         fn spot(&mut self, draft: &Draft) -> Spot {
             let side = [Side::Left, Side::Right, Side::Up, Side::Down][self.below(4)];
-            Spot { of: self.pane(draft), whole: self.below(4) == 0, side, share: 0.5 }
+            Spot { of: self.pane(draft), whole: self.below(4) == 0, with: None, side, share: 0.5 }
         }
     }
 

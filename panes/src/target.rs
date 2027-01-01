@@ -365,8 +365,8 @@ mod tests {
         let panes = [(2, 0, "x", 1), (3, 1, "y", 2), (5, 1, "y", 9), (8, 1, "y", 3), (4, 2, "z.1", 0), (6, 3, ".2", 0)];
         let panes = panes.map(pane);
         let mut splits = Splits::default();
-        splits.add(8, Spot { of: 3, whole: false, side: Side::Left, share: 0.5 }).unwrap();
-        splits.add(5, Spot { of: 3, whole: false, side: Side::Down, share: 0.5 }).unwrap();
+        splits.add(8, Spot { of: 3, whole: false, with: None, side: Side::Left, share: 0.5 }).unwrap();
+        splits.add(5, Spot { of: 3, whole: false, with: None, side: Side::Down, share: 0.5 }).unwrap();
         let windows = Windows::of(&panes, &splits);
         let find = |target, own: &Pane| {
             let found = windows.find(target, Some(own)).ok()?;

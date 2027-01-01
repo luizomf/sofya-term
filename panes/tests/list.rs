@@ -52,7 +52,7 @@ fn add(list: &List, session: &str) -> Pane {
 }
 
 const fn beside(of: u32) -> Spot {
-    Spot { of, whole: false, side: Side::Right, share: 0.5 }
+    Spot { of, whole: false, with: None, side: Side::Right, share: 0.5 }
 }
 
 fn split(list: &List, of: u32) -> u32 {
@@ -574,7 +574,7 @@ fn a_pane_splits_goes_beside_another_and_breaks_off_to_the_end() {
     assert_eq!([name(two), name(new)], ["", "x"]);
 
     list.join(one, Spot { side: Side::Up, ..beside(new) }).unwrap().unwrap();
-    list.join(two, Spot { whole: true, side: Side::Left, ..beside(new) }).unwrap().unwrap();
+    list.join(two, Spot { whole: true, with: None, side: Side::Left, ..beside(new) }).unwrap().unwrap();
     assert_eq!(now(), [vec![two, one, new], vec![three], vec![other]]);
     assert_eq!([name(one), name(two)], ["x", "x"]);
 

@@ -804,7 +804,9 @@ impl App {
 
     fn replace_closed(&mut self, ended: u32, pane: u32) {
         for closed in &mut self.saved.closed {
-            closed.split.iter_mut().filter(|split| split.spot.of == ended).for_each(|split| split.spot.of = pane);
+            if let Some(split) = &mut closed.split {
+                split.spot = split.spot.renumbered(|one| if one == ended { pane } else { one });
+            }
             closed.left.iter_mut().filter(|left| **left == ended).for_each(|left| *left = pane);
         }
     }

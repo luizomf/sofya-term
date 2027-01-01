@@ -48,7 +48,7 @@ pub fn find(layout: &Layout, pane: u32, at: [f64; 2], roof: f64, scale: f64) -> 
         return None;
     }
     if far < NEAR * scale {
-        return Some(Target::Beside(Spot { of: other, whole: true, side, share: HALF }));
+        return Some(Target::Beside(Spot { of: other, whole: true, with: None, side, share: HALF }));
     }
     let is_in = |edges: [f64; 4]| nearest(edges, at, [1.0; 2]).1 >= 0.0;
     let (place, edges) = blocks.into_iter().find(|(_, edges)| is_in(*edges))?;
@@ -60,7 +60,7 @@ pub fn find(layout: &Layout, pane: u32, at: [f64; 2], roof: f64, scale: f64) -> 
     Some(if far > 0.5 - MIDDLE && is_here {
         Target::Swap(place.pane)
     } else {
-        Target::Beside(Spot { of: place.pane, whole: false, side, share: HALF })
+        Target::Beside(Spot { of: place.pane, whole: false, with: None, side, share: HALF })
     })
 }
 
@@ -114,7 +114,7 @@ mod tests {
     }
 
     const fn beside(of: u32, whole: bool, side: Side) -> Target {
-        Target::Beside(Spot { of, whole, side, share: 0.5 })
+        Target::Beside(Spot { of, whole, with: None, side, share: 0.5 })
     }
 
     #[test]

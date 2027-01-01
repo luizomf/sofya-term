@@ -17,7 +17,7 @@ impl App {
     pub(super) fn split(&mut self, events: &ActiveEventLoop, id: WindowId, side: Side) {
         let Some(window) = self.windows.iter_mut().find(|window| window.id() == id) else { return };
         let beside = window.view().pane.clone();
-        let spot = Place { of: beside.number, whole: false, side, share: HALF };
+        let spot = Place { of: beside.number, whole: false, with: None, side, share: HALF };
         if !window.has_room(spot) {
             return window.remark(NO_ROOM.into());
         }
@@ -46,7 +46,7 @@ impl App {
     /// Takes a shell to a place beside one of another session, and goes there with it.
     pub(super) fn carry_to(&mut self, events: &ActiveEventLoop, pane: u32, spot: Place) {
         let done = if machine_of(pane).is_some() {
-            let spot = Place { of: number(spot.of), ..spot };
+            let spot = spot.renumbered(number);
             self.ask_to_move(pane, |pane| Order::Join(pane, spot), Then::Show(Spot::default())).map(drop)
         } else {
             let joined = self.list.here().join(pane, spot).map_err(Into::into).and_then(|joined| Ok(joined?));

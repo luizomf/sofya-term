@@ -170,7 +170,7 @@ fn closing_a_split_window_ends_all_its_shells_or_none() {
     let home = Home::new("close-all");
     for (name, is_busy) in [("busy", true), ("idle", false)] {
         let first = open_plain(&home, name);
-        let spot = Spot { of: first, whole: false, side: Side::Right, share: 0.5 };
+        let spot = Spot { of: first, whole: false, with: None, side: Side::Right, share: 0.5 };
         let second = home.list.split(spot, |_| Pane::default()).unwrap().unwrap();
         begin(&home, &second);
         let mut outer = home.attach(&format!("%{first}"), SIZE);

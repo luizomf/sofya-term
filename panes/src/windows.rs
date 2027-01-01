@@ -208,7 +208,7 @@ mod tests {
         };
         let mut panes = [pane(1, "a", 5), pane(2, "a", 9), pane(3, "b", 0), pane(4, "b", 7)];
         let mut splits = Splits::default();
-        splits.add(2, Spot { of: 1, whole: false, side: Side::Right, share: 0.5 }).unwrap();
+        splits.add(2, Spot { of: 1, whole: false, with: None, side: Side::Right, share: 0.5 }).unwrap();
         let windows = Windows::of(&panes, &splits);
         assert_eq!(windows.sessions(), ["a", "b"]);
         assert_eq!(["a", "b", "c"].map(|name| windows.is_plain(name)), [true, false, false]);
