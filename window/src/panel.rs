@@ -659,10 +659,14 @@ impl Panel {
         open.drawn = None;
     }
 
-    pub fn turn(&mut self) -> bool {
+    /// Turns the signs of agents that work, which are added to `turning`.
+    pub fn turn(&mut self, turning: &mut Vec<Mark>) {
         self.marks();
-        let Some(look) = &self.look else { return false };
-        self.open.as_mut().and_then(|open| open.drawn.as_mut()).is_some_and(|marks| look.signs.turn(marks))
+        let Some(look) = &self.look else { return };
+        let marks = self.open.as_mut().and_then(|open| open.drawn.as_mut());
+        if let Some(marks) = marks {
+            look.signs.turn(marks, &[], turning);
+        }
     }
 
     pub fn marks(&mut self) -> &[Mark] {

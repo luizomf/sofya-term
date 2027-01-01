@@ -214,12 +214,12 @@ They say how a window is, the same in the panel, on a tab and in the status line
 With the status line hidden and a single tab, the three dots at the top of the app window go yellow when another window of the session needs you
 or rang.
 
-**Small, dim and still, they're of an agent that works for another one,** or for a script: it waits for an answer, it's done, or it works.
+**Small and dim, they're of an agent that works for another one,** or for a script: it waits for an answer, it's done, or it works.
 Those never call you, and don't move the window up in the panel. `Cmd+J` doesn't go there, and when nobody needs you, it says whether one of
 them waits for an answer. So what is large is yours. On a tab the signs of your agents go before the small ones, except that a small dot goes before a
 ring.
 
-A window at rest has none. The colors are those of your theme. The ring stands still on a Mac with *Reduce motion* on, in System Settings,
+A window at rest has none. The colors are those of your theme. The rings stand still on a Mac with *Reduce motion* on, in System Settings,
 Accessibility.
 
 **Seen it, but not read it?** One look at a window takes its check away. `Shift+Cmd+U`, on Linux `Ctrl+Shift+Alt+U`, brings it back,

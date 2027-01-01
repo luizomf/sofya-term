@@ -26,7 +26,7 @@ use std::{
         mpsc::{SendError, sync_channel},
     },
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use sofya_panes::replace;
@@ -50,7 +50,13 @@ use pieces::listed;
 pub use pieces::{Piece, typed};
 pub use recorded::recorded;
 
-use crate::{Outcome, open::Target, painter::Gpu, reserve, settings, tab::AppEvent};
+use crate::{
+    Outcome,
+    open::Target,
+    painter::{Gpu, Mark},
+    reserve, settings, signs,
+    tab::AppEvent,
+};
 
 pub const MACHINE: &str = "this computer";
 /// Whether a window opens with its title bar. Here the desktop's bar moves the window, and its edges resize it.
@@ -182,6 +188,14 @@ pub fn instance() -> wgpu::Instance {
 
 pub fn canvas(window: &Arc<Window>, gpu: &Gpu) -> Option<Canvas> {
     Canvas::new(window, gpu)
+}
+
+/// Whether the system turns what turns. Here each step is painted.
+pub const TURNS: bool = false;
+
+/// When to paint these again.
+pub fn turn(_: &mut Canvas, marks: &[Mark]) -> Option<Instant> {
+    (!marks.is_empty()).then(signs::next_turn)
 }
 
 /// The size of the window, without the desktop's frame. Only the desktop knows its place.

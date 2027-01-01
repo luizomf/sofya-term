@@ -69,7 +69,6 @@ use crate::{
     sessions::{SpawnRequest, add_window, host},
     settings,
     shells::Shells,
-    signs,
     still::{Rows, Target},
     system::{self, Canvas, FORMAT, Fate, Piece},
     tab::{AppEvent, Tab, one_line},
@@ -1515,8 +1514,9 @@ impl TerminalWindow {
             origin: self.layout.origin,
         };
         self.painter.turn_to(view.pane.number);
-        let turns = [self.chrome.turn(), self.panel.turn()];
-        self.turns = turns.contains(&true).then(signs::next_turn);
+        let mut turning = vec![];
+        self.chrome.turn(self.panel.marks(), &mut turning);
+        self.panel.turn(&mut turning);
         let fate = self.canvas.show(|sheet| {
             self.painter.paint(sheet, self.size, scene, [self.chrome.marks(), self.panel.marks()]);
         });
@@ -1524,6 +1524,9 @@ impl TerminalWindow {
         drop(frame);
         self.calm = Some(Instant::now() + CALM);
         self.painted = fate != Fate::Unpainted;
+        if self.painted {
+            self.turns = system::turn(&mut self.canvas, &turning);
+        }
         self.expect(fate == Fate::Shown);
         self.look = look;
         if let Some(pace) = &mut self.pace {

@@ -5,6 +5,7 @@ use std::{
     path::Path,
     process::{Command, ExitStatus},
     sync::Arc,
+    time::Instant,
 };
 
 use objc2::{MainThreadMarker, rc::Retained};
@@ -23,6 +24,7 @@ use winit::{
 pub use sofya_app::{
     Question, ask_first, close_aside, is_asking, show_count, untouched, watch_keys, when_it_wakes, when_opened_again,
 };
+use sofya_canvas::Turning;
 pub use sofya_canvas::{Canvas, FORMAT, Fate};
 pub use sofya_insert::{Piece, copied, copied_picture, copy, typed};
 pub use sofya_notify::{notify, when_clicked};
@@ -31,8 +33,8 @@ use crate::{
     Outcome,
     menu::{Choice, menus},
     open::Target,
-    painter::Gpu,
-    reserve, settings,
+    painter::{Gpu, Mark, Part},
+    reserve, settings, signs,
     tab::AppEvent,
 };
 
@@ -207,6 +209,23 @@ pub fn canvas(window: &Arc<Window>, gpu: &Gpu) -> Option<Canvas> {
     Canvas::new(&*native(window)?.contentView()?, &gpu.device)
 }
 
+/// Whether the system turns what turns. Then it isn't painted.
+pub const TURNS: bool = true;
+
+/// Has these turn over what was just painted, and gives when to paint them again.
+pub fn turn(canvas: &mut Canvas, marks: &[Mark]) -> Option<Instant> {
+    canvas.turn(marks.iter().filter_map(turning).collect());
+    None
+}
+
+fn turning(Mark { at, size, color, image }: &Mark) -> Option<Turning> {
+    let Part { image, from } = image.as_ref()?;
+    let [side, left, top, wide] = [size[0], from[0], from[1], image.size[0]].map(usize::from);
+    let rows = image.pixels.chunks(wide).skip(top).take(side);
+    let ink = rows.flat_map(|row| &row[left..][..side]).copied().collect();
+    Some(Turning { at: *at, side: size[0], color: *color, ink, takes: signs::TURN })
+}
+
 pub fn area(window: &Window) -> Option<(PhysicalPosition<i32>, PhysicalSize<u32>)> {
     Some((window.outer_position().ok()?, window.outer_size()))
 }
@@ -301,6 +320,7 @@ mod tests {
     use objc2_foundation::{NSPoint, NSSize};
 
     use super::*;
+    use crate::font::Image;
 
     #[test]
     fn the_room_for_windows_is_told_from_the_top() {
@@ -314,5 +334,14 @@ mod tests {
     fn a_file_is_shown_and_not_opened() {
         assert_eq!(arguments(Target::File("/-a/x".into())), ["-R", "/-a/x"]);
         assert_eq!(arguments(Target::Address("https://a.b".into())), ["https://a.b"]);
+    }
+
+    #[test]
+    fn what_turns_is_the_picture_that_its_mark_shows() {
+        let pixels = (0..24).collect();
+        let image = Arc::new(Image { offset: [0, 0], size: [6, 4], colored: false, pixels });
+        let mark = Mark { at: [7, 9], size: [2, 2], color: [1, 2, 3], image: Some(Part { image, from: [4, 2] }) };
+        let wanted = Turning { at: [7, 9], side: 2, color: [1, 2, 3], ink: vec![16, 17, 22, 23], takes: signs::TURN };
+        assert_eq!(turning(&mark), Some(wanted));
     }
 }
