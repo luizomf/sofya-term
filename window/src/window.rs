@@ -1362,7 +1362,8 @@ impl TerminalWindow {
     /// Shows the bar as it should be now, or none. A name comes before a search.
     fn show_bar(&mut self) {
         let view = self.view();
-        let naming = self.naming.as_ref().map(|naming| naming.shown(&self.composing, view));
+        let named = self.tab().group().first();
+        let naming = self.naming.as_ref().map(|naming| naming.shown(&self.composing, named));
         let shown = naming.or_else(|| view.shown_search(&self.composing));
         self.chrome.show_search(shown);
         self.place_caret();

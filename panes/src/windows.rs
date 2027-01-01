@@ -190,3 +190,35 @@ fn together<'a>(shape: &Shape, known: &HashMap<u32, &'a Pane>) -> Option<Window<
     let shape = shape.clone().with_only(&mut { is_here })?;
     Some(Window { first, others, shape })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Side, Spot};
+
+    #[test]
+    fn a_session_with_one_split_window_has_one_window_and_stays_plain() {
+        let pane = |number, session: &str, visited| Pane {
+            number,
+            session: session.into(),
+            automatic: Some(session.into()),
+            order: number,
+            visited,
+            ..Pane::default()
+        };
+        let mut panes = [pane(1, "a", 5), pane(2, "a", 9), pane(3, "b", 0), pane(4, "b", 7)];
+        let mut splits = Splits::default();
+        splits.add(2, Spot { of: 1, whole: false, side: Side::Right, share: 0.5 }).unwrap();
+        let windows = Windows::of(&panes, &splits);
+        assert_eq!(windows.sessions(), ["a", "b"]);
+        assert_eq!(["a", "b", "c"].map(|name| windows.is_plain(name)), [true, false, false]);
+        assert_eq!([1, 2, 9].map(|number| windows.pane(number).map(|pane| pane.number)), [Some(1), Some(2), None]);
+        let entry = |name, awake: &[u32]| windows.entry(name, |pane| awake.contains(&pane)).map(|pane| pane.number);
+        assert_eq!(entry("a", &[1, 2]), Some(2), "where somebody was last");
+        assert_eq!(entry("a", &[1]), Some(1), "the one that is awake, in the same window");
+        assert_eq!((entry("a", &[]), entry("b", &[3]), entry("c", &[])), (Some(2), Some(3), None));
+
+        panes[1].name = "logs".into();
+        assert!(!Windows::of(&panes, &splits).is_plain("a"), "somebody gave it a name");
+    }
+}

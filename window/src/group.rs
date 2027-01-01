@@ -87,6 +87,11 @@ impl Group {
     }
 
     /// The name that the list has for it, or else what runs in its first shell.
+    /// The one that a window is known by, and named after while it has no name.
+    pub fn first(&self) -> &View {
+        &self.views[0]
+    }
+
     pub fn label(&self) -> String {
         self.views.first().map_or_default(View::label)
     }
