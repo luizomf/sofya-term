@@ -272,8 +272,6 @@ fn ring(at: [f32; 2], turn: f32, scale: f32) -> f32 {
 
 #[cfg(test)]
 mod tests {
-    use std::slice;
-
     use super::*;
 
     const ALL: [State; 9] = [
@@ -348,7 +346,7 @@ mod tests {
     fn a_ring_that_something_covers_stands_still() {
         let signs = Signs::new(28);
         let all = Mark { at: [0, 27], size: [28 * 9, 40], color: [0; 3], image: None };
-        assert_eq!(turned(&signs, Some(STEPS), slice::from_ref(&all)), (vec![[0, 0]; 9], vec![]));
+        assert_eq!(turned(&signs, Some(STEPS), std::slice::from_ref(&all)), (vec![[0, 0]; 9], vec![]));
         let beside = Mark { at: [0, 28], ..all };
         assert_eq!(turned(&signs, Some(STEPS), &[beside]).1.len(), 2);
     }
