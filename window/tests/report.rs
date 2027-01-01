@@ -14,6 +14,7 @@ fn the_report_of_the_app_has_its_gpu_and_nothing_else_from_a_driver() {
     let say = |arguments: &[&str]| {
         let mut command = Command::new(env!("CARGO_BIN_EXE_sofya"));
         command.args(arguments).env("SOFYA_STATE_DIR", &home).env("HOME", &home).env_remove("SSH_CONNECTION");
+        command.env("VK_LOADER_DEBUG", "all"); // on Linux the loader then says much, with paths
         command.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
         let output = sofya_kernel::output(&mut command).unwrap();
         assert!(output.status.success() && output.stderr.is_empty(), "{output:?}");
