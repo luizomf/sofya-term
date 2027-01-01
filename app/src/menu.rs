@@ -4,7 +4,11 @@
 //! there, since what it does may depend on what is open in that window. Only those of the app's own menu, such as
 //! Command Q, are taken here.
 
-use std::{cell::OnceCell, mem, ptr};
+use std::{
+    cell::OnceCell,
+    mem, ptr,
+    sync::atomic::{AtomicBool, Ordering::Relaxed},
+};
 
 use objc2::{
     AnyThread, DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send,
@@ -126,6 +130,9 @@ fn is_in_window(app: &NSApplication) -> bool {
     key.is_some_and(|key| main.is_some_and(|main| ptr::eq(&raw const *key, &raw const *main)))
 }
 
+/// Whether the key that the menus are asked about is a repeat, as when somebody holds it. An item is chosen once.
+static IS_HELD: AtomicBool = AtomicBool::new(false);
+
 struct Maker {
     main: MainThreadMarker,
     chooser: Retained<Chooser>,
@@ -199,13 +206,16 @@ define_class!(
         #[unsafe(method(performKeyEquivalent:))]
         fn takes(&self, event: &NSEvent) -> bool {
             let app = NSApplication::sharedApplication(self.mtm());
-            if event.modifierFlags().contains(Flags::Command) && is_in_window(&app) {
+            IS_HELD.store(event.isARepeat(), Relaxed);
+            let taken = if event.modifierFlags().contains(Flags::Command) && is_in_window(&app) {
                 let own = self.itemAtIndex(0).and_then(|own| own.submenu());
                 own.is_some_and(|own| own.performKeyEquivalent(event))
             } else {
                 // SAFETY: the method that this one replaces, with the same argument.
                 unsafe { msg_send![super(self), performKeyEquivalent: event] }
-            }
+            };
+            IS_HELD.store(false, Relaxed);
+            taken
         }
     }
 );
@@ -240,7 +250,9 @@ define_class!(
     impl Chooser {
         #[unsafe(method(chosen:))]
         fn chosen(&self, item: &NSMenuItem) {
-            if let Ok(place) = item.tag().try_into() {
+            if !IS_HELD.load(Relaxed)
+                && let Ok(place) = item.tag().try_into()
+            {
                 (self.ivars().tell)(place, is_in_window(&self.app()));
             }
         }

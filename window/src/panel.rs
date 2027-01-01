@@ -1046,6 +1046,7 @@ const fn is_harmless(shortcut: Shortcut) -> bool {
             | Shortcut::Bigger
             | Shortcut::Smaller
             | Shortcut::OwnSize
+            | Shortcut::Settings
             | Shortcut::Reload
             | Shortcut::FullScreen
             | Shortcut::Bar

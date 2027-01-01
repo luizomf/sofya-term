@@ -1,7 +1,5 @@
 //! What somebody chose in the menus of a Mac, which `../menu.rs` has.
 
-use std::thread;
-
 use winit::event_loop::ActiveEventLoop;
 
 use super::App;
@@ -9,7 +7,7 @@ use crate::{
     keys::{Shortcut, needs_no_window},
     menu::Choice,
     open::open,
-    settings, system,
+    system,
     tab::AppEvent,
 };
 
@@ -22,12 +20,6 @@ impl App {
 
     /// Does this in the window in front, as its key would there.
     pub(super) fn choose(&mut self, events: &ActiveEventLoop, choice: Choice, in_window: bool) {
-        if choice == Choice::Settings
-            && let Some(file) = settings::written()
-        {
-            thread::spawn(move || system::edit(&file)); // somebody has to wait for its end
-            return;
-        }
         if let Some(address) = choice.address() {
             return open(&address);
         }

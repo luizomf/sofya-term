@@ -19,8 +19,6 @@ pub enum Choice {
     Press(Shortcut),
     /// What Control B and a key do.
     After(Command),
-    /// Opens the file with the settings, or the page about it if there's none yet.
-    Settings,
     /// One of the pages.
     Page(&'static str),
     Report,
@@ -31,7 +29,6 @@ impl Choice {
     pub fn address(self) -> Option<String> {
         match self {
             Self::Page(page) => Some(format!("{PAGES}{page}")),
-            Self::Settings => Some(format!("{PAGES}settings.md")),
             Self::Report => Some(REPORT.into()),
             Self::Press(_) | Self::After(_) => None,
         }
@@ -42,7 +39,7 @@ impl Choice {
             Self::Press(Shortcut::Close) => Needs::Any, // it also closes the window about the app
             Self::Press(shortcut) if needs_no_window(shortcut) => Needs::Nothing,
             Self::Press(_) | Self::After(_) => Needs::Window,
-            Self::Settings | Self::Page(_) | Self::Report => Needs::Nothing,
+            Self::Page(_) | Self::Report => Needs::Nothing,
         }
     }
 }
@@ -58,7 +55,7 @@ enum Row {
 use Row::{After, Gap, Menu, Other, Own, Press};
 
 /// In the menu of the app, after the line about it.
-const FIRST: &[Row] = &[Gap, Other("Settings…", Choice::Settings), Press("Reload Settings", Shortcut::Reload)];
+const FIRST: &[Row] = &[Gap, Press("Settings…", Shortcut::Settings), Press("Reload Settings", Shortcut::Reload)];
 
 const MENUS: &[(&str, &[Row])] = &[
     (
@@ -199,7 +196,7 @@ fn keys(choice: Choice) -> Keys {
             let key = all.iter().find(|(_, found)| *found == command).map(|(key, _)| key);
             key.map_or(Keys::None, |key| Keys::Told(format!("⌃B {key}")))
         }
-        Choice::Settings | Choice::Page(_) | Choice::Report => Keys::None,
+        Choice::Page(_) | Choice::Report => Keys::None,
     }
 }
 
@@ -281,6 +278,7 @@ mod tests {
             (Shortcut::CloseAll, "⌥⌘w"),
             (Shortcut::NextTab, "⇧⌘]"),
             (Shortcut::Bigger, "⌘+"),
+            (Shortcut::Settings, "⌘,"),
             (Shortcut::Reload, "⇧⌘,"),
             (Shortcut::FullScreen, "⌘\r"),
             (Shortcut::Scroll(Scroll::PromptUp), "⌘\u{f700}"),
@@ -295,7 +293,10 @@ mod tests {
         let (_, _, choices) = menus();
         for (place, choice) in choices.iter().enumerate() {
             assert!(!choices[..place].contains(choice), "{choice:?}");
-            if let Some(page) = choice.address().as_deref().and_then(|address| address.strip_prefix(PAGES)) {
+        }
+        let addresses = choices.iter().filter_map(|choice| choice.address());
+        for address in addresses.chain([crate::settings::PAGE.into()]) {
+            if let Some(page) = address.strip_prefix(PAGES) {
                 let (file, heading) = page.split_once('#').unwrap_or((page, ""));
                 let docs = concat!(env!("CARGO_MANIFEST_DIR"), "/../docs/");
                 let text = std::fs::read_to_string(format!("{docs}{file}")).unwrap();

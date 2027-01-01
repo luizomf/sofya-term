@@ -24,7 +24,7 @@ impl TerminalWindow {
             }
             Choice::Press(shortcut) => self.obey(shortcut),
             Choice::After(command) => self.command(command),
-            Choice::Settings | Choice::Page(_) | Choice::Report => None,
+            Choice::Page(_) | Choice::Report => None,
         }
     }
 }

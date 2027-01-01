@@ -43,7 +43,7 @@ const MODIFIERS: [(ModifiersState, &str); 4] = [
 const TABS: usize = 8;
 const WINDOWS: usize = 9;
 
-pub const SHORTCUTS: [(Shortcut, &str); 44] = [
+pub const SHORTCUTS: [(Shortcut, &str); 45] = [
     (Shortcut::Copy, "copy what is selected"),
     (Shortcut::CopyOutput, "copy what the last command printed"),
     (Shortcut::Paste, "paste"),
@@ -81,6 +81,7 @@ pub const SHORTCUTS: [(Shortcut, &str); 44] = [
     (Shortcut::Bigger, "larger letters"),
     (Shortcut::Smaller, "smaller letters"),
     (Shortcut::OwnSize, "letters of the size in the settings"),
+    (Shortcut::Settings, "open the settings, or the page about them while there are none"),
     (Shortcut::Reload, "read the settings again"),
     (Shortcut::Emoji, "pick an emoji"),
     (Shortcut::Type("\x01"), "to the beginning of the line"),

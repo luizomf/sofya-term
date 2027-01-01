@@ -32,6 +32,9 @@ pub enum Shortcut {
     Bigger,
     Smaller,
     OwnSize,
+    /// Opens the file with the settings.
+    Settings,
+    /// Reads that again.
     Reload,
     FullScreen,
     Bar,
@@ -65,7 +68,12 @@ pub enum Shortcut {
 
 pub fn shortcut(event: &KeyEvent, modifiers: ModifiersState) -> Option<Shortcut> {
     let key = event.key_without_modifiers();
-    find(&key, modifiers).filter(|shortcut| !event.repeat || may_repeat(*shortcut))
+    find(&key, modifiers)
+}
+
+/// Whether this key was held a little too long for what it does, so that neither Sofya nor a program should have it.
+pub fn is_over(event: &KeyEvent, modifiers: ModifiersState) -> bool {
+    event.repeat && shortcut(event, modifiers).is_some_and(|shortcut| !may_repeat(shortcut))
 }
 
 /// `key` is the key without its modifiers.
@@ -74,7 +82,7 @@ pub fn find(key: &Logical, modifiers: ModifiersState) -> Option<Shortcut> {
 }
 
 /// Whether a key that is held repeats this. Not if it would end one shell after another, close all windows, open and
-/// close the panel, or skip a pane that calls.
+/// close the panel, skip a pane that calls, or open the settings many times.
 const fn may_repeat(shortcut: Shortcut) -> bool {
     !matches!(
         shortcut,
@@ -85,6 +93,7 @@ const fn may_repeat(shortcut: Shortcut) -> bool {
             | Shortcut::Pin
             | Shortcut::NextCall
             | Shortcut::CopyOutput
+            | Shortcut::Settings
     )
 }
 
@@ -97,7 +106,7 @@ pub fn without_window(letter: &str, shift: bool) -> Option<Shortcut> {
 
 /// Whether it does something while there's no window.
 pub const fn needs_no_window(shortcut: Shortcut) -> bool {
-    matches!(shortcut, Shortcut::Open | Shortcut::OpenTab | Shortcut::Reopen)
+    matches!(shortcut, Shortcut::Open | Shortcut::OpenTab | Shortcut::Reopen | Shortcut::Settings)
 }
 
 fn find_shortcut(key: &Logical, modifiers: ModifiersState) -> Option<Shortcut> {
@@ -147,6 +156,7 @@ fn find_shortcut(key: &Logical, modifiers: ModifiersState) -> Option<Shortcut> {
         Logical::Character("v") => Shortcut::Paste,
         Logical::Character("-") => Shortcut::Smaller,
         Logical::Character("0") => Shortcut::OwnSize,
+        Logical::Character(",") => Shortcut::Settings,
         Logical::Character("m") => Shortcut::Minimize,
         Logical::Character("n") => Shortcut::Open,
         Logical::Character("t") => Shortcut::OpenTab,
@@ -203,6 +213,7 @@ fn find_elsewhere(key: &Logical, modifiers: ModifiersState) -> Option<Shortcut> 
         (Logical::Character("=" | "+"), CONTROL | BOTH) => Shortcut::Bigger,
         (Logical::Character("-"), CONTROL) => Shortcut::Smaller,
         (Logical::Character("0"), CONTROL) => Shortcut::OwnSize,
+        (Logical::Character(","), CONTROL) => Shortcut::Settings,
         (Logical::Character("," | "<"), BOTH) => Shortcut::Reload,
         (Logical::Character("q"), BOTH) => Shortcut::Quit,
         (Logical::Character(digit), ALT) if matches!(digit.as_bytes(), [b'1'..=b'9']) => {
@@ -408,6 +419,8 @@ mod tests {
         assert_eq!(find("f", command | ModifiersState::CONTROL), Some(Shortcut::FullScreen));
         assert_eq!(find("d", command | ModifiersState::SHIFT), Some(Shortcut::Bar));
         assert_eq!(find("d", command), None);
+        assert_eq!(find(",", command), Some(Shortcut::Settings));
+        assert!(!may_repeat(Shortcut::Settings), "a key that is held opens them once");
         assert_eq!(find(",", command | ModifiersState::SHIFT), Some(Shortcut::Reload));
         let space = |modifiers| find_shortcut(&Logical::Named(NamedKey::Space), modifiers);
         assert_eq!(space(command | ModifiersState::CONTROL), Some(Shortcut::Emoji));
@@ -464,6 +477,7 @@ mod tests {
             assert_eq!(find(key, BOTH | ALT), Some(shortcut), "{key}");
         }
         assert_eq!((find("3", ALT), find("9", ALT)), (Some(Shortcut::Tab(2)), Some(Shortcut::Tab(usize::MAX))));
+        assert_eq!(find(",", CONTROL), Some(Shortcut::Settings), "as in Ghostty");
         let letters = 'a'..='z';
         for letter in letters.map(String::from) {
             for modifiers in [ModifiersState::empty(), CONTROL, ALT, SHIFT, CONTROL | ALT, ModifiersState::SUPER] {

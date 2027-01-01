@@ -275,7 +275,8 @@ does, and `docs.rs/x` doesn't, since it looks like a file. A file is only shown 
 | show or hide the title bar; new windows open as the last one was, also the next time | `Shift+Cmd+D` | `Ctrl+Shift+Alt+D` |
 | show or hide the tabs | `Shift+Cmd+B` | `Ctrl+Shift+Alt+B` |
 | minimize | `Cmd+M` | `Ctrl+Shift+M` |
-| read [the settings](settings.md) again | `Shift+Cmd+,` | `Ctrl+Shift+,` |
+| open [the settings](settings.md) | `Cmd+,` | `Ctrl+,` |
+| read them again | `Shift+Cmd+,` | `Ctrl+Shift+,` |
 | quit; asks first if something runs | `Cmd+Q` | `Ctrl+Shift+Q` |
 
 A key with `Cmd` that does nothing here goes to the program, if it speaks the Kitty keyboard protocol, as Neovim does.

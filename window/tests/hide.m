@@ -17,8 +17,8 @@
 // - `size 700 640`: the new width and height of the window.
 // - `focus` and `blur`: the window gets the keyboard, or another app does. Nothing else tells it that here.
 // - `answer 7`: a click on the notification of the pane 7.
-// - `without-window t shift+command`: waits until there's no window, and presses that. `without-window dock` clicks on
-//   the app in the Dock.
+// - `without-window t shift+command`: waits until there's no window, and presses that, or repeats it with `again+command`.
+//   `without-window dock` clicks on the app in the Dock.
 // - `quit`: Command Q.
 // - `menu File/New Tab`: chooses that in the menus.
 // - `offer 17 t`: what macOS does first with a key that has Command: it asks the menus whether they take it. With
@@ -234,7 +234,7 @@ static BOOL takes_keys(NSWindow *window) {
     return !objc_getAssociatedObject(window, &closed) && [window.contentView respondsToSelector:@selector(insertText:replacementRange:)];
 }
 
-static NSEvent *command(NSString *letter, int code, BOOL shift) {
+static NSEvent *command(NSString *letter, int code, BOOL shift, BOOL again) {
     return [NSEvent keyEventWithType:NSEventTypeKeyDown
                             location:NSZeroPoint
                        modifierFlags:NSEventModifierFlagCommand | (shift ? NSEventModifierFlagShift : 0)
@@ -243,7 +243,7 @@ static NSEvent *command(NSString *letter, int code, BOOL shift) {
                              context:nil
                           characters:letter
          charactersIgnoringModifiers:letter
-                           isARepeat:NO
+                           isARepeat:again
                              keyCode:code];
 }
 
@@ -251,7 +251,7 @@ static NSEvent *command(NSString *letter, int code, BOOL shift) {
 static BOOL press_without_window(NSString *letter, NSString *held) {
     for (NSWindow *window in NSApp.windows) if (takes_keys(window)) return NO;
     if ([letter isEqual:@"dock"]) return [NSApp.delegate applicationShouldHandleReopen:NSApp hasVisibleWindows:NO], YES;
-    NSEvent *event = command(letter, 0, [held containsString:@"shift"]);
+    NSEvent *event = command(letter, 0, [held containsString:@"shift"], [held containsString:@"again"]);
     [NSApp postEvent:event atStart:NO];
     return YES;
 }
@@ -371,7 +371,7 @@ static BOOL type(NSString *line) {
             about = about ?: [NSPanel new];
             in_front = window;
             with_keys = [words[0] isEqual:@"offer"] ? window : about;
-            [NSApp.mainMenu performKeyEquivalent:command(words[2], words[1].intValue, NO)];
+            [NSApp.mainMenu performKeyEquivalent:command(words[2], words[1].intValue, NO, NO)];
             in_front = with_keys = nil;
         } else if ([words[0] isEqual:@"menu"]) {
             choose(window, [line substringFromIndex:5]);

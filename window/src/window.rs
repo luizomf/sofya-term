@@ -1081,7 +1081,7 @@ impl TerminalWindow {
                 Step::Do(command) => return self.command(command),
             }
         }
-        if self.panel.swallows(event) {
+        if self.panel.swallows(event) || keys::is_over(event, self.modifiers) {
             return None;
         }
         let shortcut = keys::shortcut(event, self.modifiers);
@@ -1177,6 +1177,7 @@ impl TerminalWindow {
             Shortcut::CloseAll => return Some(Wish::CloseAll),
             Shortcut::End => return Some(Wish::End),
             Shortcut::NextCall => return Some(Wish::NextCall),
+            Shortcut::Settings => return Some(Wish::Settings),
             Shortcut::Reload => return Some(Wish::Reload),
             Shortcut::Quit => return Some(Wish::Quit),
             Shortcut::Tab(index) => self.show(index.min(self.tabs.len() - 1)),

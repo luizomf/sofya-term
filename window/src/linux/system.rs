@@ -18,7 +18,7 @@ use std::{
     ffi::OsString,
     fs,
     io::{self, IsTerminal as _},
-    path::PathBuf,
+    path::{Path, PathBuf},
     process::{Command, ExitStatus, Output, Stdio},
     sync::{
         Arc, LazyLock, Mutex, OnceLock, PoisonError,
@@ -303,6 +303,12 @@ pub fn open(target: Target) -> io::Result<ExitStatus> {
             Err(error) => Err(io::Error::other(error.message().to_owned())),
         },
     }
+}
+
+/// Opens a file with text in the program that the user has for those, as `open` does with an address.
+pub fn edit(file: &Path) -> io::Result<ExitStatus> {
+    let word = DESKTOP.get().and_then(Desktop::word).unwrap_or_default();
+    sofya_kernel::start(Command::new("xdg-open").arg(file).env(WORD, word).stdin(Stdio::null()))?.wait()
 }
 
 /// Shows an error to somebody who opened the app from a menu, where nobody can read what is printed.

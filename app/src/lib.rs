@@ -101,7 +101,9 @@ pub fn watch_keys(take: impl Fn(&str, bool) -> bool + 'static) {
         let key = unsafe { event.as_ref() };
         let nobody =
             MainThreadMarker::new().is_some_and(|main| NSApplication::sharedApplication(main).keyWindow().is_none());
+        // Once for a key that is held: the menus take the rest, and do nothing with it.
         let taken = nobody
+            && !key.isARepeat()
             && with_command(key.modifierFlags()).is_some_and(|shift| {
                 key.charactersIgnoringModifiers().is_some_and(|letter| take(&letter.to_string().to_lowercase(), shift))
             });

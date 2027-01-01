@@ -42,9 +42,14 @@ impl ApplicationHandler for App {
         assert!(lines.last().is_some_and(|last| last.starts_with("Quit")), "{lines:?}");
 
         for letter in ["n", "w", "k", ",", "x"] {
-            bar.performKeyEquivalent(&press(letter));
+            bar.performKeyEquivalent(&press(letter, false));
+            bar.performKeyEquivalent(&press(letter, true));
         }
-        assert_eq!(*heard.borrow(), [(1, false), (0, false)], "the others take a window");
+        assert_eq!(
+            *heard.borrow(),
+            [(1, false), (0, false)],
+            "the others take a window, and a key that is held does it once"
+        );
         events.exit();
     }
 
@@ -59,10 +64,10 @@ fn titles(menu: &NSMenu) -> Vec<String> {
         .collect()
 }
 
-fn press(letter: &str) -> objc2::rc::Retained<NSEvent> {
+fn press(letter: &str, repeats: bool) -> objc2::rc::Retained<NSEvent> {
     let letter = NSString::from_str(letter);
     let event = NSEvent::keyEventWithType_location_modifierFlags_timestamp_windowNumber_context_characters_charactersIgnoringModifiers_isARepeat_keyCode(
-        NSEventType::KeyDown, NSPoint::ZERO, Flags::Command, 0.0, 0, None, &letter, &letter, false, 0,
+        NSEventType::KeyDown, NSPoint::ZERO, Flags::Command, 0.0, 0, None, &letter, &letter, repeats, 0,
     );
     event.expect("a key")
 }

@@ -69,3 +69,42 @@ fn no_item_does_anything_while_a_question_is_open() {
     app.until_it_says("awake");
     assert_eq!(app.list(), [1]);
 }
+
+#[test]
+fn a_key_opens_the_settings_or_the_page_about_them() {
+    let mut app = App::open_with("settings-key", |folder| fs::write(folder.join("stays"), "").unwrap());
+    app.until_the_shell_answers();
+    let opened = app.folder.join("opened");
+    let said = || fs::read_to_string(&opened).unwrap_or_default();
+    app.press("43 ,", "command");
+    until("the page", || said().ends_with("docs/settings.md\n"), said);
+    let file = app.folder.join("home/.config/sofya/settings.json");
+    fs::create_dir_all(file.parent().unwrap()).unwrap();
+    fs::write(&file, "{}").unwrap();
+    let line = format!("-t {}\n", file.display());
+    for (times, key) in ["down 43 , command", "offer 43 ,", "offer-beside 43 ,"].iter().enumerate() {
+        app.say(key);
+        until(key, || said().matches(&line).count() == times + 1, said);
+    }
+    assert_eq!(app.list(), [1], "and nothing else");
+
+    let typed = app.folder.join("typed");
+    let input = || fs::read_to_string(&typed).unwrap_or_default();
+    app.say(&format!("text printf '\\033[>1u'; echo ready > {0}; cat >> {0}", typed.display()));
+    until("a program that hears of keys with Command", || input() == "ready\n", input);
+    app.say("down 43 , command");
+    app.say("again 43 , command");
+    app.say("up 43 , command");
+    app.say("text end");
+    until("what was typed", || input().contains("end"), input);
+    assert_eq!(input(), "ready\nend\n", "a key that is held is not for the program");
+
+    app.say("down 13 w command"); // nobody hears that it's up, with no window
+    for held in ["command", "again+command", "again+command", "command"] {
+        app.say(&format!("without-window , {held}"));
+    }
+    let times = || said().matches(&line).count();
+    until("with no window", || times() >= 6, said);
+    thread::sleep(Duration::from_millis(300)); // for one too many
+    assert_eq!(times(), 6, "once for each time it's pressed: {}", said());
+}

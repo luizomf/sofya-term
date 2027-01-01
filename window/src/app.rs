@@ -124,6 +124,7 @@ pub enum Wish {
     Finish(Ending),
     /// Goes to the next window whose agent needs its user, or has answered.
     NextCall,
+    Settings,
     Reload,
     Quit,
 }
@@ -783,6 +784,9 @@ impl App {
     }
 
     fn obey(&mut self, events: &ActiveEventLoop, shortcut: &Shortcut) {
+        if *shortcut == Shortcut::Settings {
+            return settings::show();
+        }
         if self.windows.is_empty() && self.build.is_old() {
             return self.wake(events);
         }
@@ -1114,6 +1118,7 @@ impl App {
                 let opened = self.open_beside(events, Some(id));
                 self.settle(events, opened);
             }
+            Some(Wish::Settings) => settings::show(),
             Some(Wish::Reload) => self.reload(),
             Some(Wish::Quit) => self.quit(events),
             Some(Wish::Reopen) => {
