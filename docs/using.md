@@ -189,8 +189,8 @@ Keep `Ctrl` down and the panel lists the awake windows, the last used first. Eac
 `Ctrl` to go to the one that is lit. `Esc` leaves you where you are, and so does going to another app. Until you let go, no window
 counts as seen or used.
 
-What matters is where the key is, and not what is on it. In the menus of a Mac, *Window*, *Last Used Window* shows the key as your
-keyboard has it. Keyboards differ:
+What matters is where the key is, and not what is on it. Where it's an accent, as with *Brazilian - Pro*, it leaves none for your next
+letter. In the menus of a Mac, *Window*, *Last Used Window* shows the key as your keyboard has it. Keyboards differ:
 
 - **On a European keyboard of Apple** the key beside the left `Shift` does it too. It's the one with the `` ` `` on many of them.
 - **On a Japanese one** there's no key above `Tab` on a Mac. Use the menu. On Linux it's the one that turns Japanese input on

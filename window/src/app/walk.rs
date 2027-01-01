@@ -32,13 +32,17 @@ impl App {
     }
 
     /// Their user does something else, or stays where they are. To go back leads to where they were before, and not to
-    /// a pane that they only passed.
+    /// a pane that they only passed. They may have left the last one already, by another way.
     pub(super) fn end_walk(&mut self) {
         let Some(walk) = self.walk.take() else { return };
+        self.landing = walk.last();
         self.windows.iter_mut().for_each(|window| window.hold_rows(false));
+        let mut stays = walk.stays();
         let here = self.used_index().map(|index| self.windows[index].view().pane.number);
-        let stays = walk.stays().iter().copied();
-        stays.chain(here.filter(|_| !walk.stays().is_empty())).for_each(|pane| self.list.visit(pane));
+        stays.extend(here.filter(|here| stays.last().is_some_and(|last| last != here)));
+        for pane in stays {
+            self.list.visit(pane);
+        }
     }
 
     /// Goes where a window wants to, now that its user has let go of Control: see `../recent.rs`.
@@ -52,6 +56,8 @@ impl App {
 
     /// Whether this pane is in front only on the way to another, as far as anybody can tell yet.
     pub(super) fn passes(&self, pane: u32) -> bool {
-        self.walk.as_ref().is_some_and(|walk| walk.passes(pane, Instant::now()))
+        let now = Instant::now();
+        self.walk.as_ref().is_some_and(|walk| walk.passes(pane, now))
+            || self.landing.is_some_and(|landing| landing.passes(pane, now))
     }
 }

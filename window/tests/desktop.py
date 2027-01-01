@@ -76,7 +76,8 @@ for line; do :; done
 export HOME={0}/bare PATH=/usr/bin:/bin SOFYA_STATE_DIR={0}/bare/state
 exec sh -c "$line"
 """
-LAYOUT = "[Layout]\nLayoutList=br\nUse=true\n"
+# The first is Brazilian. In the other one the key above Tab is an accent, which waits for a letter.
+LAYOUT = "[Layout]\nLayoutList=br,us\nVariantList=,intl\nUse=true\n"
 
 
 def text(value: str) -> bytes:
@@ -279,6 +280,11 @@ class Desk:
         self.script(f"callDBus('{NOTICES}', '{NOTICES_PATH}', '{NOTICES}', 'Tell', `${{{window}.colorScheme}}`)")
         time.sleep(0.1)
         return self.told.read_text() if self.told.exists() else ""
+
+    def set_layout(self, number: int) -> None:
+        layouts = dbus.Interface(self.bus.get_object("org.kde.keyboard", "/Layouts"), "org.kde.KeyboardLayouts")
+        layouts.setLayout(dbus.UInt32(number))
+        self.until(f"layout {number}", lambda: layouts.getLayout() == number)
 
     def come_back(self) -> None:
         """Gives the keyboard back to the app, after a box had it."""
@@ -623,6 +629,11 @@ def go_back(desk: Desk) -> None:
     for pane in (first, second):
         hands.press(CONTROL, ABOVE_TAB)
         until_in(pane, "a tap goes back, and the next key is for that window")
+    for pane in (first, second):
+        desk.set_layout(1)
+        hands.press(CONTROL, ABOVE_TAB)
+        until_in(pane, "with a layout where it's an accent, the next letter has none")
+        desk.set_layout(0)
     hands.hold(CONTROL, down=True)
     hands.press(ABOVE_TAB)
     time.sleep(0.5)

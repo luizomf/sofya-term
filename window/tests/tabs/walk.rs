@@ -1,5 +1,7 @@
 //! Going through all the windows that are awake, with one key for each step.
 
+use std::iter;
+
 use super::{
     far::{far, until},
     *,
@@ -51,6 +53,41 @@ fn a_key_goes_to_each_that_is_awake_in_the_order_of_the_panel_and_wakes_none() {
     app.until("and from a pinned one", &["garden", &second], 3);
     app.until_the_shell_answers();
     assert_eq!(app.list.process(2).unwrap(), None, "what sleeps still does");
+}
+
+#[test]
+fn a_walk_keeps_its_order_when_one_needs_its_user_and_leaves_out_one_that_falls_asleep() {
+    let mut app = App::open("steady");
+    let first = sofya_panes::name_after(Some(&app.folder));
+    app.until("it opens", &[&first], 1);
+    app.until_the_shell_answers();
+    app.say("focus");
+    let names: Vec<_> = iter::once(first.clone()).chain((2..=4).map(|n| format!("{first}-{n}"))).collect();
+    let tabs: Vec<_> = names.iter().map(String::as_str).collect();
+    let mut log = None;
+    for pane in 2..=4 {
+        app.open_tab();
+        app.until("another tab", &tabs[..pane], u32::try_from(pane).unwrap());
+        app.until_the_shell_answers();
+        if pane == 3 {
+            log = Some(app.begin_agent());
+            app.say("text ask away");
+        }
+    }
+    app.walk_down();
+    app.walk_down();
+    app.until("the second", &tabs, 2);
+    calls::let_go(&log.unwrap(), "away");
+    let needs = || app.called().iter().any(|call| call.starts_with("3|") && call.ends_with("Needs you: tea?"));
+    until("the third needs them", needs, || format!("{:?}", app.called()));
+    app.walk_down();
+    app.until("the next one, though it's the first of the panel now", &tabs, 3);
+
+    app.run(&["sleep-window", "-t", "%4"]);
+    until("the last one sleeps", || app.list.process(4).unwrap().is_none(), String::new);
+    app.walk_down();
+    app.until("round, and past the one that sleeps", &tabs, 1);
+    assert_eq!(app.list.process(4).unwrap(), None, "it still does");
 }
 
 #[test]

@@ -64,6 +64,12 @@ fn a_tap_goes_back_and_forth_and_a_hold_goes_further_with_nothing_visited_on_the
     app.tap();
     app.until_in(&tabs, "and back", 4);
     app.recall();
+    app.say("again 50 ` control");
+    app.lift_control();
+    app.until_in(&tabs, "a key that is held goes down once", 3);
+    app.tap();
+    app.until_in(&tabs, "and back again", 4);
+    app.recall();
     app.recall();
     thread::sleep(LONG_ENOUGH);
     assert_eq!(app.by_visit(), [4, 3, 1], "nobody was anywhere until Control is up");
@@ -118,6 +124,33 @@ fn nobody_goes_anywhere_after_esc_or_from_another_app() {
     app.until_in(&tabs, "and then the key does what it did", 1);
 }
 
+/// With Brazilian - Pro and U.S. International the key is an accent, which waits for a letter, but not with Control. The
+/// keys here go through the layout of whoever runs this.
+#[test]
+fn a_tap_leaves_no_accent_for_the_next_letter() {
+    let mut app = App::open("unaccented");
+    let mut tabs = vec![sofya_panes::name_after(Some(&app.folder))];
+    app.until_in(&tabs, "it opens", 1);
+    app.until_the_shell_answers();
+    let there = app.write_down("first");
+    app.another(&mut tabs, 2);
+    app.say("focus");
+    let mut wanted = String::new();
+    for held in ["control", "shift+control"] {
+        app.say(&format!("down 50 ` {held}"));
+        app.say(&format!("again 50 ` {held}"));
+        app.say(&format!("up 50 ` {held}"));
+        app.lift_control();
+        app.until_in(&tabs, held, 1);
+        app.until_composing("no", held);
+        app.say("keys e");
+        wanted += "eend\n";
+        app.until_written(&there, &wanted);
+        app.press("19 2", "command");
+        app.until_in(&tabs, "the other one", 2);
+    }
+}
+
 #[test]
 fn a_program_hears_nothing_of_the_keys_that_go_back() {
     let mut app = App::open("unheard");
@@ -147,9 +180,9 @@ fn a_program_hears_nothing_of_the_keys_that_go_back() {
     assert!(!input().contains("96;"), "{:?}", input());
 }
 
-#[test]
-fn a_walk_leads_back_to_where_it_began_and_not_to_one_on_the_way() {
-    let mut app = App::open("strolls");
+/// Four tabs, with the user in the last one.
+fn open_four(name: &str) -> (App, Vec<String>) {
+    let mut app = App::open(name);
     let mut tabs = vec![sofya_panes::name_after(Some(&app.folder))];
     app.until_in(&tabs, "it opens", 1);
     app.until_the_shell_answers();
@@ -157,13 +190,73 @@ fn a_walk_leads_back_to_where_it_began_and_not_to_one_on_the_way() {
     for pane in 2..=4 {
         app.another(&mut tabs, pane);
     }
-    app.walk_down();
-    app.walk_down();
-    app.until_in(&tabs, "through the first, to the second", 2);
-    app.tap();
-    app.until_in(&tabs, "back where they were", 4);
-    app.tap();
-    app.until_in(&tabs, "and to where they came from", 2);
+    (app, tabs)
+}
+
+#[test]
+fn a_walk_leads_back_to_where_it_began_and_not_to_one_on_the_way() {
+    let (mut app, tabs) = open_four("strolls");
+    for panel in ["closed", "pinned"] {
+        app.walk_down();
+        app.walk_down();
+        app.until_in(&tabs, &format!("through the first, to the second, with the panel {panel}"), 2);
+        app.tap();
+        app.until_in(&tabs, "back where they were", 4);
+        app.tap();
+        app.until_in(&tabs, "and to where they came from", 2);
+        app.tap();
+        app.until_in(&tabs, "and back", 4);
+        app.walk_down();
+        app.walk_down();
+        app.until_in(&tabs, "the same walk", 2);
+        app.say("menu Window/Last Used Window");
+        app.until_in(&tabs, "back from the menu", 4);
+        app.pin_panel();
+    }
+}
+
+/// An open panel hears of the last visits a moment later.
+#[test]
+fn a_tap_at_once_after_other_keys_knows_where_those_went() {
+    let (mut app, tabs) = open_four("hasty");
+    app.pin_panel();
+    let keys = ["down 19 2 command", "up 19 2 command", "down 18 1 command", "up 18 1 command", "down 50 ` control"];
+    app.say(&format!("{} then hold nothing", keys.join(" then ")));
+    app.until_in(&tabs, "the last one before", 2);
+}
+
+#[test]
+fn a_walk_that_is_left_by_another_way_still_ended_where_it_was() {
+    let (mut app, tabs) = open_four("leaves");
+    for (way, name) in [(None, "a key"), (Some("menu Window/Next Tab"), "the menu")] {
+        app.walk_down();
+        app.walk_down();
+        app.until_in(&tabs, &format!("a walk, which {name} leaves"), 2);
+        match way {
+            Some(way) => app.say(way),
+            None => app.press("20 3", "command"),
+        }
+        app.until_in(&tabs, "the third", 3);
+        app.tap();
+        app.until_in(&tabs, "where the walk ended", 2);
+        app.press("21 4", "command");
+        app.until_in(&tabs, "and for another one", 4);
+    }
+}
+
+/// As when the keyboard goes up in Mission Control, which may tell nobody.
+#[test]
+fn a_control_that_goes_up_unheard_leaves_nobody_waiting() {
+    let (mut app, tabs) = open_four("unheard-up");
+    app.recall();
+    thread::sleep(LONG_ENOUGH);
+    let landed = app.folder.join("landed");
+    app.say("keys echo");
+    app.until_in(&tabs, "the next key finds it up", 3);
+    app.say(&format!("text  $SOFYA_PANE > {}", landed.display()));
+    let written = || fs::read_to_string(&landed).unwrap_or_default();
+    until("and is for that window", || written().ends_with('\n'), written);
+    assert_eq!(written(), "%3\n");
 }
 
 #[test]

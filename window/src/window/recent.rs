@@ -19,6 +19,11 @@ impl TerminalWindow {
         event.state.is_pressed() && self.recent.is_none() && keys::recalls(event.physical_key, self.modifiers).is_some()
     }
 
+    /// Whether its user is choosing where to go back to.
+    pub const fn goes_back(&self) -> bool {
+        self.recent.is_some()
+    }
+
     /// Takes the key that goes back, and until Control is up every other one too. A program hears of none of them.
     pub(super) fn press_recent(&mut self, event: &KeyEvent) -> bool {
         let way = keys::recalls(event.physical_key, self.modifiers);
@@ -31,6 +36,7 @@ impl TerminalWindow {
         }
         self.panel.hold_key(event.physical_key); // for its release
         self.wait_for_key(false);
+        self.window.reset_dead_keys(); // with some layouts this key is an accent, which waits for a letter
         match way {
             Some(way) => self.recall(way),
             None if event.logical_key == Key::Named(NamedKey::Escape) => self.forget_recent(),
@@ -52,10 +58,16 @@ impl TerminalWindow {
 
     /// Without another one to go to, it says so.
     fn begin_recent(&mut self, way: Way) -> Option<Recent> {
-        let panes = self.list.read().unwrap_or_else(|error| {
-            eprintln!("the list can't be read: {error}");
-            vec![]
-        });
+        let panes = match self.list.read() {
+            Ok(panes) => {
+                self.list_in_panel(&panes); // or an open one would say what it knew before the last visits
+                panes
+            }
+            Err(error) => {
+                eprintln!("the list can't be read: {error}");
+                vec![]
+            }
+        };
         let order = self.listed(panes, Panel::by_use);
         let recent = Recent::begin(&order, self.view().pane.number, way, Instant::now(), |pane| self.is_awake(pane));
         if recent.is_none() {
