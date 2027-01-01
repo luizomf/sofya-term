@@ -37,6 +37,7 @@ mod sizes;
 mod trust;
 mod unread;
 mod waits;
+mod walk;
 
 use std::{
     env,

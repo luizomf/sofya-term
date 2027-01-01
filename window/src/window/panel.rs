@@ -230,6 +230,23 @@ impl TerminalWindow {
         }
     }
 
+    /// The panes that are awake, as the panel lists them with nothing typed, and the one of them in front. A closed
+    /// panel opens for a moment, out of sight, so that there's only one order.
+    pub fn order(&self, panes: Vec<Pane>) -> (Vec<u32>, Option<u32>) {
+        self.panel.on_top().unwrap_or_else(|| {
+            let mut unseen = panel::Panel::default();
+            unseen.open([false; 2], panes, (&self.tabs, self.view().pane.number, &self.told), &self.list, |_, _| ());
+            unseen.on_top().unwrap_or_default()
+        })
+    }
+
+    /// Keeps the rows of the panel in their places, or no longer.
+    pub fn hold_rows(&mut self, holds: bool) {
+        if self.panel.hold(holds) {
+            self.show_panel();
+        }
+    }
+
     /// Shows how the panes are: at once if `now`, or else when it's time.
     pub(super) fn tell_panel(&mut self, now: bool) {
         if (now || self.panel.is_time(Instant::now()))

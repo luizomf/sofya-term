@@ -7,6 +7,8 @@ use winit::{
     platform::modifier_supplement::KeyEventExtModifierSupplement,
 };
 
+use crate::walk::Way;
+
 pub const MAC: bool = cfg!(target_os = "macos");
 
 /// What the panel shows for the keys that open a pane in a new tab, search, and pin the panel.
@@ -59,6 +61,8 @@ pub enum Shortcut {
     Tab(usize),
     NextTab,
     PreviousTab,
+    /// Goes to the next pane that is awake, in the order of the panel.
+    Walk(Way),
     /// Reopens the last tab or window that was closed.
     Reopen,
     /// Closes the tab, and with the last one the window.
@@ -89,7 +93,7 @@ pub fn find(key: &Logical, modifiers: ModifiersState) -> Option<Shortcut> {
 }
 
 /// Whether a key that is held repeats this. Not if it would end one shell after another, close all windows, open and
-/// close the panel, skip a pane that calls, put a mark and take it off, have all the lines
+/// close the panel, skip a pane that calls, rush through all that are awake, put a mark and take it off, have all the lines
 /// move up and down, or open the settings many times.
 const fn may_repeat(shortcut: Shortcut) -> bool {
     !matches!(
@@ -100,6 +104,7 @@ const fn may_repeat(shortcut: Shortcut) -> bool {
             | Shortcut::Panel
             | Shortcut::Pin
             | Shortcut::NextCall
+            | Shortcut::Walk(_)
             | Shortcut::NotSeen
             | Shortcut::Status
             | Shortcut::CopyOutput
@@ -145,6 +150,13 @@ fn find_shortcut(key: &Logical, modifiers: ModifiersState) -> Option<Shortcut> {
         // H and L as in vim: left and right.
         Logical::Character("[" | "{" | "h") if command && modifiers.shift_key() => Shortcut::PreviousTab,
         Logical::Character("]" | "}" | "l") if command && modifiers.shift_key() => Shortcut::NextTab,
+        // And J and K: down and up in the panel.
+        Logical::Character("j") if modifiers == ModifiersState::SUPER | ModifiersState::SHIFT => {
+            Shortcut::Walk(Way::Down)
+        }
+        Logical::Character("k") if modifiers == ModifiersState::SUPER | ModifiersState::SHIFT => {
+            Shortcut::Walk(Way::Up)
+        }
         Logical::Named(NamedKey::Tab) if modifiers == ModifiersState::CONTROL => Shortcut::NextTab,
         Logical::Named(NamedKey::Tab) if modifiers == ModifiersState::CONTROL | ModifiersState::SHIFT => {
             Shortcut::PreviousTab
@@ -493,6 +505,8 @@ mod tests {
             ("c", Shortcut::CopyOutput),
             ("u", Shortcut::NotSeen),
             ("h", Shortcut::PreviousTab),
+            ("j", Shortcut::Walk(Way::Down)),
+            ("k", Shortcut::Walk(Way::Up)),
         ] {
             assert_eq!(find(key, BOTH | ALT), Some(shortcut), "{key}");
         }
@@ -533,6 +547,19 @@ mod tests {
         assert_eq!(tab(control), Some(Shortcut::NextTab));
         assert_eq!(tab(control | shift), Some(Shortcut::PreviousTab));
         assert_eq!((tab(ModifiersState::empty()), tab(shift)), (None, None), "which programs know");
+    }
+
+    #[test]
+    fn j_and_k_go_down_and_up_with_shift() {
+        let (command, shift) = (ModifiersState::SUPER, ModifiersState::SHIFT);
+        let find = |key: &str, modifiers| find_shortcut(&Logical::Character(key.into()), modifiers);
+        assert_eq!(
+            ["j", "k"].map(|key| find(key, command | shift)),
+            [Way::Down, Way::Up].map(Shortcut::Walk).map(Some)
+        );
+        assert_eq!(["j", "k"].map(|key| find(key, command)), [Shortcut::NextCall, Shortcut::Clear].map(Some));
+        assert_eq!(["j", "k"].map(|key| find(key, ModifiersState::CONTROL)), [None, None], "which programs know");
+        assert!(!may_repeat(Shortcut::Walk(Way::Down)), "one window for each press");
     }
 
     #[test]

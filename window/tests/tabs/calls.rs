@@ -367,6 +367,53 @@ fn a_window_marked_as_not_seen_stays_so_until_they_come_back_even_after_a_restar
     assert_eq!(app.called(), [""; 0], "a mark calls nobody");
 }
 
+/// As on the way to another window, which shows each one for a moment.
+#[test]
+fn an_answer_in_a_window_that_they_only_went_through_is_still_not_seen() {
+    let mut app = App::open("glimpsed");
+    let first = sofya_panes::name_after(Some(&app.folder));
+    app.until("it opens", &[&first], 1);
+    app.until_the_shell_answers();
+    app.say("focus");
+    let log = app.begin_agent();
+    app.say("text go away");
+    let tabs = [first.clone(), format!("{first}-2"), format!("{first}-3")];
+    let tabs = tabs.each_ref().map(String::as_str);
+    for pane in [2, 3] {
+        app.open_tab();
+        app.until("another tab", &tabs[..pane], u32::try_from(pane).unwrap());
+        app.until_the_shell_answers();
+    }
+    let_go(&log, "away");
+    let until_saved = |app: &App, [answers, marked]: [&[u64]; 2], what: &str| {
+        let now = || [app.saved("answers"), app.saved("marked")];
+        far::until(what, || now() == [answers, marked], || format!("{:?}", now()));
+    };
+    until_saved(&app, [&[1], &[]], "it answered");
+    thread::sleep(SETTLED); // an answer that has just come isn't seen by whoever comes in the same moment
+    app.walk_down();
+    app.walk_down();
+    app.until("they went through it, to the next", &tabs, 2);
+    thread::sleep(3 * LONG_ENOUGH);
+    assert_eq!(app.saved("answers"), [1]);
+    app.walk_up();
+    until_saved(&app, [&[], &[]], "they go back and stay a moment");
+
+    app.press("32 u", "shift+command");
+    until_saved(&app, [&[], &[1]], "a mark");
+    app.walk_down();
+    app.walk_down();
+    app.until("the last", &tabs, 3);
+    app.walk_down();
+    app.walk_down();
+    app.until("through it again", &tabs, 2);
+    thread::sleep(3 * LONG_ENOUGH);
+    assert_eq!(app.saved("marked"), [1]);
+    app.walk_up();
+    app.press("53 x", "");
+    until_saved(&app, [&[], &[]], "whoever types there has come");
+}
+
 #[test]
 fn only_the_app_where_they_typed_calls() {
     let (mut near, _machines) = App::with_machines("call", &[]);

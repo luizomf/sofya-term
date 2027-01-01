@@ -7,7 +7,12 @@ use sofya_wire::Request;
 use winit::event::{Ime, WindowEvent};
 
 use super::TerminalWindow;
-use crate::{calls::Told, keys, notice, prefix::is_modifier};
+use crate::{
+    calls::Told,
+    keys::{self, Shortcut},
+    notice,
+    prefix::is_modifier,
+};
 
 impl TerminalWindow {
     /// Notes an Enter, since the answer to it is for whoever pressed it: see `../calls.rs`.
@@ -36,6 +41,12 @@ impl TerminalWindow {
     /// The pane that the user has in front of them, and when they last did something there. None if they're elsewhere.
     pub fn eyes(&self) -> Option<(u32, Instant)> {
         (self.is_focused() && !self.hidden && !self.is_empty()).then(|| (self.view().pane.number, self.touched))
+    }
+
+    /// Whether this is the key that goes to the next pane of a walk, or a repeat of it, which does nothing.
+    pub fn walks(&self, event: &WindowEvent) -> bool {
+        let WindowEvent::KeyboardInput { event, .. } = event else { return false };
+        matches!(keys::shortcut(event, self.modifiers), Some(Shortcut::Walk(_)))
     }
 
     pub fn show_told(&mut self, told: &HashMap<u32, Told>) {
