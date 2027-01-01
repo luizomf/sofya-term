@@ -174,6 +174,8 @@ Enter:
   `--disallow-temp-dir`, `--disable-builtin-mcps`, `--disable-mcp-server`, `--no-custom-instructions`,
   `--secret-env-vars` and `--sandbox`. **With any other option that it reports there's no line,**
   such as `--add-dir`. `copilot --resume` has the conversation then.
+- In a folder that's new to it, it asks whether you trust that, and says that it's idle meanwhile. So answer that yourself before another agent
+  gives it work: the first message would go to that question.
 - It leaves out the model of `--model`, and `--plan`, which the conversation itself remembers.
 
 ### Kimi Code
@@ -209,7 +211,7 @@ was said in it, and nothing is left after you quit. A later version may do it in
 | Grok Build 1.0.119 | yes | yes | yes | yes, on macOS too |
 | Crush 1.1.0 | yes | yes | yes | yes, on macOS too |
 | Codex 0.180.0 | yes | yes | yes | yes, on macOS too |
-| Copilot 1.0.129 | yes | yes | yes | yes, on macOS too |
+| Copilot 1.0.129 | yes | yes | for a command, yes. Not when it asks whether you trust the folder | yes, on macOS too |
 | Kimi Code 2.11.0 | yes | yes | yes | yes, on macOS too |
 | OpenCode 2.6.7 | yes | yes | yes | no: it doesn't report its way back |
 | Gemini CLI, Antigravity CLI, Cursor, Amp, Droid | not tried | not tried | not tried | not tried |
