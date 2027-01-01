@@ -144,7 +144,8 @@ with half of the room. On Linux they are `Ctrl+Shift+D` and `Ctrl+Shift+Alt+D`. 
 | close it | `Cmd+W` | |
 | make it a window of its own | `Ctrl+B` `!` | `sofya break-pane` |
 | put it at another side, or in the place of another | drag its header | |
-| bring a window of this session beside this shell | | `sofya join-pane -h -s notes:3` |
+| take it to another tab, or to one of its own | drag its header to the tabs | |
+| bring a window beside this shell, also from another session | | `sofya join-pane -h -s notes:3` |
 | give it more of the room, or less | drag the line between two | `sofya resize-pane -R 10`, `-x 30%` |
 
 With the mouse, go to the top of a shell, above its first row. A header comes there with what runs in it, how its agent is and since when, what
@@ -154,6 +155,11 @@ A program with something of its own to click in its first row gets the mouse the
 
 Drag a shell by its header to put it elsewhere in the window. What lights up is where it lands: near a side of another shell it takes that half of
 it, near an edge of the window that whole side, and in the middle of another the two change places. Nothing moves until you let go, and Esc gives up.
+
+The tabs are at the top while you drag, also when there is only one. Let go on a tab and the shell goes to the right of what that one shows. Wait
+over it for half a second and it opens, so you choose the place in there. Let go between two tabs, or after the last, and the shell gets a tab of its
+own. Each tab is a session, so the shell is in that one from then on, and a session with none left is gone. A shell stays on its machine: the tabs of
+others are dim.
 
 The line between two shells lights up under the mouse. Drag it, and each side says how many columns or rows it has. Two clicks give both the same, and Esc puts it back.
 

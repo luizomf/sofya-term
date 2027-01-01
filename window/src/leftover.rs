@@ -52,6 +52,7 @@ impl Leftovers {
             shown.retain(|pane| seen.insert(*pane));
             let behind: HashSet<_> = tab.behind().collect();
             let mut ever = before.remove(&tab.id).unwrap_or_default().ever;
+            ever.retain(|pane| !tab.carried.contains(pane));
             ever.extend(shown.iter().chain(&behind));
             // Its user left that session, as one leaves a tmux, and it goes on without a tab.
             let left: Vec<_> = tab.left().collect();
@@ -187,7 +188,9 @@ impl Leftovers {
 
 #[cfg(test)]
 mod tests {
-    use std::time::Duration;
+    use std::{iter, time::Duration};
+
+    use sofya_panes::{Side, Spot};
 
     use super::*;
     use crate::folder::Folder;
@@ -208,5 +211,26 @@ mod tests {
         drop(closing);
         leftovers.wait();
         assert!(!list.here().has(pane).unwrap());
+    }
+
+    /// Somebody put it there, where no tab may have it. Later this tab would end it as its own.
+    #[test]
+    fn a_tab_forgets_a_shell_that_was_carried_to_another_session() {
+        let folder = Folder::new();
+        let list = Shells::new(List::at(&folder).unwrap(), |_| ()).unwrap();
+        let add = |name: &str| {
+            let pane = Pane { session: name.into(), automatic: Some(name.into()), ..Pane::default() };
+            list.here().add(|_| Ok::<_, std::io::Error>(pane)).unwrap()
+        };
+        let [one, two, other] = ["a", "a", "b"].map(add);
+        let mut tab = Tab::new(&(&one).into(), &list.read().unwrap().windows()).unwrap();
+        let mut leftovers = Leftovers::default();
+        leftovers.follow(&list, iter::once(&tab));
+        assert_eq!(leftovers.panes(), HashSet::from([one.number, two.number]));
+        let spot = Spot { of: other.number, whole: false, side: Side::Right, share: 0.5 };
+        list.here().join(two.number, spot).unwrap().unwrap();
+        tab.follow(&list.read().unwrap(), |_| false);
+        leftovers.follow(&list, iter::once(&tab));
+        assert_eq!(leftovers.panes(), HashSet::from([one.number]));
     }
 }

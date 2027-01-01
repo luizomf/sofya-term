@@ -4,8 +4,11 @@ use sofya_cli::Order;
 use sofya_panes::{Side, Spot as Place};
 use winit::{event_loop::ActiveEventLoop, window::WindowId};
 
-use super::{App, Outcome, Spot, closing::HALF, machines::Then};
-use crate::far::machine_of;
+use super::{App, Outcome, SavedTab, Spot, Tab, machines::Then};
+use crate::{
+    carry::HALF,
+    far::{machine_of, number},
+};
 
 const NO_ROOM: &str = "there's no room here for another shell";
 
@@ -38,6 +41,48 @@ impl App {
             self.break_off_here(pane)
         };
         self.settle(events, done);
+    }
+
+    /// Takes a shell to a place beside one of another session, and goes there with it.
+    pub(super) fn carry_to(&mut self, events: &ActiveEventLoop, pane: u32, spot: Place) {
+        let done = if machine_of(pane).is_some() {
+            let spot = Place { of: number(spot.of), ..spot };
+            self.ask_to_move(pane, |pane| Order::Join(pane, spot), Then::Show(Spot::default())).map(drop)
+        } else {
+            let joined = self.list.here().join(pane, spot).map_err(Into::into).and_then(|joined| Ok(joined?));
+            joined.and_then(|()| self.show(events, pane, None))
+        };
+        self.settle(events, done);
+    }
+
+    /// Makes a shell a session of its own, in a new tab of this window after the one with the id `after`.
+    pub(super) fn carry_out(&mut self, events: &ActiveEventLoop, id: WindowId, pane: u32, after: Option<u64>) {
+        let done = if machine_of(pane).is_some() {
+            self.ask_to_move(pane, Order::Alone, Then::ShowAfter(id, after)).map(drop)
+        } else {
+            let alone = self.list.here().alone(pane).map_err(Into::into).and_then(|alone| Ok(alone?));
+            alone.and_then(|()| self.show_after(events, id, pane, after))
+        };
+        self.settle(events, done);
+    }
+
+    pub(super) fn show_after(
+        &mut self,
+        events: &ActiveEventLoop,
+        id: WindowId,
+        pane: u32,
+        after: Option<u64>,
+    ) -> Outcome<()> {
+        let listed = self.list.read()?;
+        self.follow_list(&listed, true);
+        self.drop_empty();
+        let found = listed.pane(pane);
+        let tab = found.and_then(|found| Tab::new(&SavedTab::from(found), &listed.windows()));
+        let window = self.windows.iter_mut().find(|window| window.id() == id);
+        let Some(((window, tab), found)) = window.zip(tab).zip(found) else { return self.show(events, pane, None) };
+        window.add(tab, window.place_after(after));
+        self.forget_closed(found);
+        Ok(())
     }
 
     fn break_off_here(&mut self, pane: u32) -> Outcome<()> {

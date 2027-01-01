@@ -95,7 +95,7 @@ impl Options {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Wish {
     Open,
     OpenTab,
@@ -104,6 +104,10 @@ pub enum Wish {
     Split(Side),
     /// Makes the shell with the keyboard a window of its own.
     BreakOff,
+    /// Takes this shell to that place in another session.
+    CarryTo(u32, sofya_panes::Spot),
+    /// Makes this shell a session of its own, in a tab after the one with this id, or before all.
+    CarryOut(u32, Option<u64>),
     /// One shell of a split window, or the tab if it's alone.
     Close,
     CloseTab,
@@ -1007,6 +1011,7 @@ impl ApplicationHandler<AppEvent> for App {
             }
             self.windows.iter().for_each(TerminalWindow::blink);
             self.windows.iter_mut().for_each(TerminalWindow::turn_rings);
+            self.windows.iter_mut().for_each(TerminalWindow::open_under_carried);
             self.windows.iter_mut().for_each(TerminalWindow::enter_full_screen);
             self.windows.iter_mut().for_each(TerminalWindow::glide);
             self.windows.iter_mut().for_each(TerminalWindow::rest);
@@ -1142,6 +1147,8 @@ impl ApplicationHandler<AppEvent> for App {
             }
             Some(Wish::Split(side)) => self.split(events, id, side),
             Some(Wish::BreakOff) => self.break_off(events, id),
+            Some(Wish::CarryTo(pane, spot)) => self.carry_to(events, pane, spot),
+            Some(Wish::CarryOut(pane, after)) => self.carry_out(events, id, pane, after),
             Some(Wish::Reload) => self.reload(),
             Some(Wish::Quit) => self.quit(events),
             Some(Wish::Reopen) => {

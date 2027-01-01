@@ -34,7 +34,11 @@ pub fn join_pane(list: &List, arguments: &[OsString]) -> Done {
     check_read(joins)?;
     let (spot, _) = spot(list, &windows, &given, Some(joins.number))?;
     list.join(joins.number, spot)??;
-    Ok(goes_there(&given).then_some(joins.number))
+    let (comes, other) = (goes_there(&given), windows.of_pane(spot.of));
+    if !comes && other.is_some_and(|other| other.session() != joins.session) {
+        list.keep(joins)?; // no user of that session asked for it, so it doesn't end with a tab there
+    }
+    Ok(comes.then_some(joins.number))
 }
 
 /// Makes a shell a window of its own, the last of its session.

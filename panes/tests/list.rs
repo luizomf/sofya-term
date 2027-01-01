@@ -577,8 +577,6 @@ fn a_pane_splits_goes_beside_another_and_breaks_off_to_the_end() {
     list.join(two, Spot { whole: true, side: Side::Left, ..beside(new) }).unwrap().unwrap();
     assert_eq!(now(), [vec![two, one, new], vec![three], vec![other]]);
     assert_eq!([name(one), name(two)], ["x", "x"]);
-    let why = list.join(one, beside(other)).unwrap().unwrap_err();
-    assert_eq!(why, format!("%{one} is in the session a, and %{other} in b"));
 
     // Any of them stands for the window.
     assert!(list.swap(three, one).unwrap() && list.name_window(new, "y").unwrap());
@@ -587,6 +585,59 @@ fn a_pane_splits_goes_beside_another_and_breaks_off_to_the_end() {
     assert_eq!([name(one), name(two), name(new)], ["y", "y", "y"]);
     assert!(list.move_after(two, &[]).unwrap());
     assert_eq!(now(), [vec![new, one, two], vec![three], vec![other]]);
+}
+
+/// Each tab is a session. What nobody gave a name stays so, and what somebody named takes the shell in as its own.
+#[test]
+fn a_pane_goes_to_another_session_or_to_one_of_its_own() {
+    let home = Home::new("sessions");
+    let list = home.list();
+    let plain = |name: &str| {
+        let folder = Some("/some/notes".into());
+        let pane = Pane { session: name.into(), automatic: Some(name.into()), folder, ..Pane::default() };
+        list.add(|_| Ok::<_, io::Error>(pane)).unwrap().number
+    };
+    let (one, two) = (plain("a"), plain("notes"));
+    let three = add(&list, "c").number;
+    let folder = Some("/some/notes".into());
+    let new = list.split(beside(one), |_| Pane { folder, ..Pane::default() }).unwrap().unwrap().number;
+    let now = || windows(&list.read_windows().unwrap());
+    let pane = |number: u32| list.read().unwrap().into_iter().find(|pane| pane.number == number).unwrap();
+    let of = |number: u32| (pane(number).session, pane(number).automatic);
+
+    assert!(list.name_window(one, "x").unwrap());
+    list.join(new, beside(two)).unwrap().unwrap();
+    assert_eq!(now(), [vec![one], vec![three], vec![two, new]]);
+    assert_eq!((of(new), pane(new).name.as_str()), (of(two), ""), "as plain as that one");
+    assert_eq!((pane(one).name.as_str(), pane(new).order), ("x", pane(two).order));
+    list.join(new, beside(three)).unwrap().unwrap();
+    assert_eq!(of(new), ("c".into(), None), "somebody asked for this session");
+
+    list.alone(new).unwrap().unwrap();
+    assert_eq!(of(new), ("notes-2".into(), Some("notes-2".into())), "named after its folder");
+    assert_eq!(now(), [[one], [three], [two], [new]]);
+    assert_eq!(list.alone(new).unwrap().unwrap_err(), format!("%{new} is alone in its session"));
+    list.join(new, beside(one)).unwrap().unwrap();
+    assert_eq!(list.read().unwrap().iter().filter(|pane| pane.session == "notes-2").count(), 0, "with none it's gone");
+}
+
+/// A crash, or a file that can't be read, leaves a change of name unfinished. A pane that goes to a session with the old
+/// name isn't one of those that still wait for the new one.
+#[test]
+fn a_pane_that_goes_to_a_session_with_a_name_that_another_had_stays_there() {
+    let home = Home::new("old-name");
+    let list = home.list();
+    let [one, two, unread] = [(); 3].map(|()| add(&list, "b").number);
+    let file = list.folder().join("renaming");
+    fs::write(&file, r#"{"old":"a","new":"b","panes":[1,2,3]}"#).unwrap();
+    fs::write(list.place(unread).file, "{").unwrap();
+    let other = add(&list, "a").number;
+    list.join(one, beside(other)).unwrap().unwrap();
+    assert!(file.exists(), "one of them still waits");
+    let session = |number: u32| list.read().unwrap().into_iter().find(|pane| pane.number == number).unwrap().session;
+    assert_eq!([one, two, other].map(session), ["a", "b", "a"]);
+    list.visit(one).unwrap();
+    assert_eq!([one, two, other].map(session), ["a", "b", "a"], "also after the next change");
 }
 
 /// The servers are ended a moment after the shells, so all files stay, and for that moment all panes are gone.

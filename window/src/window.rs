@@ -456,6 +456,12 @@ impl TerminalWindow {
         beside.map_or(0, |index| index + 1)
     }
 
+    /// The place right after the tab with this id, or the first.
+    pub fn place_after(&self, tab: Option<u64>) -> usize {
+        let Some(tab) = tab else { return 0 };
+        self.tabs.iter().position(|one| one.id == tab).map_or_else(|| self.next(), |index| index + 1)
+    }
+
     pub fn add(&mut self, mut tab: Tab, place: usize) {
         self.let_go();
         tab.listen(&self.list, teller(&self.proxy));
@@ -650,19 +656,25 @@ impl TerminalWindow {
         let shape = self.tabs.get(self.current).map(|tab| tab.group().shown());
         let saved = self.saved();
         let mut stays = true;
+        let names: Vec<_> = self.tabs.iter().map(|tab| tab.session.clone()).collect();
         for tab in &mut self.tabs {
-            let same = tab.follow(listed, |pane| !self.list.is_gone(pane));
+            stays &= tab.follow(listed, |pane| !self.list.is_gone(pane)) || Some(tab.id) != front;
+        }
+        let other = self.end_those_twice(&names);
+        for tab in &mut self.tabs {
             if tab.groups.is_empty()
                 && let Some(other) = back(tab).and_then(|other| Tab::new(&other, &listed.windows()))
             {
                 tab.turn_to(other);
             }
             tab.listen(&self.list, teller(&self.proxy));
-            stays &= same || Some(tab.id) != front;
         }
         let before = self.tabs[..self.current.min(self.tabs.len())].iter().filter(|tab| tab.groups.is_empty()).count();
         self.tabs.retain(|tab| !tab.groups.is_empty());
         self.current = (self.current - before).min(self.tabs.len().saturating_sub(1));
+        if front.is_some_and(|front| self.tabs.iter().all(|tab| tab.id != front)) {
+            self.current = self.tabs.iter().position(|tab| Some(tab.id) == other).unwrap_or(self.current);
+        }
         self.stale |= self.saved() != saved;
         if self.tabs.is_empty() {
             return;
@@ -688,6 +700,25 @@ impl TerminalWindow {
             self.show_new(&before);
             self.follow(); // the notice over the pane may be another one
         }
+        self.follow_carried();
+    }
+
+    /// A command may carry the last pane of a session to another one that has a tab here. Then the first tab has nothing of
+    /// its own any more. `names` are those that the tabs had. Returns the other tab of the one in front.
+    fn end_those_twice(&mut self, names: &[String]) -> Option<u64> {
+        let moved: Vec<_> = self.tabs.iter().zip(names).map(|(tab, name)| tab.session != *name).collect();
+        let mut of_front = None;
+        for index in (0..self.tabs.len()).filter(|index| moved[*index]) {
+            let other = self.tabs.iter().enumerate().find(|(other, tab)| {
+                let was_there = !moved[*other] || *other < index;
+                was_there && *other != index && !tab.groups.is_empty() && tab.session == self.tabs[index].session
+            });
+            if let Some(other) = other.map(|(_, tab)| tab.id) {
+                self.tabs[index].groups.clear();
+                of_front = of_front.or_else(|| (index == self.current).then_some(other));
+            }
+        }
+        of_front
     }
 
     pub fn open_window(&mut self) -> Outcome<()> {
@@ -998,7 +1029,7 @@ impl TerminalWindow {
             Touch::Line(between, share) => self.move_line(between, share),
             Touch::LineStays(between, share) => self.keep_line(between, share),
             Touch::Carry(pane, at) => self.carry(pane, at),
-            Touch::Drop(pane, at) => self.put_pane(pane, at),
+            Touch::Drop(pane, at) => return self.put_pane(pane, at),
             Touch::Search => self.type_in_bar(true),
             Touch::Panel => {
                 self.point_out(None);
@@ -1108,7 +1139,7 @@ impl TerminalWindow {
             if !self.panel.is_typing() && !prefix::is_modifier(&event.logical_key) {
                 self.leave_rows();
             }
-            if event.logical_key == Key::Named(NamedKey::Escape) && self.chrome.give_up() {
+            if event.logical_key == Key::Named(NamedKey::Escape) && self.give_up() {
                 self.spent = Some(event.physical_key);
                 self.catch_up(); // the line goes back too
                 return None;
@@ -1518,9 +1549,7 @@ impl TerminalWindow {
         self.show_panel(); // it takes some of the width
         self.layout = self.layout_of(&self.tab().group().shown());
         self.chrome.surround(self.layout.clone(), self.font_size * scale);
-        if let Some(pane) = self.chrome.carried() {
-            self.carry(pane, self.chrome.at()); // there may be something else under it now
-        }
+        self.follow_carried();
         for (pane, grid) in self.grids() {
             if let Some(view) = self.view_of(pane) {
                 view.fit(grid);
@@ -1702,6 +1731,7 @@ impl TerminalWindow {
             .chain(self.retry)
             .chain(self.turns.filter(|_| !self.hidden))
             .chain(self.answer)
+            .chain(self.chrome.opens_at())
             .chain(self.remark.as_ref().map(|(_, until)| *until))
             .chain(self.glide.due())
             .chain(self.panel.due())

@@ -31,6 +31,10 @@ const FONT_SIZE: f32 = 12.0;
 /// How much of the text's color goes into a tab and into its title: for the one in front, and for the others.
 const FRONT: [f32; 2] = [0.21, 1.0];
 const BEHIND: [f32; 2] = [0.055, 0.88];
+/// One where a terminal that is carried can't go.
+const BARRED: [f32; 2] = [0.03, 0.3];
+/// This near to the space between two tabs, a terminal that is carried goes there.
+const NEAR: f32 = 10.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Wanted {
@@ -73,6 +77,14 @@ impl Look {
     }
 }
 
+/// Where a terminal that is carried is over the tabs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Slot {
+    On(usize),
+    /// Before this one, or after the last.
+    Between(usize),
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Row {
     pub tabs: usize,
@@ -84,6 +96,37 @@ impl Row {
     /// The tab at this place, or the nearest. None below the row, past its end, or without tabs.
     pub fn find(&self, [x, y]: [f64; 2]) -> Option<usize> {
         (y < f64::from(height(self.tabs, self.scale)) && x < f64::from(self.width)).then(|| self.nearest(x))
+    }
+
+    /// What it takes of the window, also with a single tab, while something is carried to it.
+    pub fn depth(&self) -> i32 {
+        whole((TOP + HEIGHT) * self.scale).into()
+    }
+
+    pub fn slot(&self, [x, y]: [f64; 2]) -> Option<Slot> {
+        if !(0.0..self.depth().into()).contains(&y) || !(0.0..self.width.into()).contains(&x) || self.tabs == 0 {
+            return None;
+        }
+        let index = self.nearest(x);
+        let [left, right] = self.edges(index).map(f64::from);
+        let near = f64::from(NEAR * self.scale).min((right - left) / 4.0);
+        Some(match index {
+            _ if x < left + near => Slot::Between(index),
+            _ if x > right - near => Slot::Between(index + 1),
+            _ => Slot::On(index),
+        })
+    }
+
+    /// The line that shows where a new tab would be.
+    pub fn line(&self, index: usize) -> [i32; 4] {
+        let (wide, top) = (i32::from(whole(2.0 * self.scale)), i32::from(whole(TOP * self.scale)));
+        let gap = i32::from(whole(GAP * self.scale));
+        let middle = match index.checked_sub(1) {
+            None => self.edges(0)[0] - gap / 2,
+            Some(before) if index < self.tabs => i32::midpoint(self.edges(before)[1], self.edges(index)[0]),
+            Some(before) => self.edges(before)[1] + gap / 2,
+        };
+        [middle - wide / 2, top, wide, self.depth() - top]
     }
 
     pub fn nearest(&self, x: f64) -> usize {
@@ -106,6 +149,20 @@ impl Row {
 
     /// What to paint for these tabs. The one with the id `front` is lighter.
     pub fn marks(&self, tabs: &[Target], front: u64, look: &mut Look) -> Vec<Mark> {
+        self.marks_by(tabs, |id| if id == front { FRONT } else { BEHIND }, look)
+    }
+
+    /// The same while a terminal is carried, which can't go to those that are `barred`. The one that it's on is lighter.
+    pub fn marks_for(&self, tabs: &[Target], lit: [u64; 2], barred: &[u64], look: &mut Look) -> Vec<Mark> {
+        let shade = |id| match id {
+            id if barred.contains(&id) => BARRED,
+            id if lit.contains(&id) => FRONT,
+            _ => BEHIND,
+        };
+        self.marks_by(tabs, shade, look)
+    }
+
+    fn marks_by(&self, tabs: &[Target], shade: impl Fn(u64) -> [f32; 2], look: &mut Look) -> Vec<Mark> {
         let Look { labels, disc, signs, .. } = look;
         let (top, height) = (whole(TOP * self.scale), whole(HEIGHT * self.scale));
         let padding = f64::from(PADDING * self.scale);
@@ -113,7 +170,7 @@ impl Row {
         let mut marks = vec![];
         let bell = f64::from(BELL * self.scale);
         for (index, target) in tabs.iter().enumerate() {
-            let [tab, letters] = if target.id == front { FRONT } else { BEHIND }.map(tint);
+            let [tab, letters] = shade(target.id).map(tint);
             let [left, right] = self.edges(index);
             let width = (right - left).max(0);
             marks.extend(rounded([left, top.into()], [width, height.into()], disc, tab));
@@ -252,6 +309,21 @@ mod tests {
         assert_eq!(row.find([1920.0, 10.0]), None, "over the panel, which is beside them");
         assert_eq!(row.nearest(-5.0), 0, "the mouse left the window with a button down");
         assert_eq!(row.nearest(9999.0), 2);
+    }
+
+    #[test]
+    fn what_is_carried_goes_to_a_tab_or_between_two_also_with_one() {
+        let (three, one) = (row(3, 1920), row(1, 1920));
+        assert_eq!(three.slot([960.0, 20.0]), Some(Slot::On(1)));
+        assert_eq!(three.slot([0.0, 0.0]), Some(Slot::Between(0)));
+        assert_eq!(three.slot([1919.0, 20.0]), Some(Slot::Between(3)));
+        for index in 0..=3 {
+            let [left, _, wide, _] = three.line(index);
+            assert_eq!(three.slot([f64::from(left + wide / 2), 20.0]), Some(Slot::Between(index)), "under its line");
+        }
+        assert_eq!((three.slot([960.0, 52.0]), three.slot([960.0, -1.0])), (None, None), "below and above it");
+        assert_eq!((one.slot([960.0, 20.0]), one.slot([1915.0, 20.0])), (Some(Slot::On(0)), Some(Slot::Between(1))));
+        assert_eq!(row(0, 1920).slot([960.0, 20.0]), None);
     }
 
     #[test]

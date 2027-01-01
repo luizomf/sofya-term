@@ -27,6 +27,8 @@ use crate::{
 /// What to do with the pane that a machine answers with: one that has just begun, or the last one used there.
 pub(super) enum Then {
     Show(Spot),
+    /// In a new tab of this window, after the one with this id.
+    ShowAfter(WindowId, Option<u64>),
     /// Opens it in a window of its own, asked for in the tab with the pane `from`.
     Open {
         beside: Option<WindowId>,
@@ -95,12 +97,18 @@ impl App {
 
     /// Asks the machine of this pane for a pane to go to. What its user types until then is for that one.
     pub(super) fn ask_there(&mut self, like: u32, order: impl FnOnce(u32) -> Order, then: Then) -> Outcome<()> {
-        let id = self.list.ask(like, order)?;
-        self.waiting.insert(id, Wait { machine: machine_of(like), then, caller: None, asked: Some(self.asked()) });
+        let id = self.ask_to_move(like, order, then)?;
         if let Some(window) = self.windows.iter_mut().find(|window| window.view().pane.number == like) {
             window.expect_window(id);
         }
         Ok(())
+    }
+
+    /// The same about a pane that there is already, so what its user types meanwhile goes to it as always.
+    pub(super) fn ask_to_move(&mut self, pane: u32, order: impl FnOnce(u32) -> Order, then: Then) -> Outcome<u64> {
+        let id = self.list.ask(pane, order)?;
+        self.waiting.insert(id, Wait { machine: machine_of(pane), then, caller: None, asked: Some(self.asked()) });
+        Ok(id)
     }
 
     /// Whether these tabs have to wait for a machine that isn't connected, since nobody knows what became of them. They
@@ -400,6 +408,10 @@ impl App {
             (Then::Leave(slept), _) => self.leave(events, slept),
             (Then::Reopen(closed), _) => self.reopen(events, closed, since).map(drop),
             (Then::Show(spot), Some(pane)) => self.bring(events, pane, spot, arrival),
+            (Then::ShowAfter(..), Some(pane)) if arrival == Arrival::Aside => {
+                self.bring(events, pane, Spot { from: None, new_tab: true }, arrival)
+            }
+            (Then::ShowAfter(window, after), Some(pane)) => self.show_after(events, window, pane, after),
             // A new window would open over the one where they type.
             (Then::Open { from, .. }, Some(pane)) if arrival == Arrival::Aside => {
                 self.bring(events, pane, Spot { from: Some(from), new_tab: true }, arrival)

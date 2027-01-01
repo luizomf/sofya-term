@@ -1,7 +1,11 @@
 //! What surrounds the terminal: the title bar, the row of tabs, the row with the panes of a session, and the handle
 //! that moves a window without a bar.
 
-use std::{mem, sync::Arc, time::Instant};
+use std::{
+    mem,
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 use sofya_wire::{Colors, Progress, Rgb, Scrolled, State};
 use winit::{
@@ -18,7 +22,7 @@ use crate::{
     line,
     painter::Mark,
     panel::changes_in,
-    row::{self, Look, Row, Wanted, rounded, tint},
+    row::{self, Look, Row, Slot, Wanted, rounded, tint},
     search::{self, Shown},
     settings, signs,
     still::{Rows, Still, Target},
@@ -52,6 +56,8 @@ const STEP_DOWN: f32 = 18.0;
 const LINES: usize = 6;
 /// How much of the text's color there is where a terminal that is carried would land.
 const ZONE: f32 = 0.1;
+/// A tab opens when something has been carried over it for this long.
+const OPENS: Duration = Duration::from_millis(500);
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Touch {
@@ -111,8 +117,16 @@ enum Dragged {
     Pane(u32),
 }
 
-/// Where a terminal that is carried would land, in pixels, and whether the one that is there comes to its place.
-pub type Zone = ([i32; 4], bool);
+/// Where a terminal that is carried would land.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Landing {
+    /// There, in pixels. True if the one that is there comes to its place.
+    In([i32; 4], bool),
+    /// In the tab with this id.
+    Tab(u64),
+    /// In a tab of its own, before the one that has this place now.
+    Between(usize),
+}
 
 /// What is over a terminal.
 #[derive(Debug, Default)]
@@ -170,7 +184,11 @@ pub struct Chrome {
     /// Where a button went down on the handle, over a tab. It may still become a click on the tab.
     pressed: Option<LogicalPosition<f64>>,
     dragged: Option<Dragged>,
-    zone: Option<Zone>,
+    landing: Option<Landing>,
+    /// The tabs where that one can't go.
+    barred: Vec<u64>,
+    /// The tab that opens soon, since something is carried over it, and when.
+    opens: Option<(u64, Instant)>,
     /// The button that went down, and the terminal that it's of. It counts if it's still under the mouse when it's up.
     held: Option<(u32, Button)>,
     /// How many buttons went down on the terminal. It has the mouse until all are up.
@@ -217,7 +235,9 @@ impl Chrome {
             inside: false,
             pressed: None,
             dragged: None,
-            zone: None,
+            landing: None,
+            barred: vec![],
+            opens: None,
             held: None,
             lent: 0,
         }
@@ -306,12 +326,6 @@ impl Chrome {
         {
             self.dragged = None; // one of them ended
         }
-        if let Some(carried) = self.carried() {
-            let is_there = self.layout.places().any(|place| place.pane == carried);
-            if !is_there || !self.has_several() {
-                self.put_down();
-            }
-        }
         if matches!(self.under, Under::Header(..) | Under::Line(_)) && self.dragged.is_none() {
             self.unsure = true;
             self.held = None;
@@ -333,11 +347,22 @@ impl Chrome {
         if let Some(Dragged::Line(between, Some(share))) = self.dragged { Some((between, share)) } else { None }
     }
 
-    /// Takes where that one would land.
-    pub fn show_zone(&mut self, zone: Option<Zone>) {
-        self.zone = zone;
+    /// Takes where that one would land, the tabs where it can't, and the one under it that opens if the mouse stays.
+    pub fn show_landing(&mut self, landing: Option<Landing>, barred: Vec<u64>, opens: Option<u64>) {
+        (self.landing, self.barred) = (landing, barred);
+        let before = self.opens.filter(|(tab, _)| Some(*tab) == opens);
+        self.opens = before.or_else(|| Some((opens?, Instant::now() + OPENS)));
         self.drawn = None;
         self.window.request_redraw();
+    }
+
+    pub fn opens_at(&self) -> Option<Instant> {
+        self.opens.map(|(_, when)| when)
+    }
+
+    /// The tab that it's time to open. It's told once.
+    pub fn opened(&mut self, now: Instant) -> Option<u64> {
+        self.opens.take_if(|(_, when)| *when <= now).map(|(tab, _)| tab)
     }
 
     /// Ends what the mouse does with a terminal or a line, as its user gives up. False if it does none of that.
@@ -350,7 +375,7 @@ impl Chrome {
     }
 
     fn put_down(&mut self) {
-        (self.dragged, self.zone, self.drawn) = (None, None, None);
+        (self.dragged, self.landing, self.opens, self.drawn) = (None, None, None, None);
         self.window.set_cursor(cursor(self.under));
         self.approach(self.inside.then_some(self.mouse));
         self.window.request_redraw();
@@ -443,7 +468,7 @@ impl Chrome {
     /// What is behind a terminal whose background isn't that of the window.
     /// Above that, and still behind the letters, is where a terminal that is carried would land.
     pub fn behind(&mut self, place: &Place, color: Option<Rgb>) -> Vec<Mark> {
-        let zone = self.zone.map(|(zone, _)| zone);
+        let zone = if let Some(Landing::In(zone, _)) = self.landing { Some(zone) } else { None };
         let is_first = place.pane == self.layout.front().pane;
         let look = self.block_look();
         let mut marks = place.block.zip(color).map_or_default(|(area, color)| look.fill(area, color));
@@ -905,13 +930,51 @@ impl Chrome {
             return vec![];
         }
         let (at, scale) = (self.at(), self.scale());
-        let mut marks = self.zone.map_or_default(|(zone, _)| self.block_look().border(zone, block::edge(true)));
-        let swaps = self.zone.is_some_and(|(_, swaps)| swaps);
+        let to = match self.landing {
+            Some(Landing::In(_, true)) => "\u{2192} swap places".into(),
+            Some(Landing::Tab(id)) => {
+                let tab = self.rows.shown().tabs.iter().find(|tab| tab.id == id);
+                tab.map_or_default(|tab| format!("\u{2192} {}", tab.text))
+            }
+            Some(Landing::Between(_)) => "\u{2192} new tab".into(),
+            _ => String::new(),
+        };
+        let mut marks = vec![];
+        if let Some(Landing::In(zone, _)) = self.landing {
+            marks.extend(self.block_look().border(zone, block::edge(true)));
+        }
+        marks.extend(self.tabs_marks());
         let room = [self.width(), self.window.inner_size().height];
         let look = self.header_look.take().filter(|look| look.scale.total_cmp(&scale).is_eq());
         let look = self.header_look.insert(look.unwrap_or_else(|| header::Look::new(scale)));
-        marks.extend(look.carried(at, room, &self.header, swaps));
+        marks.extend(look.carried(at, room, &self.header, &to));
         marks
+    }
+
+    /// The tabs while something is carried, which also come over a window that shows none.
+    fn tabs_marks(&mut self) -> Vec<Mark> {
+        let (row, scale) = (self.carried_row(), self.scale());
+        let look = self.look.take().filter(|look| look.scale.total_cmp(&scale).is_eq());
+        let look = self.look.insert(look.unwrap_or_else(|| Look::new(scale)));
+        let Rows { tabs, tab, .. } = self.rows.shown();
+        let on = if let Some(Landing::Tab(id)) = self.landing { id } else { *tab };
+        let wide = i32::try_from(row.width).unwrap_or(i32::MAX);
+        let mut marks = vec![block::solid([0, 0, wide, row.depth()], settings::now().theme.colors.background)];
+        marks.extend(row.marks_for(tabs, [*tab, on], &self.barred, look));
+        if let Some(Landing::Between(index)) = self.landing {
+            marks.push(block::solid(row.line(index), tint(1.0)));
+        }
+        marks
+    }
+
+    fn carried_row(&self) -> Row {
+        Row { tabs: self.rows.shown().tabs.len(), ..self.row() }
+    }
+
+    /// Where what is carried is over the tabs, and the ids of these. The first number is how much of the top they take.
+    pub fn slot(&self) -> (i32, Option<Slot>, Vec<u64>) {
+        let row = self.carried_row();
+        (row.depth(), row.slot(self.at()), self.rows.shown().tabs.iter().map(|tab| tab.id).collect())
     }
 
     /// The header under the mouse.

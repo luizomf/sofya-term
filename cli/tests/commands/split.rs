@@ -232,8 +232,29 @@ fn a_shell_leaves_its_window_and_goes_beside_another() {
     let (code, why) = home.run(&["break-pane", "-d", "-s", "notes:1"]).unwrap_err();
     assert!(code == 1 && why.contains("alone in its window"), "{why}");
     home.run(&["new-session", "-d", "-s", "other", "cat"]).unwrap();
-    let (code, why) = home.run(&["join-pane", "-d", "-s", "other", "-t", &one]).unwrap_err();
-    assert!(code == 1 && why.contains("in the session other"), "{why}");
+}
+
+/// A tab is a session, so that is how a shell goes to another tab.
+#[test]
+fn a_shell_goes_beside_one_of_another_session_and_a_session_with_none_left_is_gone() {
+    let (home, [one, two, three]) = three("split-sessions");
+    home.run(&["new-session", "-d", "-s", "other", "cat"]).unwrap();
+    home.run(&["rename-window", "-t", "other", "there"]).unwrap();
+    let pane = |number: &str| home.panes().into_iter().find(|pane| format!("%{}", pane.number) == number).unwrap();
+    home.list.change(|panes| panes.iter_mut().for_each(|pane| pane.kept = false)).unwrap();
+    home.run(&["join-pane", "-d", "-h", "-s", &one, "-t", "other"]).unwrap();
+    let last = home.panes().iter().map(|pane| pane.number).max().unwrap();
+    assert_eq!(drawn(&home, &one), format!("(%{last} 0.50| {one})"));
+    assert_eq!(drawn(&home, &two), format!("({two} 0.50- {three})"), "the others stay together");
+    let moved = pane(&one);
+    assert_eq!((moved.session.as_str(), moved.name.as_str()), ("other", "there"), "with the name of its window");
+    assert!(moved.kept && !pane(&two).kept, "a command took it there, so closing a tab ends it in none");
+    assert_eq!(home.run(&["display", "-p", "-t", &one, "#{session_windows}"]), Ok("1".into()));
+
+    for number in [&one, &format!("%{last}")] {
+        home.run(&["join-pane", "-d", "-s", number, "-t", "notes:1"]).unwrap();
+    }
+    assert_eq!(home.run(&["list-sessions", "-F", "#S"]), Ok("notes".into()));
 }
 
 #[test]

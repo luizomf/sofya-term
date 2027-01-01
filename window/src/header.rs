@@ -39,7 +39,6 @@ const PADDING: f32 = 12.0;
 /// How much of the text's color that has behind the words, and in its border.
 const PLATE: f32 = 0.11;
 const EDGE: f32 = 0.24;
-const SWAPS: &str = "\u{2192} swap places";
 /// How much of the text's color the less important words have, and the buttons.
 const DIM: f32 = 0.62;
 
@@ -188,13 +187,12 @@ impl Look {
         marks
     }
 
-    /// What goes with the mouse in the place of a terminal that it carries, in a window with this much room.
-    pub fn carried(&mut self, mouse: [f64; 2], room: [u32; 2], said: &Said, swaps: bool) -> Vec<Mark> {
+    /// What goes with the mouse in the place of a terminal that it carries, and where `to`, in a window with this much room.
+    pub fn carried(&mut self, mouse: [f64; 2], room: [u32; 2], said: &Said, to: &str) -> Vec<Mark> {
         let long = |length: f32| i32::from(whole(length * self.scale));
         let [padding, high, line] = [PADDING, HEIGHT, BORDER].map(long);
-        let after = if swaps { SWAPS } else { "" };
         let name = self.name.width(&said.name).ceil();
-        let more = if swaps { self.words.width(after).ceil() + f64::from(long(BETWEEN)) } else { 0.0 };
+        let more = if to.is_empty() { 0.0 } else { self.words.width(to).ceil() + f64::from(long(BETWEEN)) };
         #[expect(clippy::cast_possible_truncation, reason = "a few words are no wider than a screen")]
         let wide = (name + more) as i32 + 2 * padding + long(PICTURE) + long(AFTER_PICTURE);
         let corner = |axis: usize, size: i32| {
@@ -211,9 +209,9 @@ impl Look {
         let from = f64::from(left + padding + long(PICTURE) + long(AFTER_PICTURE));
         let end = f64::from(left + wide);
         marks.extend(self.name.start(&said.name, [from, end], self.name.baseline(top, high), tint(1.0)));
-        if swaps {
+        if !to.is_empty() {
             let from = from + name + f64::from(long(BETWEEN));
-            marks.extend(self.words.start(after, [from, end], self.words.baseline(top, high), tint(DIM)));
+            marks.extend(self.words.start(to, [from, end], self.words.baseline(top, high), tint(DIM)));
         }
         marks
     }

@@ -94,6 +94,8 @@ pub struct Tab {
     pub through: Vec<u32>,
     /// Panes that it no longer goes through, which are to end.
     pub over: Vec<u32>,
+    /// Panes that somebody took from here to another session, so they aren't to end with this tab.
+    pub carried: Vec<u32>,
 }
 
 impl Tab {
@@ -121,6 +123,7 @@ impl Tab {
             beside: behind.clone(),
             through: through.clone(),
             over: vec![],
+            carried: vec![],
         })
     }
 
@@ -131,10 +134,11 @@ impl Tab {
         let shell = own.as_ref().filter(|own| own.plain).map(|own| own.pane).or(self.shell);
         let beside = if self.is_plain() { self.others() } else { mem::take(&mut self.beside) };
         let (through, over) = (mem::take(&mut self.through), mem::take(&mut self.over));
+        let carried = mem::take(&mut self.carried);
         let shell = shell.filter(|_| !other.is_plain());
         let is_left = shell.is_some() || own.as_ref().is_some_and(|own| own.plain);
         let beside = if is_left { beside } else { vec![] };
-        *self = Self { id: self.id, before: own, shell, beside, through, over, ..other };
+        *self = Self { id: self.id, before: own, shell, beside, through, over, carried, ..other };
         self.shorten();
     }
 
@@ -278,12 +282,7 @@ impl Tab {
     /// don't know who types here.
     pub fn follow(&mut self, listed: &Listed, is_there: impl Fn(u32) -> bool) -> bool {
         let front = self.shown();
-        // The session may have been renamed, and only its panes tell the new name.
-        let known = |view: &View| listed.pane(view.pane.number);
-        let named = self.groups.get(self.front).map(Group::view).and_then(known);
-        if let Some(pane) = named.or_else(|| self.views().find_map(known)) {
-            self.session.clone_from(&pane.session);
-        }
+        self.follow_name(listed);
         let beside: Vec<_> = self
             .groups
             .get(self.front)
@@ -310,11 +309,28 @@ impl Tab {
             Group::new(window, &mut take, front.map(|(pane, _)| *pane), front.is_some_and(|(_, zoomed)| *zoomed))
         });
         self.groups = groups.collect();
+        let here: Vec<_> = self.views().map(|view| view.pane.number).collect();
+        self.carried.retain(|pane| !here.contains(pane)); // it may be back
         let stays = front.is_some_and(|front| self.turn_to_pane(front));
         if !stays {
             self.front = self.next(&beside);
         }
         stays
+    }
+
+    /// Its session may have been renamed, and only its panes tell the new name. While any is where it was, the others were
+    /// carried away. The name alone wouldn't tell, since another session may have the old one by now.
+    fn follow_name(&mut self, listed: &Listed) {
+        let front = self.shown();
+        let mut own: Vec<_> = self.views().filter_map(|view| listed.pane(view.pane.number)).collect();
+        own.sort_by_key(|pane| Some(pane.number) != front);
+        let stays = own.iter().any(|pane| pane.session == self.session);
+        let count = |name: &str| own.iter().filter(|pane| pane.session == name).count();
+        // Of those with as many, the last in this order, which is the one in front.
+        let most = own.iter().rev().max_by_key(|pane| count(&pane.session)).filter(|_| !stays);
+        let session = most.map_or_else(|| self.session.clone(), |pane| pane.session.clone());
+        self.carried.extend(own.iter().filter(|pane| pane.session != session).map(|pane| pane.number));
+        self.session = session;
     }
 
     /// Which window to show when the pane in front ended: the one where that was, with those that were `beside` it. If
@@ -488,6 +504,29 @@ mod tests {
         assert_eq!((numbers(&tab), tab.place()), (vec![1, 2, 3], 1));
         assert!(tab.follow(&Listed::default(), |_| true));
         assert_eq!((numbers(&tab), tab.session.as_str()), (vec![1, 2, 3], "a"));
+    }
+
+    /// Somebody may carry any of its panes to another session, and rename this one, before the app looks again.
+    #[test]
+    fn a_tab_stays_with_its_panes_when_some_go_to_another_session() {
+        let panes = [pane(1, "a", 3), pane(2, "a", 1), pane(3, "a", 2), pane(9, "b", 1)];
+        let go = |names: [&str; 4]| {
+            let mut tab = tab(&panes, 1);
+            let now: Vec<_> = (1..).zip(names).map(|(number, name)| pane(number, name, 0)).collect();
+            let stays = tab.follow(&listed(&now), |_| false);
+            (tab.session.clone(), numbers(&tab), tab.carried.clone(), stays)
+        };
+        let to = |name: &str, panes: &[u32], carried: &[u32], stays| (name.into(), panes.into(), carried.into(), stays);
+        assert_eq!(go(["b", "a", "a", "b"]), to("a", &[2, 3], &[1], false), "the one in front");
+        assert_eq!(go(["a", "b", "a", "b"]), to("a", &[1, 3], &[2], true));
+        assert_eq!(go(["b", "c", "c", "b"]), to("c", &[2, 3], &[1], false), "and the others got a new name");
+        assert_eq!(go(["c", "c", "c", "a"]), to("c", &[1, 2, 3], &[], true), "another has the old one");
+        assert_eq!(go(["b", "c", "d", "b"]), to("b", &[1, 4], &[2, 3], true), "all went, each to another");
+
+        let mut tab = tab(&panes, 1);
+        tab.follow(&listed(&[pane(1, "b", 0), pane(2, "a", 0)]), |_| false);
+        tab.follow(&listed(&[pane(1, "a", 0), pane(2, "a", 0)]), |_| false);
+        assert_eq!((numbers(&tab), tab.carried.len()), (vec![1, 2], 0), "it's back");
     }
 
     const SPLIT: &str = r#"{"windows": [{"shape": {"across": 0.5, "first": 1, "second": 3}}]}"#;

@@ -326,3 +326,125 @@ fn a_shell_goes_by_its_header_to_where_it_is_let_go_and_nowhere_if_its_user_give
     thread::sleep(Duration::from_millis(200));
     until_drawn(&app.list, "and the others stay", &["(3 - 2)", "1"]);
 }
+
+/// A tab is a session, so each of these takes the shell to another one. With two tabs, each has half of the row.
+#[test]
+fn a_shell_goes_to_another_tab_or_to_one_of_its_own() {
+    let mut app = App::with_two("to-a-tab");
+    app.press("17 t", "command");
+    app.until_in("another tab", 4);
+    app.until_the_shell_answers();
+    let own = app.tabs()[1].clone();
+    app.say("click 240 15");
+    app.until_in("the first again", 2);
+
+    app.lift([700, 40], [720, 15]);
+    app.press("53 \u{1b}", "");
+    app.say("release 720 15");
+    thread::sleep(Duration::from_millis(200)); // for what must not come
+    until_drawn(&app.list, "its user gave up", &["(2 | 3)", "1", "4"]);
+    app.carry([700, 40], [720, 15]);
+    until_drawn(&app.list, "at the right there", &["2", "1", "(4 | 3)"]);
+    app.until("with the keyboard", &["garden", &own], 3);
+
+    app.lift([700, 40], [240, 15]);
+    app.until_in("after a while that tab opens", 2);
+    app.press("53 \u{1b}", "");
+    app.until_in("and its user thinks again", 3);
+    app.say("release 240 15");
+    app.lift([700, 40], [240, 15]);
+    app.until_in("it opens", 2);
+    app.say("drag 480 560");
+    app.say("release 480 560");
+    until_drawn(&app.list, "below the one that is alone", &["(2 - 3)", "1", "4"]);
+    app.until("and there is the keyboard", &["garden", &own], 3);
+
+    app.carry([700, 332], [480, 15]);
+    app.until_tabs("a tab between the two", &["garden", &format!("{own}-2"), &own]);
+    app.until_in("with it", 3);
+    until_drawn(&app.list, "all alone", &["2", "1", "4", "3"]);
+}
+
+/// Only a command can take the last one of a session.
+#[test]
+fn a_tab_whose_session_was_emptied_goes_back_to_its_terminal_or_goes() {
+    let mut app = App::with_two("emptied");
+    app.press("17 t", "command");
+    app.until_in("another tab", 4);
+    app.until_the_shell_answers();
+    app.run(&["join-pane", "-d", "-h", "-s", "%4", "-t", "%3"]);
+    until_drawn(&app.list, "all in one", &["(2 | (3 | 4))", "1"]);
+    app.until_tabs("one tab for it", &["garden"]);
+    app.until_awake("and nothing ended", &[1, 2, 3, 4]);
+
+    app.press("17 t", "command");
+    app.until_in("another again", 5);
+    app.until_the_shell_answers();
+    app.say("click 240 15");
+    until("the first", || app.shown() != Some(5), || format!("{:?}", app.shown()));
+    for pane in ["%2", "%3", "%4"] {
+        app.run(&["join-pane", "-d", "-h", "-f", "-s", pane, "-t", "%5"]);
+    }
+    until("all there", || drawn(&app.list).len() == 2, || format!("{:?}", drawn(&app.list)));
+    app.until_in("the terminal where somebody typed the way here", 1);
+    assert_eq!(app.tabs().len(), 2);
+    app.until_awake("and nothing ended", &[1, 2, 3, 4, 5]);
+}
+
+/// Its program runs there, so that is where it stays.
+#[test]
+fn a_shell_of_another_machine_goes_to_the_tabs_of_that_one_alone() {
+    let (mut app, machines) = App::with_machines("carried-there", &["box"]);
+    let there = &machines[0];
+    let here = sofya_panes::name_after(Some(&app.folder));
+    app.until("it opens", &[&here], 1);
+    app.until_the_shell_answers();
+    app.type_in("--host box");
+    app.until_tabs("a tab there", &[&here, &App::there(1, "home")]);
+    app.place();
+    app.press(SPLIT.0, SPLIT.1);
+    app.until_panes("with the keyboard", &[1, far(1, 2)]);
+    app.place();
+
+    app.carry([700, 40], [240, 15]);
+    thread::sleep(Duration::from_millis(300)); // for what must not come
+    until_drawn(&there.list, "the other tab is of this machine", &["(1 | 2)"]);
+    app.carry([700, 40], [955, 15]);
+    until_drawn(&there.list, "a session of its own", &["1", "2"]);
+    app.until_tabs("in a tab at the end", &[&here, &App::there(1, "home"), &App::there(1, "home-2")]);
+    app.until_panes("with the keyboard", &[1, far(1, 1), far(1, 2)]);
+    app.until_in("which is in front", far(1, 2));
+    assert_eq!(app.place(), there.home());
+
+    app.say("click 480 15");
+    app.until_in("the one before", far(1, 1));
+    app.place();
+    app.press(SPLIT.0, SPLIT.1);
+    until_drawn(&there.list, "another", &["(1 | 3)", "2"]);
+    app.until_in("with the keyboard", far(1, 3));
+    app.place();
+    app.carry([700, 40], [800, 15]);
+    until_drawn(&there.list, "to the other tab there", &["1", "(2 | 3)"]);
+    app.until_in("and the keyboard with it", far(1, 3));
+    assert_eq!(app.place(), there.home());
+}
+
+/// The mouse has nothing in its hand any more, and what it lets go is nothing.
+#[test]
+fn a_shell_that_ends_on_its_way_to_another_tab_leaves_all_as_it_is() {
+    let mut app = App::with_two("ends-carried");
+    app.press("17 t", "command");
+    app.until_in("another tab", 4);
+    app.until_the_shell_answers();
+    app.say("click 240 15");
+    app.until_in("the first again", 2);
+    app.lift([700, 40], [720, 15]);
+    app.until_in("the other opens", 4);
+    app.run(&["kill-pane", "-t", "%3"]);
+    until_drawn(&app.list, "it ended", &["2", "1", "4"]);
+    app.say("drag 700 300");
+    app.say("release 700 300");
+    thread::sleep(Duration::from_millis(300)); // for what must not come
+    until_drawn(&app.list, "nothing else moved", &["2", "1", "4"]);
+    app.until_awake("and these run", &[1, 2, 4]);
+}

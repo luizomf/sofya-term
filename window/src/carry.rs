@@ -13,7 +13,7 @@ const NEAR: f64 = 22.0;
 /// How far from the middle of another it still takes the place of that one, as a part of its width and its height.
 const MIDDLE: f64 = 1.0 / 6.0;
 /// As much room as it leaves to what it goes beside.
-const HALF: f64 = 0.5;
+pub const HALF: f64 = 0.5;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Target {
@@ -32,14 +32,17 @@ impl Target {
     }
 }
 
-/// Where `pane` would go from here. None over itself, and out of the window.
-pub fn find(layout: &Layout, pane: u32, at: [f64; 2], scale: f64) -> Option<Target> {
-    let blocks: Vec<_> = layout.places().filter_map(|place| Some((place, edges(place)?))).collect();
+/// Where `pane` would go from here. None over itself, and out of the window. It may come from another tab. `roof` is how
+/// much at the top is of the tabs.
+pub fn find(layout: &Layout, pane: u32, at: [f64; 2], roof: f64, scale: f64) -> Option<Target> {
+    let blocks: Vec<_> = layout.places().map(|place| (place, edges(place))).collect();
+    let is_here = blocks.iter().any(|(place, _)| place.pane == pane);
     let other = blocks.iter().map(|(place, _)| place.pane).find(|other| *other != pane)?;
-    let all = blocks
+    let mut all = blocks
         .iter()
         .map(|(_, edges)| *edges)
         .reduce(|one, next| [one[0].min(next[0]), one[1].min(next[1]), one[2].max(next[2]), one[3].max(next[3])])?;
+    all[1] = all[1].max(roof);
     let (side, far) = nearest(all, at, [1.0; 2]);
     if far < -f64::from(GAP) * scale {
         return None;
@@ -47,14 +50,14 @@ pub fn find(layout: &Layout, pane: u32, at: [f64; 2], scale: f64) -> Option<Targ
     if far < NEAR * scale {
         return Some(Target::Beside(Spot { of: other, whole: true, side, share: HALF }));
     }
-    let is_here = |edges: [f64; 4]| nearest(edges, at, [1.0; 2]).1 >= 0.0;
-    let (place, edges) = blocks.into_iter().find(|(_, edges)| is_here(*edges))?;
+    let is_in = |edges: [f64; 4]| nearest(edges, at, [1.0; 2]).1 >= 0.0;
+    let (place, edges) = blocks.into_iter().find(|(_, edges)| is_in(*edges))?;
     if place.pane == pane {
         return None;
     }
     // In parts of its width and its height, or a wide one would have almost no left and right.
     let (side, far) = nearest(edges, at, [edges[2] - edges[0], edges[3] - edges[1]]);
-    Some(if far > 0.5 - MIDDLE {
+    Some(if far > 0.5 - MIDDLE && is_here {
         Target::Swap(place.pane)
     } else {
         Target::Beside(Spot { of: place.pane, whole: false, side, share: HALF })
@@ -62,9 +65,9 @@ pub fn find(layout: &Layout, pane: u32, at: [f64; 2], scale: f64) -> Option<Targ
 }
 
 /// The left, the top, the right and the bottom.
-fn edges(place: &Place) -> Option<[f64; 4]> {
-    let [left, top, width, height] = place.block?.map(f64::from);
-    Some([left, top, left + width, top + height])
+fn edges(place: &Place) -> [f64; 4] {
+    let [left, top, width, height] = place.block.unwrap_or(place.inside).map(f64::from);
+    [left, top, left + width, top + height]
 }
 
 /// The nearest of these edges, and how far in from it this is. Below zero it's outside.
@@ -107,7 +110,7 @@ mod tests {
     }
 
     fn found(pane: u32, at: [f64; 2]) -> Option<Target> {
-        find(&layout(&shape()), pane, at.map(|at| at * 2.0), 2.0)
+        find(&layout(&shape()), pane, at.map(|at| at * 2.0), 0.0, 2.0)
     }
 
     const fn beside(of: u32, whole: bool, side: Side) -> Target {
@@ -129,7 +132,20 @@ mod tests {
         assert_eq!(found(3, [720.0, 480.0]), None, "over itself");
         assert_eq!(found(3, [-40.0, 320.0]), None, "out of the window");
         let alone = Shape::One(1);
-        assert_eq!(find(&layout(&alone), 1, [900.0, 600.0], 2.0), None);
+        assert_eq!(find(&layout(&alone), 1, [900.0, 600.0], 0.0, 2.0), None);
+    }
+
+    #[test]
+    fn one_from_another_tab_goes_to_a_side_and_the_tabs_are_above_all() {
+        let here = |shape: &Shape, at: [f64; 2], roof| find(&layout(shape), 9, at, roof, 2.0);
+        assert_eq!(
+            here(&shape(), [480.0, 700.0], 0.0),
+            Some(beside(1, false, Side::Down)),
+            "no place of its own to give"
+        );
+        assert_eq!(here(&Shape::One(1), [1500.0, 640.0], 0.0), Some(beside(1, false, Side::Right)), "beside one alone");
+        assert_eq!(here(&shape(), [480.0, 90.0], 52.0), Some(beside(1, true, Side::Up)));
+        assert_eq!(here(&shape(), [480.0, 90.0], 0.0), Some(beside(1, false, Side::Up)), "with no tabs");
     }
 
     /// Whatever it's over, it lands under the mouse or near it, and all are there once.
@@ -138,7 +154,7 @@ mod tests {
         for pane in 1..=3 {
             for x in (0..1920).step_by(37) {
                 for y in (0..1280).step_by(29) {
-                    let Some(target) = find(&layout(&shape()), pane, [x, y].map(f64::from), 2.0) else { continue };
+                    let Some(target) = find(&layout(&shape()), pane, [x, y].map(f64::from), 0.0, 2.0) else { continue };
                     let Some(after) = target.apply(&shape(), pane) else { continue };
                     let mut panes = after.panes();
                     panes.sort_unstable();

@@ -10,12 +10,14 @@ use super::{TerminalWindow, scale, teller};
 use crate::{
     app::Wish,
     calls::Told,
-    carry::{self, Target},
+    carry::{self, HALF, Target},
+    chrome::Landing,
     far::machine_of,
     header::{self, Button},
     layout::{Given, Layout},
     panel::{name_of, readable},
-    tab::AppEvent,
+    row::Slot,
+    tab::{AppEvent, Tab},
     view::{SILENCE, View},
 };
 
@@ -190,10 +192,7 @@ impl TerminalWindow {
 
     /// Whether another one at this place would leave room for both.
     pub fn has_room(&self, spot: Spot) -> bool {
-        const NEW: u32 = 0; // no pane has this number
-        let shape = self.tab().group().shape().with(NEW, spot);
-        let layout = shape.map(|shape| Layout::new(&Given { is_split: true, ..self.given(&shape) }));
-        layout.is_some_and(|layout| layout.has_room([NEW, spot.of]))
+        self.has_room_in(self.current, spot)
     }
 
     /// Gives all the room to the pane in front, or back to the others of its window.
@@ -269,11 +268,16 @@ impl TerminalWindow {
         self.catch_up();
     }
 
-    /// Where this pane would go from here, and how the window would be then. None if there's no room for it there.
+    /// Where this pane would go from here in the tab in front, and how that would be then. None if there's no room for it
+    /// there.
     fn target(&self, pane: u32, at: [f64; 2]) -> Option<(Target, Layout)> {
-        let target = carry::find(&self.layout, pane, at, self.window.scale_factor())?;
+        if is_barred(self.tab(), pane) {
+            return None;
+        }
+        let roof = f64::from(self.chrome.slot().0);
+        let target = carry::find(&self.layout, pane, at, roof, self.window.scale_factor())?;
         let shape = target.apply(self.tab().group().shape(), pane)?;
-        let layout = self.layout_of(&shape);
+        let layout = Layout::new(&Given { is_split: true, ..self.given(&shape) });
         let has_room = match target {
             Target::Beside(spot) => layout.has_room([pane, spot.of]),
             Target::Swap(_) => true,
@@ -281,26 +285,95 @@ impl TerminalWindow {
         has_room.then_some((target, layout))
     }
 
+    /// The tab under the mouse that isn't its own, and where it would be there: at the right of all.
+    fn tab_for(&self, pane: u32) -> Option<(usize, Spot)> {
+        let (_, Some(Slot::On(index)), ids) = self.chrome.slot() else { return None };
+        let index = self.tabs.iter().position(|tab| ids.get(index) == Some(&tab.id))?;
+        let tab = &self.tabs[index];
+        let spot = Spot { of: tab.group().front(), whole: true, side: Side::Right, share: HALF };
+        (!tab.has(pane) && !is_barred(tab, pane)).then_some((index, spot))
+    }
+
+    /// Whether the window in front of that tab has room for one more there.
+    fn has_room_in(&self, tab: usize, spot: Spot) -> bool {
+        const NEW: u32 = 0; // no pane has this number
+        let shape = self.tabs[tab].group().shape().with(NEW, spot);
+        let layout = shape.map(|shape| Layout::new(&Given { is_split: true, front: spot.of, ..self.given(&shape) }));
+        layout.is_some_and(|layout| layout.has_room([NEW, spot.of]))
+    }
+
     /// Shows where a pane that goes with the mouse would land.
     pub(super) fn carry(&mut self, pane: u32, at: [f64; 2]) {
         self.point_out(None);
-        let found = self.target(pane, at);
-        let zone =
-            found.and_then(|(target, after)| Some((after.place(pane).block?, matches!(target, Target::Swap(_)))));
-        self.chrome.show_zone(zone);
+        let tab = self.tab_for(pane);
+        let landing = match self.chrome.slot() {
+            (_, Some(Slot::Between(index)), _) => Some(Landing::Between(index)),
+            (_, Some(Slot::On(_)), _) => {
+                tab.filter(|(tab, spot)| self.has_room_in(*tab, *spot)).map(|(tab, _)| Landing::Tab(self.tabs[tab].id))
+            }
+            _ => self.target(pane, at).and_then(|(target, after)| {
+                Some(Landing::In(after.place(pane).block?, matches!(target, Target::Swap(_))))
+            }),
+        };
+        let opens = tab.map(|(tab, _)| tab).filter(|tab| *tab != self.current).map(|tab| self.tabs[tab].id);
+        let barred = self.tabs.iter().filter(|tab| is_barred(tab, pane)).map(|tab| tab.id).collect();
+        self.chrome.show_landing(landing, barred, opens);
     }
 
-    /// Puts it there, if that is a place for it.
-    pub(super) fn put_pane(&mut self, pane: u32, at: [f64; 2]) {
-        let moved = match self.target(pane, at) {
-            Some((Target::Beside(spot), _)) => self.list.join(pane, spot),
-            Some((Target::Swap(other), _)) => self.list.exchange(pane, other),
-            None => return,
+    /// Shows the tab where the mouse has been for a while with a pane in its hand, to choose a place in there.
+    pub fn open_under_carried(&mut self) {
+        let opened = self.chrome.opened(Instant::now());
+        if let Some(index) = self.tabs.iter().position(|tab| Some(tab.id) == opened) {
+            self.show(index);
+        }
+    }
+
+    /// What is under a pane that is carried may be something else now, or that one may have ended.
+    pub(super) fn follow_carried(&mut self) {
+        let Some(pane) = self.chrome.carried() else { return };
+        if self.tabs.iter().any(|tab| tab.has(pane)) {
+            self.carry(pane, self.chrome.at());
+        } else {
+            self.give_up();
+        }
+    }
+
+    /// Ends what the mouse does with a pane or a line, and goes back to the tab where that began. False if it does none of
+    /// that.
+    pub(super) fn give_up(&mut self) -> bool {
+        let carried = self.chrome.carried();
+        if !self.chrome.give_up() {
+            return false;
+        }
+        if let Some(index) = carried.and_then(|pane| self.tabs.iter().position(|tab| tab.has(pane))) {
+            self.show(index);
+        }
+        true
+    }
+
+    /// Puts it there, if that is a place for it. What goes to another tab is for the app to do.
+    pub(super) fn put_pane(&mut self, pane: u32, at: [f64; 2]) -> Option<Wish> {
+        if let (_, Some(slot), ids) = self.chrome.slot() {
+            return match slot {
+                Slot::Between(index) => {
+                    Some(Wish::CarryOut(pane, index.checked_sub(1).and_then(|before| ids.get(before).copied())))
+                }
+                Slot::On(_) => {
+                    let (_, spot) = self.tab_for(pane).filter(|(tab, spot)| self.has_room_in(*tab, *spot))?;
+                    Some(Wish::CarryTo(pane, spot))
+                }
+            };
+        }
+        let moved = match self.target(pane, at)?.0 {
+            Target::Beside(spot) if !self.tab().has(pane) => return Some(Wish::CarryTo(pane, spot)),
+            Target::Beside(spot) => self.list.join(pane, spot),
+            Target::Swap(other) => self.list.exchange(pane, other),
         };
         if let Err(error) = moved {
             eprintln!("%{pane} stays where it is: {error}");
         }
         self.catch_up();
+        None
     }
 
     /// Finds the pane under the mouse, and where the mouse is in it. True if that changed. Between two panes it's still
@@ -331,4 +404,9 @@ impl TerminalWindow {
         let view = self.tab().group().views.iter().find(|view| view.pane.number == self.under);
         view.unwrap_or_else(|| self.view()).send(request);
     }
+}
+
+/// Whether this pane can't go to that tab: its program doesn't change machines.
+fn is_barred(tab: &Tab, pane: u32) -> bool {
+    machine_of(tab.view().pane.number) != machine_of(pane)
 }
