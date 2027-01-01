@@ -60,9 +60,13 @@ Then it told what the other one found. All of it took less than a minute, and ta
 
 It gave the first its work, waited, gave the second its own, and came back with the code fixed, 12 new tests, and three questions.
 
-**If it seems stuck,** one of them may be waiting for an answer. Open another tab (`Cmd+T`, on Linux `Ctrl+Shift+T`) and type
-`sofya list-windows -a`. Each line ends with how that window is: `working`, `done`, `blocked` and what it asks, or `idle`, when it has nothing
-to do or the agent there is gone. Your other windows are in the list too.
+**How they all are** shows beside their names, in that row and in the panel (`Cmd+P`, on Linux `Ctrl+Shift+P`). [The signs](using.md#the-signs)
+are those of the one you talk with, only small and dim: a ring while it works, a yellow dot when it waits for an answer, a green check when
+it's done and you haven't been there.
+
+**If it seems stuck,** look for a small yellow dot. Pinned (`Shift+Cmd+S` in the panel), the panel also has what that one asks, and for how long.
+In the terminal, `sofya list-windows -a` in another tab says the same. Each line ends with how that window is: `working`, `done`, `blocked` and what
+it asks, or `idle`, when it has nothing to do or the agent there is gone. Your other windows are in the list too.
 
 ```
 split-the-bill:1 %1 awake claude /private/tmp/split-the-bill: working
@@ -87,10 +91,10 @@ What they were doing goes on, and spends.
 
 - **Sofya doesn't plan, and doesn't check the work.** It gives the windows, and says when one stops. The agent you talk with does the rest,
   and can be wrong, as the others can.
-- **You get no notification about the others,** and no [sign](using.md#the-signs) beside their names tells that one works or waits. Sofya
+- **You get no notification about the others,** only the small signs beside their names. Sofya
   [calls you](agents.md#when-an-agent-needs-you) for the one you talk with: when it needs a permission itself, at its first answer, and when
   it has nothing left to wait for. If it brings you a question of another one before that, its tab only gets a green check.
-- **If the one you talk with is gone, the others go on,** and nobody tells you when they're done. `sofya list-windows -a` shows it.
+- **If the one you talk with is gone, the others go on,** and nobody tells you when they're done. Their signs show it.
 - **One may refuse what the first one brings.** Sofya puts `[from the agent in %1, not from your user]`, with the id of its window, before its
   messages to an agent that already runs. That's why the text has each job begin with who it's from. If one still refuses, tell it yourself,
   in its window.
