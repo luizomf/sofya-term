@@ -353,6 +353,12 @@ impl Shells {
         sent.unwrap_or_else(|| self.here.move_after(pane, left).map(drop))
     }
 
+    /// See `List::share`.
+    pub fn share(&self, [one, other]: [u32; 2], share: f64) -> io::Result<()> {
+        let sent = self.order(one, |one| Order::Share(one, far::number(other), share));
+        sent.unwrap_or_else(|| self.here.share(one, other, share)?.map_err(io::Error::other))
+    }
+
     /// See `sessions::folder_in_sight`. None if it's on another machine.
     pub fn folder_in_sight(&self, pane: &Pane) -> Option<PathBuf> {
         machine_of(pane.number).is_none().then(|| folder_in_sight(&self.here, pane)).flatten()

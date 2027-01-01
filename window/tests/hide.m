@@ -78,23 +78,36 @@ static int place(unichar letter) {
     return letter == 'n' ? 45 : letter == 'o' ? 31 : letter == ' ' ? 49 : letter == 'm' ? 46 : letter == '.' ? 47 : 0;
 }
 
+static NSEvent *at_mouse(NSView *view, double x, double y, NSEventModifierFlags modifiers, NSEventType type) {
+    return [NSEvent mouseEventWithType:type
+                              location:[view convertPoint:NSMakePoint(x, view.isFlipped ? y : view.bounds.size.height - y)
+                                                   toView:nil]
+                         modifierFlags:modifiers
+                             timestamp:0
+                          windowNumber:0
+                               context:nil
+                           eventNumber:0
+                            clickCount:1
+                              pressure:1];
+}
+
 static void click(NSView *view, double x, double y, NSEventModifierFlags modifiers, BOOL moves_only) {
-    NSPoint at = [view convertPoint:NSMakePoint(x, view.isFlipped ? y : view.bounds.size.height - y) toView:nil];
-    NSEvent * (^event)(NSEventType) = ^(NSEventType type) {
-        return [NSEvent mouseEventWithType:type
-                                  location:at
-                             modifierFlags:modifiers
-                                 timestamp:0
-                              windowNumber:0
-                                   context:nil
-                               eventNumber:0
-                                clickCount:1
-                                  pressure:1];
-    };
-    [view mouseMoved:event(NSEventTypeMouseMoved)];
+    [view mouseMoved:at_mouse(view, x, y, modifiers, NSEventTypeMouseMoved)];
     if (moves_only) return;
-    [view mouseDown:event(NSEventTypeLeftMouseDown)];
-    [view mouseUp:event(NSEventTypeLeftMouseUp)];
+    [view mouseDown:at_mouse(view, x, y, modifiers, NSEventTypeLeftMouseDown)];
+    [view mouseUp:at_mouse(view, x, y, modifiers, NSEventTypeLeftMouseUp)];
+}
+
+// A drag in its parts: `hold`, `drag` and `release`.
+static void drag(NSView *view, NSString *part, double x, double y) {
+    if ([part isEqual:@"hold"]) {
+        click(view, x, y, 0, YES);
+        [view mouseDown:at_mouse(view, x, y, 0, NSEventTypeLeftMouseDown)];
+    } else if ([part isEqual:@"drag"]) {
+        [view mouseDragged:at_mouse(view, x, y, 0, NSEventTypeLeftMouseDragged)];
+    } else {
+        [view mouseUp:at_mouse(view, x, y, 0, NSEventTypeLeftMouseUp)];
+    }
 }
 
 static void right_click(NSView *view, double x, double y) {
@@ -285,6 +298,8 @@ static BOOL type(NSString *line) {
             }
         } else if ([words[0] isEqual:@"click"]) {
             click(view, words[1].doubleValue, words[2].doubleValue, words.count > 3 ? NSEventModifierFlagCommand : 0, NO);
+        } else if ([@[ @"hold", @"drag", @"release" ] containsObject:words[0]]) {
+            drag(view, words[0], words[1].doubleValue, words[2].doubleValue);
         } else if ([words[0] isEqual:@"right-click"]) {
             right_click(view, words[1].doubleValue, words[2].doubleValue);
         } else if ([words[0] isEqual:@"point"]) {

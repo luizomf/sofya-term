@@ -243,7 +243,8 @@ impl TerminalWindow {
 
     /// Shows what waited for its time.
     pub fn catch_up_panel(&mut self) {
-        if !self.hidden && self.panel.tick(Instant::now()) {
+        let now = Instant::now();
+        if !self.hidden && (self.panel.tick(now) | self.chrome.tick(now)) {
             self.window.request_redraw();
         }
         if self.panel.due().is_some() {

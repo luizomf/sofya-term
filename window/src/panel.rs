@@ -27,6 +27,7 @@ use std::{
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
+pub use ago::{ago, changes_in};
 pub use folders::Found;
 pub use look::on_panel;
 use look::{Field, Frame, Look, Plan, Shown};
@@ -701,7 +702,7 @@ impl Panel {
             let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis();
             let now = u64::try_from(now).unwrap_or(u64::MAX);
             let looked = if open.rows.is_lost() { looked(&open.machines) } else { String::new() };
-            let next = open.rows.times().map(|since| ago::changes_in(since, now)).min().filter(|_| is_beside);
+            let next = open.rows.times().map(|since| changes_in(since, now)).min().filter(|_| is_beside);
             open.ticks = next.map(|next| Instant::now() + next);
             let shown = Shown {
                 rows: &open.rows,
@@ -1106,8 +1107,14 @@ fn folders_of(panes: &[Pane]) -> Vec<&Path> {
         .collect()
 }
 
+/// What the header of one of several terminals says of it: what runs there, and the host of an ssh.
+pub fn name_of(view: &View) -> String {
+    let (name, title, is_host) = describe(&view.pane, Some(view), true);
+    if is_host { format!("{name} {title}") } else { name }
+}
+
 /// A folder of this machine as a prompt shows it.
-fn readable(folder: &Path) -> String {
+pub fn readable(folder: &Path) -> String {
     from_home(folder, env::home_dir().as_deref())
 }
 

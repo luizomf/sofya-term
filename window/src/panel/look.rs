@@ -15,6 +15,7 @@ use super::{
 use crate::{
     block::{self, GAP, RADIUS, border},
     far,
+    figures::Pictures,
     font::Image,
     keys::{ENDS, HINTS, UNDOES},
     label::{Cut, Labels},
@@ -135,7 +136,7 @@ pub struct Look {
     medium_small: Labels,
     /// For the second line of a pane, and for text outside of the rows.
     words: Labels,
-    pictures: card::Pictures,
+    pictures: Pictures,
     pub signs: Signs,
     /// For the corners of the panel, and of a row.
     discs: [Arc<Image>; 2],
@@ -156,7 +157,7 @@ impl Look {
             small: labels(SMALL_SIZE, Cut::Regular),
             medium_small: labels(SMALL_SIZE, Cut::Medium),
             words: labels(WORDS_SIZE, Cut::Regular),
-            pictures: card::Pictures::new(scale),
+            pictures: Pictures::new(scale),
             signs: Signs::new(whole(SIGN * scale).unsigned_abs()),
             discs: [disc(RADIUS), disc(RADIUS_OF_ROW)],
             block: block::Look::new(scale),

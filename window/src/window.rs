@@ -632,6 +632,7 @@ impl TerminalWindow {
         if self.chrome.name(rows, asked) {
             self.fit();
         }
+        self.tell_header();
         self.tell_panel(asked);
     }
 
@@ -729,6 +730,14 @@ impl TerminalWindow {
         let Some(other) = other.and_then(|index| self.tab().groups.get(index)) else { return };
         let moved = self.list.swap(self.view().pane.number, other.front());
         self.show_order(moved);
+    }
+
+    fn move_window_after(&mut self, window: u64, left: &[u64]) {
+        let left: Vec<_> = left.iter().filter_map(|pane| u32::try_from(*pane).ok()).collect();
+        if let Ok(pane) = window.try_into() {
+            let moved = self.list.without_waiting().move_after(pane, &left);
+            self.show_order(moved);
+        }
     }
 
     fn show_order(&mut self, moved: io::Result<()>) {
@@ -964,6 +973,7 @@ impl TerminalWindow {
         if matches!(event, WindowEvent::MouseInput { state: ElementState::Pressed, .. }) {
             self.begin_click(touch == Touch::Panel);
         }
+        self.tell_header();
         match touch {
             Touch::Through | Touch::Away => {}
             Touch::Taken => self.point_out(None),
@@ -980,13 +990,10 @@ impl TerminalWindow {
                     self.show_window(index);
                 }
             }
-            Touch::MoveWindow { window, ref left } => {
-                let left: Vec<_> = left.iter().filter_map(|pane| u32::try_from(*pane).ok()).collect();
-                if let Ok(pane) = window.try_into() {
-                    let moved = self.list.without_waiting().move_after(pane, &left);
-                    self.show_order(moved);
-                }
-            }
+            Touch::MoveWindow { window, ref left } => self.move_window_after(window, left),
+            Touch::Header(pane, button) => return self.press_header(pane, button),
+            Touch::Line(between, share) => self.move_line(between, share),
+            Touch::LineStays(between, share) => self.keep_line(between, share),
             Touch::Search => self.type_in_bar(true),
             Touch::Panel => {
                 self.point_out(None);
@@ -1623,6 +1630,7 @@ impl TerminalWindow {
     }
 
     fn typed(&mut self) {
+        self.chrome.hide_header();
         self.last_key = Instant::now();
         self.blink();
     }
@@ -1681,6 +1689,7 @@ impl TerminalWindow {
             .chain(self.glide.due())
             .chain(self.panel.due())
             .chain(self.panel_ticks())
+            .chain(self.chrome.header_ticks().filter(|_| !self.hidden))
             .chain(self.sendings.due())
             .chain(self.coming.due())
             .min()

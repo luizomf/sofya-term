@@ -8,9 +8,14 @@ use sofya_wire::{Request, Size};
 
 use super::{TerminalWindow, scale, teller};
 use crate::{
+    app::Wish,
+    calls::Told,
+    far::machine_of,
+    header::{self, Button},
     layout::{Given, Layout},
+    panel::{name_of, readable},
     tab::AppEvent,
-    view::SILENCE,
+    view::{SILENCE, View},
 };
 
 impl TerminalWindow {
@@ -202,6 +207,63 @@ impl TerminalWindow {
         self.stale = true;
         self.name(true);
         self.follow();
+    }
+
+    /// Says what runs in the terminal whose header shows.
+    pub(super) fn tell_header(&mut self) {
+        let (Some(pane), Some(tab)) = (self.chrome.headed(), self.tabs.get(self.current)) else { return };
+        let views = &tab.group().views;
+        let Some(view) = views.iter().find(|view| view.pane.number == pane) else { return };
+        let folder = view.folder();
+        let others = views.iter().filter(|other| other.pane.number != pane);
+        let is_shared = others.map(View::folder).any(|other| other == folder);
+        let folder = folder.filter(|_| !is_shared);
+        let Told { sign, words, since } = self.told.get(&pane).cloned().unwrap_or_default();
+        let said = header::Said {
+            agent: view.agent(),
+            name: name_of(view),
+            sign,
+            since,
+            words,
+            // On another machine this one's home means nothing.
+            folder: folder.map_or_default(|folder| match machine_of(pane) {
+                Some(_) => sofya_panes::readable(&folder.to_string_lossy()),
+                None => readable(&folder),
+            }),
+        };
+        self.chrome.say_in_header(said);
+    }
+
+    /// A click on the header of a terminal gives it the keyboard, and one on a button does that there.
+    pub(super) fn press_header(&mut self, pane: u32, button: Option<Button>) -> Option<Wish> {
+        self.point_out(None);
+        self.move_to(pane, button.is_none());
+        if self.view().pane.number != pane {
+            return None; // it ended
+        }
+        match button? {
+            Button::Split(side) => return Some(Wish::Split(side)),
+            Button::Close => return Some(Wish::Close),
+            Button::Zoom => self.zoom(),
+        }
+        None
+    }
+
+    /// Moves the line between two terminals, in this window alone.
+    pub(super) fn move_line(&mut self, between: [u32; 2], share: f64) {
+        self.point_out(None);
+        if self.tabs[self.current].group_mut().move_line(between, share) {
+            self.fit();
+            self.window.request_redraw();
+        }
+    }
+
+    /// Writes in the list where a line stays. That is only now, so one that lost a terminal halfway changes nothing.
+    pub(super) fn keep_line(&mut self, between: [u32; 2], share: f64) {
+        if let Err(error) = self.list.share(between, share) {
+            eprintln!("the line between two shells goes back to where it was: {error}");
+        }
+        self.catch_up();
     }
 
     /// Finds the pane under the mouse, and where the mouse is in it. True if that changed. Between two panes it's still

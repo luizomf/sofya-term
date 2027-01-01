@@ -118,6 +118,11 @@ fn a_key_opens_a_shell_beside_one_of_another_machine() {
     app.until_panes("with the keyboard", &[1, far(1, 2)]);
     assert_eq!(app.place(), there.home());
     until_drawn(&there.list, "there too", &["(1 | 2)"]);
+    for (part, x) in [("hold", 480), ("drag", 600), ("drag", 700), ("release", 700)] {
+        app.say(&format!("{part} {x} 300"));
+    }
+    let moved = || share(&there.list).is_some_and(|share| share > 0.7);
+    until("the line goes with the mouse", moved, || format!("{:?}", share(&there.list)));
     app.say("prefix 18 ! shift");
     until_drawn(&there.list, "a window of its own", &["1", "2"]);
     app.until_panes("which is still in front", &[1, far(1, 2)]);
@@ -136,4 +141,80 @@ fn a_key_opens_nothing_where_there_is_no_room() {
     app.press(SPLIT_DOWN.0, SPLIT_DOWN.1);
     thread::sleep(Duration::from_millis(500));
     assert_eq!(app.list(), all);
+}
+
+/// How much of the room the first of two has.
+fn share(list: &List) -> Option<f64> {
+    let (panes, splits) = list.read_windows().unwrap();
+    Windows::of(&panes, &splits).iter().find_map(|window| match &window.shape {
+        Shape::Two(two) => Some(two.share),
+        Shape::One(_) => None,
+    })
+}
+
+/// The window is 960 by 640, and the header comes when the mouse is above the first row.
+#[test]
+fn the_header_of_a_shell_splits_it_gives_it_all_the_room_and_closes_it_wherever_the_keyboard_is() {
+    let mut app = App::with_two("header");
+    assert_eq!(app.shown(), Some(2));
+    let [_, half] = app.size();
+    app.say("click 839 16");
+    until_drawn(&app.list, "beside the one at the right", &["(2 | (3 | 4))", "1"]);
+    app.until_in("where the keyboard is now", 4);
+    app.until_the_shell_answers();
+
+    app.say("click 423 16");
+    app.until_in("the one at the left", 2);
+    until("has all the room", || app.size()[1] > 2 * half, String::new);
+    app.say("click 899 16");
+    until("and gives it back", || app.size()[1] == half, String::new);
+    app.say("click 393 16");
+    until_drawn(&app.list, "one below it", &["((2 - 5) | (3 | 4))", "1"]);
+    app.until_in("in front", 5);
+    app.until_the_shell_answers();
+
+    app.say("click 929 300");
+    app.until_in("a click in another, far from its header", 4);
+    app.say("click 929 31");
+    assert!(app.size()[0] > 0, "the first row is of the shell, and no button is there");
+    app.say("click 760 16");
+    assert!(app.size()[0] > 0, "what is typed takes the header away from over it");
+    app.say("click 929 31");
+    app.say("click 200 16");
+    app.say("click 929 31"); // straight from the header of another
+    thread::sleep(Duration::from_millis(300)); // for what must not come
+    until_drawn(&app.list, "all are there", &["((2 - 5) | (3 | 4))", "1"]);
+    app.say("click 929 16");
+    until_drawn(&app.list, "it only waited, so it ends", &["((2 - 5) | 3)", "1"]);
+}
+
+/// Nothing is written before the button is up, and nothing at all if one of them ends before that.
+#[test]
+fn the_line_between_two_goes_with_the_mouse_and_stays_where_it_is_left() {
+    let mut app = App::with_two("line");
+    let [_, half] = app.size();
+    app.say("hold 480 300");
+    app.say("drag 620 300");
+    until("the shell hears at once", || app.size()[1] > half, String::new);
+    assert_eq!(share(&app.list), Some(0.5), "but not the list yet");
+    app.say("drag 700 320");
+    app.say("release 700 320");
+    until(
+        "where it is left",
+        || share(&app.list).is_some_and(|share| share > 0.7),
+        || format!("{:?}", share(&app.list)),
+    );
+    let wide = app.size();
+    app.say("click 300 300");
+    assert_eq!(app.size(), wide);
+
+    app.say("hold 700 300");
+    app.say("drag 480 300");
+    until("narrower", || app.size()[1] < wide[1], String::new);
+    app.run(&["kill-pane", "-t", "%3"]);
+    until_drawn(&app.list, "alone", &["2", "1"]);
+    app.say("drag 300 300");
+    app.say("release 300 300");
+    until("with all the room", || app.size()[1] > wide[1], String::new);
+    until_drawn(&app.list, "and the list is as it was", &["2", "1"]);
 }

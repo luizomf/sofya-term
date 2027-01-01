@@ -86,6 +86,11 @@ impl Group {
         &self.shape
     }
 
+    /// Moves the line between two of them, until the list says something else. False if there's none.
+    pub fn move_line(&mut self, [one, other]: [u32; 2], share: f64) -> bool {
+        self.shape.move_line(one, other, share)
+    }
+
     /// The one that a window is known by, and named after while it has no name.
     pub fn first(&self) -> &View {
         &self.views[0]

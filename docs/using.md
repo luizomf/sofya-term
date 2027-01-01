@@ -144,7 +144,13 @@ with half of the room. On Linux they are `Ctrl+Shift+D` and `Ctrl+Shift+Alt+D`. 
 | close it | `Cmd+W` | |
 | make it a window of its own | `Ctrl+B` `!` | `sofya break-pane` |
 | bring a window of this session beside this shell | | `sofya join-pane -h -s notes:3` |
-| give it more of the room, or less | | `sofya resize-pane -R 10`, `-x 30%` |
+| give it more of the room, or less | drag the line between two | `sofya resize-pane -R 10`, `-x 30%` |
+
+With the mouse, go to the top of a shell, above its first row. A header comes there with what runs in it, how its agent is and since when, what
+the agent asks, and the folder if the others here are in another one. At its right are four buttons: a shell at the right, one below, all the room or
+back, and close. A click anywhere else on the header only goes to that shell. It leaves with the mouse, or as soon as you type, and no row moves.
+
+The line between two shells lights up under the mouse. Drag it, and each side says how many columns or rows it has. Two clicks give both the same.
 
 They are still one window: one name in the row, one place in the panel, and `Ctrl+B` `n` goes past all of them at once. Going to the window leads
 to the shell where you were. Each has a number in it, from 1, so `notes:2.1` is the first shell of that window for any command.

@@ -50,7 +50,46 @@ pub struct Layout {
     front: Place,
     /// The others that show, from the first to the last.
     beside: Vec<Place>,
+    /// What is between them, where the mouse gives one more of the room.
+    lines: Vec<Line>,
     pub floor: Floor,
+}
+
+/// The space between two parts of a window.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Line {
+    /// A pane at each side of it.
+    pub between: [u32; 2],
+    /// The second part is below the first, and not at its right.
+    pub down: bool,
+    /// Its corner and its size.
+    pub area: [i32; 4],
+    /// Where the first part begins, across or down, and how much both have.
+    from: i32,
+    room: i32,
+    /// The least that each one needs.
+    least: [i32; 2],
+    /// Of a terminal, in the same direction: a cell, and all that is around them.
+    cell: i32,
+    around: i32,
+}
+
+impl Line {
+    /// How much of the room the first part has when the line goes to the mouse. It gets there by whole columns or
+    /// rows. None if there isn't enough room to move it.
+    pub fn share(&self, at: [f64; 2]) -> Option<f64> {
+        let axis = usize::from(self.down);
+        #[expect(clippy::cast_possible_truncation, reason = "a screen has a few thousand pixels")]
+        let wanted = at[axis].round() as i32 - self.area[2 + axis] / 2 - self.from;
+        let [least, other] = self.least;
+        let most = self.room - other;
+        if least >= most {
+            return None;
+        }
+        let cells = (wanted.clamp(least, most) - self.around + self.cell / 2).div_euclid(self.cell);
+        let long = (self.around + cells * self.cell).clamp(least, most);
+        Some(f64::from(long) / f64::from(self.room))
+    }
 }
 
 /// Where a terminal is.
@@ -82,7 +121,7 @@ impl Default for Layout {
     fn default() -> Self {
         let grid = Size { cols: 1, rows: 1, cell: [1; 2] };
         let front = Place { pane: 0, block: None, inside: [0; 4], origin: [0; 2], grid };
-        Self { cell: grid.cell, front, beside: vec![], floor: Floor::default() }
+        Self { cell: grid.cell, front, beside: vec![], lines: vec![], floor: Floor::default() }
     }
 }
 
@@ -126,6 +165,10 @@ impl Layout {
         places.all(|Place { grid, .. }| i32::from(grid.cols) >= LEAST[0] && i32::from(grid.rows) >= LEAST[1])
     }
 
+    pub fn lines(&self) -> &[Line] {
+        &self.lines
+    }
+
     /// The area that a box over a terminal is centered in, without a row of panes on its last line.
     pub const fn middle(&self, place: &Place) -> [i32; 4] {
         let [left, top, width, height] = place.inside;
@@ -155,7 +198,7 @@ impl Layout {
             right: width,
         };
         let front = Place { pane, block: None, inside: [0, top, width, (height - top).max(0)], origin, grid };
-        Self { cell, front, beside: vec![], floor }
+        Self { cell, front, beside: vec![], lines: vec![], floor }
     }
 
     /// Beside the panel, or beside each other, they are blocks, with the row of panes below them.
@@ -170,8 +213,9 @@ impl Layout {
         let right = (width - near(aside) - gap).max(left);
         let bottom = (height - under).max(top);
         let least = [0, 1].map(|axis| LEAST[axis] * i32::from(cell[axis]) + 2 * padding);
-        let mut areas = vec![];
-        Cut { gap, least }.share(shape, [left, top, right - left, bottom - top], &mut areas);
+        let (mut areas, mut lines) = (vec![], vec![]);
+        let cut = Cut { gap, least, cell, around: 2 * padding };
+        cut.share(shape, [left, top, right - left, bottom - top], &mut areas, &mut lines);
         let mut beside: Vec<_> = areas.into_iter().map(|(pane, area)| Place::block(pane, area, cell, scale)).collect();
         // There's always one.
         let at = beside.iter().position(|place| place.pane == front).unwrap_or(0);
@@ -192,7 +236,7 @@ impl Layout {
                 right: start + long,
             }
         };
-        Self { cell, front, beside, floor }
+        Self { cell, front, beside, lines, floor }
     }
 }
 
@@ -226,10 +270,13 @@ struct Cut {
     gap: i32,
     /// The least width and height of a part.
     least: [i32; 2],
+    cell: [u16; 2],
+    /// The space around the cells of a terminal.
+    around: i32,
 }
 
 impl Cut {
-    fn share(&self, shape: &Shape, area: [i32; 4], parts: &mut Vec<(u32, [i32; 4])>) {
+    fn share(&self, shape: &Shape, area: [i32; 4], parts: &mut Vec<(u32, [i32; 4])>, lines: &mut Vec<Line>) {
         let Two { down, share, first, second, .. } = match shape {
             Shape::One(pane) => return parts.push((*pane, area)),
             Shape::Two(two) => &**two,
@@ -245,8 +292,21 @@ impl Cut {
         one[2 + axis] = long;
         next[axis] += long + self.gap;
         next[2 + axis] = room - long;
-        self.share(first, one, parts);
-        self.share(second, next, parts);
+        let mut between = area;
+        between[axis] += long;
+        between[2 + axis] = self.gap;
+        lines.push(Line {
+            between: Shape::beside_line(first, second),
+            down: *down,
+            area: between,
+            from: area[axis],
+            room,
+            least: [least, other],
+            cell: self.cell[axis].into(),
+            around: self.around,
+        });
+        self.share(first, one, parts, lines);
+        self.share(second, next, parts, lines);
     }
 
     /// The least length of a shape across, or down.
@@ -415,6 +475,38 @@ mod tests {
         let second = format!(r#"{{"down":{down},"first":2,"second":3}}"#);
         let text = format!(r#"{{"windows":[{{"shape":{{"across":{across},"first":1,"second":{second}}}}}]}}"#);
         serde_json::from_str::<Splits>(&text).unwrap().shapes().next().unwrap().clone()
+    }
+
+    #[test]
+    fn a_line_goes_with_the_mouse_by_whole_cells_and_leaves_room_for_all() {
+        let shown = |shape: &Shape| Layout::new(&Given { shape, is_split: true, ..given(13.0, 2.0) });
+        let shape = three([0.5, 0.5]);
+        let layout = shown(&shape);
+        let line = |layout: &Layout, between| *layout.lines().iter().find(|line| line.between == between).unwrap();
+        assert_eq!(layout.lines().len(), 2);
+        let first = line(&layout, [1, 2]);
+        let [left, _, width, _] = first.area;
+        let [one, other] = [1, 2].map(|pane| layout.place(pane).block.unwrap());
+        assert_eq!([left, width], [one[0] + one[2], other[0] - one[0] - one[2]], "it's all that is between them");
+        assert!(!first.down && line(&layout, [2, 3]).down);
+
+        for aim in (0..3000).step_by(7) {
+            for (between, axis) in [([1, 2], 0), ([2, 3], 1)] {
+                let mut moved = shape.clone();
+                let part = line(&layout, between).share([aim.into(); 2]).unwrap();
+                assert!(moved.move_line(between[0], between[1], part));
+                let after = shown(&moved);
+                assert!(after.has_room([1, 2]) && after.has_room([2, 3]), "{aim}");
+                if (700..1100).contains(&aim) {
+                    let room = after.place(between[0]).block.unwrap()[2 + axis] - 2 * i32::from(whole(PADDING * 2.0));
+                    assert_eq!(room % i32::from(after.cell[axis]), 0, "{aim}: no part of a cell is left over");
+                }
+                assert_eq!(line(&after, between).share([aim.into(); 2]), Some(part), "with no move it stays");
+            }
+        }
+        let small = Given { size: [60, 60], ..given(13.0, 2.0) };
+        let layout = Layout::new(&Given { shape: &shape, is_split: true, ..small });
+        assert!(layout.lines().iter().all(|line| line.share([30.0; 2]).is_none()), "there's nothing to give");
     }
 
     #[test]

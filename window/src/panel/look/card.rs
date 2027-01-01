@@ -1,18 +1,14 @@
 //! The parts that only the panel beside the terminal has: a pane that is awake in two lines, the second for what goes
 //! on there, the line at the bottom that says how many sleep, and what shows when a search finds nothing.
 
-use std::sync::Arc;
-
-use sofya_panes::agents::{AGENTS, Agent};
-
 use super::{
     BEFORE_SESSION, DIM, EDGE, FAINT, Frame, Look, MARK, MARK_STANDS_OUT, NAME_STANDS_OUT, OVER, PADDING, Shown,
-    TITLE_OF_CHOSEN, border, chosen, halfway, mark_of, on_panel, solid, strike, tint, whole, write_address, write_end,
+    TITLE_OF_CHOSEN, border, chosen, halfway, mark_of, on_panel, solid, strike, tint, write_address, write_end,
     write_mark, write_text,
 };
 use crate::{
     calls::Sign,
-    font::Image,
+    figures::PICTURE,
     keys::HINTS,
     painter::{Mark, Part},
     panel::{
@@ -20,7 +16,7 @@ use crate::{
         rows::{Entry, Group, Item, Row},
     },
     row::rounded,
-    signs::{State, from_line},
+    signs::State,
 };
 
 /// In logical pixels: the height of a card, and the space between two.
@@ -39,8 +35,7 @@ const BELOW_SPLITS: f32 = 3.0;
 /// column of their own.
 const LEFT: f32 = 28.0;
 const RIGHT: f32 = 8.0;
-/// The size of the picture, and the space after it.
-const PICTURE: f32 = 14.0;
+/// The space after the picture.
 const AFTER_PICTURE: f32 = 7.0;
 /// A pane that sleeps has no picture, but its name begins where the others do.
 pub const BEFORE_NAMES: f32 = LEFT + PICTURE + AFTER_PICTURE;
@@ -330,40 +325,4 @@ pub fn new(shown: &Shown<'_>, [x, y, wide, high]: [i32; 4], look: &mut Look) -> 
         marks.extend(write_text(folder, &[], [from, room[1]], baseline, tint(DIM), &mut look.words));
     }
     marks
-}
-
-/// The picture of each agent, and that of any other program, in one color. With their own colors, pictures would stand
-/// out as much as a question.
-pub struct Pictures {
-    agents: [(&'static Agent, Arc<Image>); AGENTS.len()],
-    any: Arc<Image>,
-}
-
-impl Pictures {
-    pub fn new(scale: f32) -> Self {
-        const THICK: f32 = 0.75;
-        let drawn = |lines: &[_]| Arc::new(drawn(lines, THICK, scale));
-        Self {
-            agents: AGENTS.map(|agent| (agent, drawn(&(agent.sign)()))),
-            any: drawn(&[[[2.0, 3.5], [5.5, 7.0]], [[5.5, 7.0], [2.0, 10.5]], [[7.5, 11.0], [12.0, 11.0]]]),
-        }
-    }
-
-    fn of(&self, agent: Option<&Agent>) -> &Arc<Image> {
-        self.agents.iter().find(|(one, _)| Some(*one) == agent).map_or(&self.any, |(_, picture)| picture)
-    }
-}
-
-/// Draws these lines with round ends, `thick` to each side.
-fn drawn(lines: &[[[f32; 2]; 2]], thick: f32, scale: f32) -> Image {
-    let side = whole(PICTURE * scale).unsigned_abs();
-    let ink = |x: u16, y: u16| {
-        let at = [x, y].map(|at| (f32::from(at) + 0.5) / scale);
-        let far = lines.iter().map(|line| from_line(at, *line)).fold(f32::INFINITY, f32::min) - thick;
-        #[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "it's clamped")]
-        let ink = (far.mul_add(-scale, 0.5).clamp(0.0, 1.0) * 255.0).round() as u8;
-        ink
-    };
-    let pixels = (0..side).flat_map(|y| (0..side).map(move |x| [x, y])).map(|[x, y]| ink(x, y)).collect();
-    Image { offset: [0, 0], size: [side, side], colored: false, pixels }
 }

@@ -291,6 +291,17 @@ impl Shape {
         true
     }
 
+    /// Moves the line between these two panes: how much of the room is at its left, or above it. False if there's none.
+    pub fn move_line(&mut self, one: u32, other: u32, share: f64) -> bool {
+        self.between(one, other).map(|two| two.share = within(share)).is_some()
+    }
+
+    /// The panes that touch the line between these two parts: one of each.
+    #[must_use]
+    pub fn beside_line(first: &Self, second: &Self) -> [u32; 2] {
+        [first.panes().last(), second.panes().first()].map(|pane| pane.copied().unwrap_or_default())
+    }
+
     /// What has the line between these two panes, if they are in this shape.
     fn between(&mut self, one: u32, other: u32) -> Option<&mut Two> {
         let Self::Two(two) = self else { return None };
