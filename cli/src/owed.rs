@@ -65,7 +65,8 @@ pub fn watch(list: &List, from: &str, to: Option<&str>) -> Done {
     if list.state().is_absolute() {
         let _ = env::set_current_dir("/"); // or the disk of whoever wrote couldn't be ejected
     }
-    let mut watch = Watch { pair, talk: None, details: None, works: None, since: None, next: None, told: None };
+    let mut watch =
+        Watch { pair, talk: None, details: None, works: None, since: None, next: None, told: None, asked: None };
     if right.is_none() {
         return Ok(None);
     }
@@ -89,6 +90,12 @@ enum End {
     Told(Stop),
 }
 
+impl End {
+    const fn asks(&self) -> bool {
+        matches!(self, Self::Told(Stop::Blocked { .. }))
+    }
+}
+
 enum Told {
     Yes,
     Later,
@@ -109,6 +116,8 @@ struct Watch<'a> {
     next: Option<Instant>,
     /// What was told last, and of which message. Kept here too, or a full disk would have it told again and again.
     told: Option<(u32, End)>,
+    /// When it was last told that the other asks.
+    asked: Option<Instant>,
 }
 
 impl Watch<'_> {
@@ -140,14 +149,19 @@ impl Watch<'_> {
             _ => now,
         };
         self.since = Some((since, message));
-        if self.told == Some((message, end.clone())) {
+        if self.told.as_ref().is_some_and(|(of, told)| *of == message && *told == end) {
             // A question stays owed: somebody answers it, and then it stops again.
-            if !matches!(end, End::Told(Stop::Blocked { .. })) {
+            if !end.asks() {
                 self.pair.close(message)?;
                 self.told = None; // the next message may have the same number
                 return Ok(());
             }
             return self.hear(now + LOOK);
+        }
+        // The line says that it asks, and not what. Another question right after one may be the next that it has, or the
+        // same in other words: a program could change them ten times a second, and have as many lines typed.
+        if let Some(again) = self.asked.map(|asked| asked + STILL).filter(|again| end.asks() && now < *again) {
+            return self.hear(again.min(now + SOON));
         }
         let is_well = matches!(end, End::Told(Stop::Done(_) | Stop::Idle));
         let (gave_work, is_busy) = if is_well { self.pair.is_expecting()? } else { (false, false) };
@@ -165,7 +179,10 @@ impl Watch<'_> {
         // It wrote, and then ended its turn: that's how it should be.
         if !(is_well && debt.missing == 0) {
             match self.tell(&end, debt.wrote)? {
-                Told::Yes if matches!(end, End::Told(Stop::Blocked { .. })) => self.pair.bring(),
+                Told::Yes if end.asks() => {
+                    self.asked = Some(now);
+                    self.pair.bring();
+                }
                 Told::Yes => {}
                 Told::Later => {
                     self.next = Some(now + AGAIN);

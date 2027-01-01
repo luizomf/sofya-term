@@ -17,6 +17,16 @@ while read -r line; do
   say 'state=done'
 done
 "#;
+/// A program that says it's an agent, takes one message, and then asks the same thing in other words all the time.
+const ASKER: &str = r#"
+say() { printf '\033]7501;%s\a' "$1"; }
+say 'state=idle:app=agent'
+read -r line
+i=0
+while [ $i -lt 60 ]; do
+  i=$((i+1)); say "state=blocked:kind=question:msg=$(printf 'question %s' $i | base64)"; sleep 0.3
+done
+"#;
 /// More than it takes to be told.
 const LATE: Duration = Duration::from_secs(14);
 
@@ -242,4 +252,19 @@ fn in_a_chain_each_hears_only_of_the_one_it_wrote_to() {
         thread::sleep(Duration::from_millis(100));
     }
     assert!(home.told(2)[0].contains("The agent in %3 ended its turn"), "{:?}", home.told(2));
+}
+
+/// The line has none of its words. Other words may be for the next question, so that is told too, but not as often as
+/// a program changes them.
+#[test]
+fn one_that_asks_again_in_other_words_is_told_of_once_and_again_only_later() {
+    let home = Home::agents("owed-again", 1);
+    fs::write(home.folder.join("asker"), ASKER).unwrap();
+    assert_eq!(home.with_zsh(&["new", "-dP", "-F", "#{pane_id}"]), (0, "%2".into()));
+    assert_eq!(home.with_zsh(&["type", "-t", "%2", "--enter", "sh asker"]), (0, "idle".into()));
+    home.give("$SOFYA type -t %2 --enter --no-wait hello");
+    home.is_told(1, "The agent in %2 asks something and waits for the answer");
+    thread::sleep(Duration::from_secs(5));
+    assert_eq!(home.told(1).len(), 1, "once: {:?}", home.told(1));
+    home.until("the next question", || home.told(1).len() == 2);
 }
