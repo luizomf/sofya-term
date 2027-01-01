@@ -15,7 +15,7 @@ pub const GROK: Agent = Agent {
     name: "Grok Build",
     program: "grok",
     is: |name| name == "grok" || name == "grok-native",
-    resume: "--resume",
+    resume: "--resume ",
     by_path: false,
     alone: &[
         "--always-approve",

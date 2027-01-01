@@ -106,10 +106,9 @@ impl Conversation {
         if !agent.unsaid.is_empty() && !says_all(agent, &sofya_kernel::arguments(process)?) {
             return None;
         }
-        let (before, rest) = words.split_at(words.iter().position(|word| word == agent.resume)?);
-        let (id, after) = rest.split_first()?.1.split_first()?;
-        let options = known(agent, &[before, after].concat(), env::home_dir().as_deref()).filter(|_| is_id(id))?;
-        Some(Self { agent: agent.app.into(), id: id.clone(), options, owner: Owner::of(process) })
+        let (id, options) = split_id(agent, words)?;
+        let options = known(agent, &options, env::home_dir().as_deref()).filter(|_| is_id(id))?;
+        Some(Self { agent: agent.app.into(), id: id.into(), options, owner: Owner::of(process) })
     }
 
     /// The command that continues it once it's closed. None if that alone wouldn't go on with it.
@@ -127,7 +126,7 @@ impl Conversation {
         };
         let mut line = vec![agent.program.to_owned()];
         line.extend(options.iter().map(|word| as_word(word)));
-        line.extend([agent.resume.into(), self.id.clone()]);
+        line.push(format!("{}{}", agent.resume, self.id));
         Some(line.join(" "))
     }
 
@@ -148,6 +147,19 @@ impl Conversation {
 fn is_program(agent: &Agent, program: &str) -> bool {
     let path = Path::new(program);
     program == agent.program || agent.by_path && path.is_absolute() && path.ends_with(agent.program)
+}
+
+/// The ID in the words of a command, after what comes before it, and the other words.
+fn split_id<'a>(agent: &Agent, words: &'a [String]) -> Option<(&'a str, Vec<String>)> {
+    // Either in a word after the option, or joined to it, as in `--resume=ID`.
+    let (option, start) = match agent.resume.split_once(' ') {
+        Some((option, start)) => (Some(option), start),
+        None => (None, agent.resume),
+    };
+    let is_it = |word: &String| option.map_or_else(|| word.starts_with(start), |option| word == option);
+    let (before, rest) = words.split_at(words.iter().position(is_it)?);
+    let (id, after) = rest.get(usize::from(option.is_some())..)?.split_first()?;
+    Some((id.strip_prefix(start)?, [before, after].concat()))
 }
 
 /// Whether one with these arguments repeats all that held it back in what it reports.
@@ -198,6 +210,12 @@ fn known(agent: &Agent, options: &[String], home: Option<&Path>) -> Option<Vec<S
             }
         } else if agent.valued.contains(&word) {
             kept.extend([word, words.next().filter(|value| is_value(agent, value))?]);
+        } else if let Some((name, value)) = word.split_once('=').filter(|_| agent.resume.ends_with('=')) {
+            // One that joins the ID to its option joins the other values too.
+            if !agent.valued.contains(&name) || !is_value(agent, value) {
+                return None;
+            }
+            kept.push(word);
         } else {
             let (_, folder) = agent.usual.filter(|(name, _)| *name == word)?;
             let is_usual = |value: &&str| is_value(agent, value) && is_at_home(value, folder, home);
@@ -230,9 +248,13 @@ fn is_value(agent: &Agent, word: &str) -> bool {
         && word.chars().all(|letter| letter.is_ascii_alphanumeric() || is_mark(letter))
 }
 
-/// In a shell, `[` and `*` stand for other names.
+/// In a shell, `[` and `*` stand for other names, and the others don't stay in a word.
 fn as_word(word: &str) -> String {
-    if word.contains(['[', '*']) { quote(word.as_ref()).to_string_lossy().into_owned() } else { word.into() }
+    if word.contains(['[', '*', '(', ')', ' ']) {
+        quote(word.as_ref()).to_string_lossy().into_owned()
+    } else {
+        word.into()
+    }
 }
 
 #[cfg(test)]
@@ -391,6 +413,34 @@ mod tests {
             assert_eq!(reported(command), None, "{command}");
         }
         assert_eq!(Conversation::reported(&[], 1), None);
+    }
+
+    #[test]
+    fn options_may_be_joined_to_their_values() {
+        for (options, kept) in [
+            ("", Some("")),
+            ("--sandbox --deny-tool=shell --deny-tool=write", Some("--sandbox --deny-tool=shell --deny-tool=write")),
+            ("--deny-tool=shell(git:*)", Some("'--deny-tool=shell(git:*)'")),
+            ("--deny-tool=", None),
+            ("--deny-tool=-x", None),
+            ("--deny-tool=$(reboot)", None),
+            ("--deny-tool=a;b", None),
+            ("--deny-tool=a'b", None),
+            ("--sandbox=off", None),
+            ("--add-dir=/tmp", None),
+            ("do", None),
+            (&format!("--resume={ID}"), None),
+        ] {
+            let space = if options.is_empty() { "" } else { " " };
+            let line = kept.map(|kept| format!("copilot {kept}{space}--resume={ID}"));
+            assert_eq!(reported(&format!("copilot --resume={ID}{space}{options}")), line, "{options}");
+        }
+        for command in ["copilot", "copilot --resume=", "copilot --resume=1", &format!("copilot --resume {ID}")] {
+            assert_eq!(reported(command), None, "{command}");
+        }
+        let words = ["copilot".into(), format!("--resume={ID}"), "--allow-tool=shell(git push)".into()];
+        let line = Conversation::reported(&words, 1).unwrap().line().unwrap();
+        assert_eq!(line, format!("copilot '--allow-tool=shell(git push)' --resume={ID}"));
     }
 
     #[test]

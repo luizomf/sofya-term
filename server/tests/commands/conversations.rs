@@ -6,12 +6,13 @@ use sofya_panes::Conversation;
 
 use super::*;
 
-const AGENTS: [(&str, &str); 6] = [
+const AGENTS: [(&str, &str); 7] = [
     ("claude", include_str!("claude.sh")),
     ("pi", include_str!("pi.sh")),
     ("qwen", include_str!("qwen.sh")),
     ("grok", include_str!("grok.sh")),
     ("crush", include_str!("pi.sh")),
+    ("copilot", include_str!("pi.sh")),
     ("codex", include_str!("pi.sh")),
 ];
 

@@ -10,7 +10,7 @@ pub const CODEX: Agent = Agent {
     name: "Codex",
     program: "codex",
     is: |name| name == "codex",
-    resume: "resume",
+    resume: "resume ",
     by_path: true,
     // Once it was started with a sandbox, an approval policy, a profile, a `-c` or other folders, it reports nothing.
     alone: &["--no-daemon"],

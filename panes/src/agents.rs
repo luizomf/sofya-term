@@ -3,6 +3,7 @@
 
 mod claude;
 mod codex;
+mod copilot;
 mod crush;
 mod grok;
 mod pi;
@@ -18,7 +19,8 @@ use std::{
 use crate::Running;
 
 /// All of them. The first is of whatever was written down before there was more than one.
-pub const AGENTS: [&Agent; 6] = [&claude::CLAUDE, &pi::PI, &qwen::QWEN, &grok::GROK, &crush::CRUSH, &codex::CODEX];
+pub const AGENTS: [&Agent; 7] =
+    [&claude::CLAUDE, &pi::PI, &qwen::QWEN, &grok::GROK, &crush::CRUSH, &codex::CODEX, &copilot::COPILOT];
 
 pub struct Agent {
     /// Its name in its reports, and in what is written down of its conversations.
@@ -29,7 +31,7 @@ pub struct Agent {
     pub program: &'static str,
     /// Whether a process is this agent, by the name of its file.
     pub is: fn(&str) -> bool,
-    /// The option before the ID of the conversation that it should go on with.
+    /// What comes right before the ID of the conversation that it should go on with, and what each ID begins with.
     pub resume: &'static str,
     /// Whether it may report its program by its whole path. The line has only the name.
     pub by_path: bool,
@@ -43,8 +45,8 @@ pub struct Agent {
     pub unsaid: &'static [&'static str],
     /// Kept too, but only with one value: this folder of the user's home, which the agent reads without the option too.
     pub usual: Option<(&'static str, &'static str)>,
-    /// What the value of such an option may have besides letters and digits. A shell must take each as it is, except `[`
-    /// and `*`, which are quoted.
+    /// What the value of such an option may have besides letters and digits. A shell must take each as it is, except for
+    /// those that `as_word` quotes.
     pub marks: &'static str,
     /// None for one that reports the way back to each conversation itself (OSC 7577).
     pub files: Option<Files>,

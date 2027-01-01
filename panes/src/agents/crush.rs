@@ -8,7 +8,7 @@ pub const CRUSH: Agent = Agent {
     name: "Crush",
     program: "crush",
     is: |name| name == "crush",
-    resume: "--session",
+    resume: "--session ",
     by_path: true,
     // It also repeats where its files are (`--data-dir`), its server (`--host`) and its prompts (`--prompt`), all of which
     // may be anything.

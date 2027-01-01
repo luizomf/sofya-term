@@ -9,7 +9,7 @@ pub const PI: Agent = Agent {
     program: "pi",
     // As a program of its own. From npm it's one more `node`.
     is: |name| name == "pi",
-    resume: "--session",
+    resume: "--session ",
     by_path: false,
     // It repeats those of its options that say what a session may do and where that comes from. These only take
     // something away, or name tools and models. Left out: what loads a file (`--extension`, and `--skill` but for `usual`),

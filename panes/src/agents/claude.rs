@@ -19,7 +19,7 @@ pub const CLAUDE: Agent = Agent {
     name: "Claude Code",
     program: "claude",
     is: |name| name == "claude" || is_version(name),
-    resume: "--resume",
+    resume: "--resume ",
     by_path: false,
     alone: &[
         "--allow-dangerously-skip-permissions",

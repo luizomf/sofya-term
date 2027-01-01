@@ -4,7 +4,7 @@ The first half is for you, who work with agents. The second is [for the agent](#
 part alone.
 
 - [When an agent needs you](#when-an-agent-needs-you), Sofya calls you
-- [What each agent has](#what-each-agent-has): Claude Code, Pi, Qwen Code, Grok Build, Crush, Codex, and any other
+- [What each agent has](#what-each-agent-has): Claude Code, Pi, Qwen Code, Grok Build, Crush, Codex, Copilot, and any other
 - [Let an agent use other windows](#let-an-agent-use-other-windows), and what happens to yours
 - [For the agent](#for-the-agent): the commands, how a wait ends, the exit codes
 
@@ -30,7 +30,7 @@ If you also have that window open in Sofya on another Mac, the one where you typ
 
 ## What each agent has
 
-| | Claude Code, Pi, Qwen Code, Grok Build, Crush, Codex | one that sends OSC 7501 | any other program |
+| | Claude Code, Pi, Qwen Code, Grok Build, Crush, Codex, Copilot | one that sends OSC 7501 | any other program |
 | --- | --- | --- | --- |
 | goes on when you close the window | yes | yes | yes |
 | signs, and calls when it needs you | yes | yes | only when it rings or notifies |
@@ -156,6 +156,24 @@ It says how it's doing by itself, and there's nothing to set up. <a id="codex-wh
 - **Codex says nothing of a thread that you began with a limit or a freedom of its own,** such as `--sandbox`, `--ask-for-approval`, `--profile`, `-c` or
   `--search`, so there's no line. `codex resume` has the thread then.
 - The model of `--model` isn't in the line. What you chose with `/permissions` isn't either, but the thread remembers it, full access too.
+
+### Copilot
+
+It says how it's doing by itself, and there's nothing to set up.
+
+<a id="copilot-where-you-left-it"></a>**After a restart** its way back is typed too, as [Pi's](#pi-where-you-left-it) is, and nothing runs before your
+Enter:
+
+```
+% copilot '--deny-tool=shell(git push)' --resume=7c1e0a52-4b0f-4d0e-9a55-3f1f5f0c2b11
+```
+
+- Copilot reports what it may do without asking and what it may not, and the line has those: `--allow-tool`, `--deny-tool`, `--allow-url`, `--deny-url`,
+  `--available-tools`, `--excluded-tools`, `--allow-all-tools`, `--allow-all-paths`, `--allow-all-urls` (which is what `--yolo` means),
+  `--disallow-temp-dir`, `--disable-builtin-mcps`, `--disable-mcp-server`, `--no-custom-instructions`,
+  `--secret-env-vars` and `--sandbox`. **With any other option that it reports there's no line,**
+  such as `--add-dir`. `copilot --resume` has the conversation then.
+- It leaves out the model of `--model`, and `--plan`, which the conversation itself remembers.
 
 ### Any other agent
 

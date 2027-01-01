@@ -6,7 +6,10 @@ id=00000000-0000-7000-8000-$(printf %012d $$)
 previous= option=
 for word; do
   case $previous in --session | resume) id=$word ;; esac
-  case $word in --no-daemon) option=$word ;; esac
+  case $word in
+    --resume=*) id=${word#*=} ;;
+    --no-daemon | --deny-tool=* | --add-dir=*) option=$word ;;
+  esac
   previous=$word
 done
 text() { printf %s "$1" | base64 | tr -d '\n'; }
@@ -67,6 +70,7 @@ while read -r line; do
     elsewhere) FOLDER=/ report $$ "$(now)" "$OSC7577_TOKEN" pi --session "$id" ;;
     *)
       case ${0##*/} in
+        copilot) set -- copilot --resume="$id" ${option:+"$option"} ;;
         crush) set -- "$0" --session "$id" ;;
         codex) set -- "$0" ${option:+"$option"} resume "$id" ;;
         *) set -- pi --session "$id" -t read,grep --no-extensions ;;
