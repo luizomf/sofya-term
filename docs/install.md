@@ -7,27 +7,46 @@
 [tell me](https://github.com/luizomf/sofya-term/issues). An update may ask you to end your open shells first. Then
 [its notes](https://github.com/luizomf/sofya-term/releases) say so, and those of each one after it, so read the newest before you update.
 
-| File | For |
-| --- | --- |
-| `Sofya-macos-arm64.tar.gz` | a Mac with an Apple chip, macOS 13 or newer |
-| `sofya-term-amd64.deb`, `sofya-term-arm64.deb` | Debian 12 and Ubuntu 22.04, or newer |
-| `sofya-term-x86_64.rpm`, `sofya-term-aarch64.rpm` | Fedora 44, or newer |
-| `install.sh` | what the command below runs, on a Mac |
-| `SHA256SUMS` | to see that a file came whole: see [what the checks prove](#what-the-checks-prove) |
+## Which file do I download?
 
-The commands below always get the newest alpha. A Mac with an Intel chip has no download, since I have none to try it on.
-[Building it](developing.md#build) should work.
-
-## On a Mac
-
-In a terminal, to install it or to update it:
+None, if you'd rather not choose. On a Mac with an Apple chip, or on Linux, paste this in a terminal. It gets the right one, of the newest alpha:
 
 ```sh
 curl -fsSL https://github.com/luizomf/sofya-term/releases/latest/download/install.sh | sh
 ```
 
-It gets the app, sees that it came whole and [who signed it](#what-the-checks-prove), and puts it in Applications. It asks for no password. You can
-[read it](../tools/install.sh) first, or do the same by hand, without those two checks:
+On Linux it may ask for your password, and for a yes. Then open Sofya from Applications on a Mac, or from the menu of your desktop on Linux.
+To update it, do the same again. Anywhere else it only says why it can't.
+
+| Your computer | The file, for those who prefer to do it by hand |
+| --- | --- |
+| **Mac** with an Apple chip (M1, M2, M3, M4…) | `Sofya-macos-arm64.tar.gz` |
+| **Mac** with an Intel chip | none: Sofya doesn't have a download for it |
+| **Debian or Ubuntu,** Intel or AMD | `sofya-term-amd64.deb` |
+| **Debian or Ubuntu,** ARM | `sofya-term-arm64.deb` |
+| **Fedora,** Intel or AMD | `sofya-term-x86_64.rpm` |
+| **Fedora,** ARM | `sofya-term-aarch64.rpm` |
+| **Windows** | none: Sofya doesn't run there |
+
+Not sure which one you have?
+
+- **Mac:** Apple menu, About This Mac. It says "Apple M…" or "Intel". Sofya needs macOS 13 or newer.
+- **Linux:** in a terminal, `uname -m` says `x86_64` for Intel or AMD, and `aarch64` for ARM.
+  Sofya needs Debian 12, Ubuntu 22.04 or Fedora 44, or a newer one, and a desktop on Wayland: it doesn't open on X11.
+  `echo $XDG_SESSION_TYPE` says which of the two yours is on, and many desktops let you choose where you log in.
+
+If Linux says that it has no `curl`, install that first: `sudo apt install curl`, or `sudo dnf install curl` on Fedora.
+
+To remove Sofya, drag it from Applications to the Trash on a Mac.
+On Debian or Ubuntu it's `sudo apt remove sofya-term`, and on Fedora `sudo dnf remove sofya-term`.
+
+`install.sh`, `SHA256SUMS` and the two called "Source code" aren't for you to open.
+The line above runs the first, the second is to check the others, and GitHub adds the source code to every release.
+
+## On a Mac
+
+The line above gets the app, sees that it came whole and [who signed it](#what-the-checks-prove), and puts it in Applications. It asks for no password.
+You can [read it](../tools/install.sh) first, or do the same by hand, without those two checks:
 
 ```sh
 (
@@ -70,16 +89,23 @@ tries may fail with `No route to host`: try again.
 
 ## On Linux
 
-```sh
-curl -fLO https://github.com/luizomf/sofya-term/releases/latest/download/sofya-term-amd64.deb
-sudo apt install ./sofya-term-amd64.deb
-```
+The line above gets the package for your system, sees that it came whole, shows the command that installs it, and runs that with `sudo`.
+If that brings more of your system's own packages, apt or dnf lists them and asks first. Nothing of ours runs as the administrator.
+By hand, on Debian or Ubuntu:
 
 ```sh
-sudo dnf install https://github.com/luizomf/sofya-term/releases/latest/download/sofya-term-x86_64.rpm
+curl -fLO "https://github.com/luizomf/sofya-term/releases/latest/download/sofya-term-$(dpkg --print-architecture).deb"
+sudo apt install "./sofya-term-$(dpkg --print-architecture).deb"
 ```
 
-The same again gets a newer one. [Sofya on Linux](linux.md) has the keys, and what is missing.
+On Fedora:
+
+```sh
+sudo dnf install "https://github.com/luizomf/sofya-term/releases/latest/download/sofya-term-$(uname -m).rpm"
+```
+
+The same again gets a newer one. Another system that is made from one of these may take its package: nobody has tried.
+To remove it ends no shell, so end those that you don't want first. [Sofya on Linux](linux.md) has the keys, and what is missing.
 
 ## What the checks prove
 
@@ -89,7 +115,8 @@ The same again gets a newer one. [Sofya on Linux](linux.md) has the keys, and wh
 - **The signature of the Mac's app proves that our key signed it,** each program of it, and that nobody changed those since. `install.sh` takes no
   other app, and looks before it runs or replaces anything. It doesn't prove that the app is the newest, or that it does no harm: what others wrote
   and we build with is signed too. And Apple doesn't know our certificate.
-- **The packages for Linux have no signature.** For those there's only the sum.
+- **The packages for Linux have no signature.** For those there's only the sum, and your system installs them with the rights of the
+  administrator.
 
 What's left for you to trust is GitHub and the account that this repository belongs to. `install.sh` comes from there too: whoever can put another
 app in a release can put another `install.sh` beside it, one that checks nothing. And whoever can change main can have an app signed. If you don't
@@ -105,12 +132,13 @@ codesign --verify --deep --strict -R='identifier "io.github.luizomf.sofya-term" 
 ## Back to the alpha before
 
 Each alpha stays on [the page of releases](https://github.com/luizomf/sofya-term/releases). Install the older one over the new one, as above, with its
-own address: `releases/download/v0.1.0-alpha.1` instead of `releases/latest/download`. For the one line of a Mac, put it
-before the `sh`:
+own address: `releases/download/v0.1.0-alpha.1` instead of `releases/latest/download`. For the one line, put it before
+the `sh`:
 
 ```sh
 curl -fsSL https://github.com/luizomf/sofya-term/releases/latest/download/install.sh |
   SOFYA_FROM=https://github.com/luizomf/sofya-term/releases/download/v0.1.0-alpha.1 sh
 ```
 
-With `apt`, it's `sudo apt install --allow-downgrades ./FILE`. Your sessions stay, with what runs in them, unless the notes of the newer one say otherwise.
+By hand with `apt`, it's `sudo apt install --allow-downgrades ./FILE`. Your sessions stay, with what runs in them, unless the notes of the newer one
+say otherwise.
