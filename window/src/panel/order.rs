@@ -116,6 +116,8 @@ fn a_window_is_where_it_was_unless_it_needs_its_user() {
     pinned.stage.tabs[0].views_mut().nth(1).unwrap().printed = true;
     pinned.sign(2, Some(Sign::Ended));
     assert_eq!(pinned.panes(), [1, 2, 3], "nor what a program prints or says that it did");
+    pinned.sign(3, Some(Sign::OtherAsks));
+    assert_eq!(pinned.panes(), [1, 2, 3], "nor what an agent asks another, which may take a second to answer");
 }
 
 #[test]

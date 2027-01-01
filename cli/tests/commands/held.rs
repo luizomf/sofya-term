@@ -150,6 +150,28 @@ fn a_program_that_reads_nothing_holds_nobody_forever() {
     home.run(&["respawn-window", "-k", "-t", &pane]).unwrap();
 }
 
+/// An agent that reads the window of another would take the suggestion for a draft of its user. The text is as in tmux.
+#[test]
+fn whoever_reads_what_an_agent_suggests_is_told_that_nobody_typed_it() {
+    let home = Home::new("suggested");
+    let pane = home.open("box", &BOXED.replace("APP", "claude-code").replace("RULE", &"─".repeat(80)));
+    home.see(&pane, "❯\u{a0}Try something");
+    let read = |options: &[&str]| {
+        let Output { stdout, stderr, .. } =
+            home.type_in(None, &[&["capture-pane", "-p", "-t", &pane], options].concat());
+        [stdout, stderr].map(|said| String::from_utf8(said).unwrap())
+    };
+    let [text, said] = read(&[]);
+    assert!(text.contains("❯\u{a0}Try something\n") && !text.contains("nobody"), "{text}");
+    assert!(said.starts_with("sofya: nobody typed") && said.lines().count() == 1, "{said}");
+    assert_eq!(read(&["-e"])[1], "", "there it's seen to be faint");
+    assert_eq!(read(&["-E", "0"])[1], "", "it isn't in the first row");
+    let mut hand = home.leave_a_line(1, "half a thought");
+    home.see(&pane, "❯\u{a0}half a thought");
+    assert_eq!(read(&[])[1], "", "this one is a draft");
+    hand.types("\r");
+}
+
 /// One agent gives work to another, in whose input box somebody left a draft. With nobody to ask, it only has the
 /// answer to go by, and follows it to the letter.
 #[test]

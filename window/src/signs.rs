@@ -1,6 +1,9 @@
 //! The sign for each state of a pane, the same in the panel, on a tab and in the row of panes. They're drawn here, all
 //! of one width, so that they don't depend on a font and nothing moves when one changes. Each also has its own shape,
 //! for people who can't tell the colors apart.
+//!
+//! An agent that works for another one has the same shapes, smaller, dimmer and still. So whatever is large or moves is
+//! the user's, among many.
 
 use std::{
     f32::consts::TAU,
@@ -16,6 +19,7 @@ use crate::{
     panel::on_panel,
     row::tint,
     system,
+    theme::mix,
 };
 
 /// The size of the box that each is drawn in, in units of its own.
@@ -27,6 +31,9 @@ const PACE: Duration = Duration::from_millis(125);
 const GAP: f32 = 0.28;
 /// The least contrast between a colored sign and what is around it.
 const STANDS_OUT: f32 = 3.0;
+/// For an agent that works for another: the size of its sign, and how much of the color.
+const SMALL: f32 = 0.8;
+const DIMMER: f32 = 0.7;
 
 /// The state of a pane, from the least to the most urgent. If several apply, the last one shows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -34,8 +41,13 @@ pub enum State {
     Asleep,
     /// Something was printed since somebody was there.
     Printed,
+    /// An agent works there for another one, or for a script.
+    OtherWorks,
+    OtherAnswered,
     /// Its agent works.
     Works,
+    /// The one that works for another stands still until somebody answers it, which nobody may have noticed.
+    OtherAsks,
     Rang,
     /// Its agent has answered, and nobody has seen that yet.
     Answered,
@@ -53,6 +65,9 @@ impl State {
             Self::Needs => on_panel(3, STANDS_OUT),
             Self::Answered => on_panel(2, STANDS_OUT),
             Self::Works => on_panel(4, STANDS_OUT),
+            Self::OtherAsks => dimmer(Self::Needs),
+            Self::OtherAnswered => dimmer(Self::Answered),
+            Self::OtherWorks => dimmer(Self::Works),
             Self::Rang => tint(0.9),
             Self::Printed => tint(0.62),
             Self::Asleep => tint(0.5),
@@ -60,11 +75,17 @@ impl State {
     }
 }
 
+fn dimmer(state: State) -> Rgb {
+    mix(tint(0.0), state.color(), DIMMER)
+}
+
 pub struct Signs {
     side: u16,
     /// The ring with its gap in each place, side by side.
     ring: Arc<Image>,
     others: [Arc<Image>; 5],
+    /// A ring that never turns, a check and a dot.
+    small: [Arc<Image>; 3],
 }
 
 impl Signs {
@@ -72,7 +93,13 @@ impl Signs {
         let one = |ink: fn([f32; 2]) -> f32| Arc::new(draw(side, 1, |_, at, scale| cover(ink(at), scale)));
         let turned = |step: u16, at, scale| ring(at, f32::from(step) / f32::from(STEPS), scale);
         let others = [moon, plus, bell, check, dot].map(one);
-        Self { side, ring: Arc::new(draw(side, STEPS, turned)), others }
+        let smaller = |ink: fn([f32; 2], f32) -> f32| {
+            let at = |at: [f32; 2]| at.map(|at| (at - BOX / 2.0) / SMALL + BOX / 2.0);
+            Arc::new(draw(side, 1, |_, place, scale| ink(at(place), scale * SMALL)))
+        };
+        let small =
+            [|at, scale| ring(at, 0.0, scale), |at, scale| cover(check(at), scale), |at, scale| cover(dot(at), scale)];
+        Self { side, ring: Arc::new(draw(side, STEPS, turned)), others, small: small.map(smaller) }
     }
 
     pub const fn side(&self) -> u16 {
@@ -81,6 +108,7 @@ impl Signs {
 
     pub fn mark(&self, state: State, at: [i32; 2]) -> Mark {
         let [moon, plus, bell, check, dot] = &self.others;
+        let [small_ring, small_check, small_dot] = &self.small;
         let (image, from) = match state {
             State::Works => (&self.ring, [step().unwrap_or(0) * self.side, 0]),
             State::Asleep => (moon, [0, 0]),
@@ -88,6 +116,9 @@ impl Signs {
             State::Rang => (bell, [0, 0]),
             State::Answered => (check, [0, 0]),
             State::Needs => (dot, [0, 0]),
+            State::OtherWorks => (small_ring, [0, 0]),
+            State::OtherAnswered => (small_check, [0, 0]),
+            State::OtherAsks => (small_dot, [0, 0]),
         };
         let at = at.map(|at| i16::try_from(at).unwrap_or(i16::MAX));
         let image = Some(Part { image: Arc::clone(image), from });
@@ -205,7 +236,17 @@ fn ring(at: [f32; 2], turn: f32, scale: f32) -> f32 {
 mod tests {
     use super::*;
 
-    const ALL: [State; 6] = [State::Asleep, State::Printed, State::Works, State::Rang, State::Answered, State::Needs];
+    const ALL: [State; 9] = [
+        State::Asleep,
+        State::Printed,
+        State::OtherWorks,
+        State::OtherAnswered,
+        State::Works,
+        State::OtherAsks,
+        State::Rang,
+        State::Answered,
+        State::Needs,
+    ];
 
     /// The pixels of a sign, in the size for a Retina display.
     fn drawn(signs: &Signs, state: State) -> Vec<u8> {
@@ -238,10 +279,10 @@ mod tests {
         let mut marks = ALL.map(|state| signs.mark(state, [0, 0]));
         let from = |marks: &[Mark]| marks.iter().map(|mark| mark.image.as_ref().unwrap().from[0]).collect::<Vec<_>>();
         assert!(signs.turn_to(Some(5), &mut marks));
-        assert_eq!(from(&marks), [0, 0, 5 * 28, 0, 0, 0]);
+        assert_eq!(from(&marks), [0, 0, 0, 0, 5 * 28, 0, 0, 0, 0]);
         assert!(!signs.turn_to(None, &mut marks), "nothing to paint again");
-        assert_eq!(from(&marks), [0; 6]);
-        assert!(!signs.turn_to(Some(5), &mut marks[3..]), "with no ring there's nothing to paint again either");
+        assert_eq!(from(&marks), [0; 9]);
+        assert!(!signs.turn_to(Some(5), &mut marks[5..]), "with no ring there's nothing to paint again either");
         let now = Instant::now();
         assert!(next_turn() >= now + PACE, "no sooner after what something else had painted");
     }
@@ -249,6 +290,6 @@ mod tests {
     #[test]
     fn what_its_user_has_to_do_something_about_goes_before_the_rest() {
         assert!(ALL.is_sorted());
-        assert_eq!(ALL.map(State::calls), [false, false, false, true, true, true]);
+        assert_eq!(ALL.map(State::calls), [false, false, false, false, false, false, true, true, true]);
     }
 }

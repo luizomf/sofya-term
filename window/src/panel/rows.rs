@@ -77,16 +77,18 @@ impl Entry {
         (!self.here, self.visited == 0, !self.awake, Reverse(self.visited))
     }
 
-    /// Makes one of the shells of a window. Of those, it has what asks most, and the last use.
+    /// Makes one of the shells of a window. Of those, it has the sign that its tab shows too, and the last use.
     pub fn with(self, splits: Vec<Self>) -> Self {
         let any = |has: fn(&Self) -> bool| splits.iter().any(has);
+        let signs = splits.iter().filter_map(|one| one.sign.map(|sign| (sign, sign.state(one.awake))));
+        let sign = signs.filter(|(_, state)| state.is_some()).max_by_key(|(_, state)| *state).map(|(sign, _)| sign);
         Self {
             awake: any(|one| one.awake),
             away: any(|one| one.away),
             rang: any(|one| one.rang),
             printed: any(|one| one.printed),
             here: any(|one| one.here),
-            sign: splits.iter().filter_map(|one| one.sign.filter(|sign| sign.state(one.awake).is_some())).min(),
+            sign,
             visited: splits.iter().map(|one| one.visited).max().unwrap_or(0),
             agent: None,
             words: String::new(),

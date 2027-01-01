@@ -73,8 +73,10 @@ impl Said {
     fn how(&self, now: u64) -> String {
         let how = match self.sign {
             Some(Sign::Needs) => "needs you",
-            Some(Sign::Ended) => "answered",
-            Some(Sign::Works) => "works",
+            // Its user has nothing to do, and the color isn't that of a call either.
+            Some(Sign::OtherAsks) => "asks another agent",
+            Some(Sign::Ended | Sign::OtherEnded) => "answered",
+            Some(Sign::Works | Sign::OtherWorks) => "works",
             None => "",
         };
         let ago = self.since.map_or_default(|since| ago(since, now));
@@ -169,7 +171,7 @@ impl Look {
         let mut from = f64::from(start + long(PICTURE) + long(AFTER_PICTURE));
         let needs = said.sign == Some(Sign::Needs);
         let how = if needs { settings::now().theme.colors.palette[3] } else { tint(DIM) };
-        let asked = if needs { said.words.as_str() } else { "" };
+        let asked = if needs || said.sign == Some(Sign::OtherAsks) { said.words.as_str() } else { "" };
         for (text, color, is_name) in [
             (said.name.as_str(), tint(1.0), true),
             (&said.how(now), how, false),
@@ -318,11 +320,35 @@ mod tests {
     }
 
     #[test]
+    fn what_an_agent_asks_is_there_and_only_its_user_is_called() {
+        let mut look = Look::new(2.0);
+        let area = area(&place(1600), 2.0).unwrap();
+        let yellow = settings::now().theme.colors.palette[3];
+        let mut shows = |sign, words: &str| {
+            let said = Said { name: "claude".into(), sign: Some(sign), words: words.into(), ..Said::default() };
+            let marks = look.marks(area, &said, None, 0);
+            (marks.len(), marks.iter().any(|mark| mark.color == yellow))
+        };
+        for (sign, asks, calls) in [
+            (Sign::Needs, true, true),
+            (Sign::OtherAsks, true, false),
+            (Sign::OtherEnded, false, false),
+            (Sign::OtherWorks, false, false),
+        ] {
+            let ((without, _), (with, is_yellow)) = (shows(sign, ""), shows(sign, "run it"));
+            assert_eq!((with > without, is_yellow), (asks, calls), "{sign:?}");
+        }
+    }
+
+    #[test]
     fn it_says_how_an_agent_is_and_since_when() {
         let how = |sign, since| Said { sign, since, ..Said::default() }.how(33 * 60_000);
         assert_eq!(how(Some(Sign::Works), Some(0)), "works 33m");
         assert_eq!(how(Some(Sign::Needs), Some(29 * 60_000)), "needs you 4m");
         assert_eq!(how(Some(Sign::Ended), Some(33 * 60_000)), "answered", "a moment ago");
+        assert_eq!(how(Some(Sign::OtherWorks), Some(0)), "works 33m");
+        assert_eq!(how(Some(Sign::OtherAsks), Some(29 * 60_000)), "asks another agent 4m");
+        assert_eq!(how(Some(Sign::OtherEnded), Some(33 * 60_000)), "answered");
         assert_eq!(how(None, None), "");
     }
 }

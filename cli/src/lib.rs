@@ -22,6 +22,7 @@ mod relay;
 mod report;
 mod respawn;
 mod split;
+mod suggested;
 mod talk;
 
 use std::{
@@ -99,6 +100,8 @@ pub enum Outcome {
 enum Failure {
     /// It was typed wrong.
     Usage(String),
+    /// It was no failure: somebody asked for the help of the command.
+    Help,
     Unknown(String),
     Other(String),
     /// What was waited for ended badly, and that was printed already.
@@ -312,12 +315,11 @@ pub fn without_help_first(mut words: Vec<OsString>) -> Vec<OsString> {
 #[must_use]
 pub fn run(words: &[OsString]) -> Outcome {
     let Some((name, arguments)) = words.split_first() else { return Outcome::Over(ExitCode::from(2)) };
-    let (mut is_beside, mut is_of_keys, mut help) = (false, false, String::from("sofya --help"));
-    let here = |(whole, short, command): &(&str, &str, Command)| {
-        help = format!("sofya {whole} --help");
+    let (mut is_beside, mut is_of_keys, mut asked) = (false, false, None);
+    let here = |(whole, short, command): &(&'static str, &str, Command)| {
+        asked = Some(*whole);
         if arguments.first().is_some_and(|first| help::asks(whole, first)) {
-            io::stdout().write_all(help::about(whole).as_bytes())?;
-            return Ok(None);
+            return Err(Failure::Help);
         }
         let is_of_windows = ["new-window", "split-window", "join-pane", "move-pane", "break-pane", "select-pane"];
         (is_beside, is_of_keys) = (is_of_windows.contains(whole), *whole == "list-keys");
@@ -349,7 +351,7 @@ pub fn run(words: &[OsString]) -> Outcome {
             }),
             Place::Here => show_here_unless(|| Outcome::Show { pane, from }, |said| show_here(pane, said)),
         },
-        Err(failure) => fail(failure, &help),
+        Err(failure) => fail(failure, asked),
     }
 }
 
@@ -379,7 +381,7 @@ impl Place {
 /// before that.
 fn show_here(pane: u32, said: &[u8]) -> Outcome {
     let done = List::open().map_err(Failure::from).and_then(|list| attach::show(&list, pane, said));
-    done.map_or_else(|failure| fail(failure, "sofya --help"), |()| Outcome::Over(ExitCode::SUCCESS))
+    done.map_or_else(|failure| fail(failure, None), |()| Outcome::Over(ExitCode::SUCCESS))
 }
 
 /// What `sofya` alone does over ssh, or where there's no app.
@@ -391,7 +393,7 @@ pub fn go_to_last() -> Outcome {
     if is_from_afar() {
         return call(None).unwrap_or_else(|said| show_last(&said));
     }
-    let nowhere = || fail(Failure::Other("this is a window of Sofya already".into()), "sofya --help");
+    let nowhere = || fail(Failure::Other("this is a window of Sofya already".into()), None);
     show_here_unless(nowhere, show_last)
 }
 
@@ -401,7 +403,7 @@ fn show_here_unless(in_a_window: impl FnOnce() -> Outcome, show: impl FnOnce(&[u
     match come::is_window() {
         Ok((true, _)) => in_a_window(),
         Ok((false, said)) => show(&said),
-        Err(failure) => fail(failure, "sofya --help"),
+        Err(failure) => fail(failure, None),
     }
 }
 
@@ -416,7 +418,7 @@ fn show_last(said: &[u8]) -> Outcome {
         let found = windows.entry(name, |pane| list.is_awake(pane));
         found.map(|pane| pane.number).ok_or_else(|| Failure::Other("there are no sessions".into()))
     };
-    find().map_or_else(|failure| fail(failure, "sofya --help"), |pane| show_here(pane, said))
+    find().map_or_else(|failure| fail(failure, None), |pane| show_here(pane, said))
 }
 
 /// Whether somebody types and reads here. A command in the background of a shell may do neither.
@@ -436,10 +438,17 @@ pub fn is_in_another_terminal() -> bool {
     is_somebody_elses() && !is_from_afar()
 }
 
-fn fail(failure: Failure, help: &str) -> Outcome {
+/// `command` is the one that was asked for, if it's known.
+fn fail(failure: Failure, command: Option<&str>) -> Outcome {
     match failure {
+        Failure::Help => {
+            let page = command.map_or_else(|| USAGE.into(), help::about);
+            let told = io::stdout().write_all(page.as_bytes());
+            told.map_or_else(|error| fail(error.into(), command), |()| Outcome::Over(ExitCode::SUCCESS))
+        }
         Failure::Usage(why) => {
-            eprintln!("sofya: {why}; {help} says how");
+            let name = command.map_or_default(|command| format!("{command} "));
+            eprintln!("sofya: {why}; sofya {name}--help says how");
             Outcome::Over(ExitCode::from(2))
         }
         Failure::Unknown(why) => {
@@ -528,7 +537,7 @@ fn install(_: &List, _: &[OsString]) -> Done {
 }
 
 fn parse(name: &str, arguments: &[OsString], flags: &str, valued: &str) -> Result<Given, Failure> {
-    Given::parse(name, arguments, flags, valued).map_err(Failure::Usage)
+    Given::parse(name, arguments, flags, valued).map_err(wrong)
 }
 
 fn parse_with(
@@ -538,7 +547,11 @@ fn parse_with(
     valued: &str,
     words: &[&'static str],
 ) -> Result<Given, Failure> {
-    Given::parse_with(name, arguments, flags, valued, words).map_err(Failure::Usage)
+    Given::parse_with(name, arguments, flags, valued, words).map_err(wrong)
+}
+
+fn wrong(why: String) -> Failure {
+    if why == options::HELP { Failure::Help } else { Failure::Usage(why) }
 }
 
 /// Options and nothing else.

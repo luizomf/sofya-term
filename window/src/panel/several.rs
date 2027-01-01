@@ -121,6 +121,23 @@ fn a_window_goes_to_the_top_when_one_of_its_shells_needs_its_user() {
     assert_eq!(several.items()[0], Item::Window(3));
 }
 
+/// One that stands still until another agent answers it goes before one that only works.
+#[test]
+fn a_window_has_the_sign_that_its_tab_shows() {
+    for (signs, shown) in [
+        ([Sign::Works, Sign::OtherAsks], Sign::OtherAsks),
+        ([Sign::OtherAsks, Sign::Ended], Sign::Ended),
+        ([Sign::OtherWorks, Sign::Works], Sign::Works),
+    ] {
+        let mut several = Several::new("signs", &[3, 4, 5, 6]);
+        several.told = (4..).zip(signs.map(|sign| Told { sign: Some(sign), ..Told::default() })).collect();
+        several.open(true);
+        let rows = several.rows().groups().iter().flat_map(|group| &group.rows);
+        let sign = rows.filter(|row| row.item == Item::Window(4)).find_map(|row| row.entry.sign);
+        assert_eq!(sign, Some(shown), "{signs:?}");
+    }
+}
+
 #[test]
 fn a_search_finds_one_of_several_shells_and_enter_goes_there() {
     let mut several = Several::new("found", &[3, 4, 5, 6]);

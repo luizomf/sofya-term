@@ -674,6 +674,18 @@ fn a_command_says_how_it_is_used_and_does_nothing() {
         assert!(said.starts_with("sofya kill-window [-t WINDOW]") && !said.contains("rename"), "{said}");
     }
     home.run(&["sl", "--help"]).unwrap(); // asking for help ends no shell
+    // After other options too, as somebody adds it to a line that they have already typed.
+    for (line, page) in [
+        (&["kill-window", "-t", "%1", "--help"][..], &["kill-window", "--help"][..]),
+        (&["kill-w", "-t", "%1", "--help"], &["kill-window", "--help"]),
+        (&["type", "-t", "%1", "--enter", "--help", "exit"], &["type", "--help"]),
+        (&["split-window", "-h", "--help"], &["split-window", "--help"]), // where -h is a side
+        (&["--host", "box", "--help"], &["--help"]),
+    ] {
+        let said = home.run(line).unwrap();
+        assert!(said.len() > 100 && said == home.run(page).unwrap(), "{line:?}: {said}");
+    }
+    assert!(home.run(&["type", "-t", "%1", "--no-wait", "--enter", "echo", "--help"]).is_ok(), "that's of the text");
     assert_eq!(home.panes().len(), 1);
     let (code, why) = home.run(&["killw", "-x"]).unwrap_err();
     assert_eq!((code, &*why), (2, "sofya: kill-window doesn't know -x; sofya kill-window --help says how"));

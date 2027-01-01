@@ -22,7 +22,7 @@ machine. [The signs](using.md#the-signs) say at a glance who works, who answered
 | it answered or failed, a minute or more after your last Enter | calls at once |
 | it answered sooner than that | calls when the minute is over, if you haven't been there |
 | you're looking at that window | doesn't call, unless you touch nothing for two minutes |
-| another agent, or a script, gave it the work | never calls. It's for whoever asked, even if that one is gone by then: `sofya list-windows -a` says how each one is |
+| another agent, or a script, gave it the work | never calls. It's for whoever asked, even if that one is gone by then. [A small, dim sign](using.md#the-signs) says how it is |
 
 It makes no sound while a program listens to a microphone, or when nobody has touched the Mac for half an hour. While the screen is
 recorded or shared it shows only the marks, and the newest notification comes after. System Settings, Notifications and
@@ -442,6 +442,9 @@ can come from a file, too: `sofya type -t %17 < notes.txt`. Typing in a window t
 ### Read and list
 
 - `sofya capture-pane -S - > FILE` saves the whole scrollback. `-e` keeps the colors, and `-J` joins the lines that were wrapped.
+- Claude Code suggests something in its input box while that's empty, as `❯ commit this`. On the screen it's faint, and in plain text it looks typed.
+  So `capture-pane` says in the standard error that nobody typed it, and with `-e` you see the code for faint, `ESC[2m`. It's no draft of
+  anybody, and there's nothing to clear.
 - `sofya display -p -t %17 '#{pane_status}'` prints `working`, or one of the words above.
 - `sofya list-panes -a` lists every shell: where it is, its id, whether it's awake, its program, its folder and how it is, and `list-windows -a` one
   line for each window. `-F '…'` takes tmux's names:

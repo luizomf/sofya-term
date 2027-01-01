@@ -7,6 +7,9 @@ use std::{
     time::Duration,
 };
 
+/// In place of an error, when somebody asks for the help after other options.
+pub const HELP: &str = "--help";
+
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Given {
     set: Vec<(char, Option<OsString>)>,
@@ -44,6 +47,9 @@ impl Given {
             }
             if let Some(word) = letters.strip_prefix('-') {
                 let (word, value) = word.split_once('=').map_or((word, None), |(word, value)| (word, Some(value)));
+                if word == "help" && value.is_none() {
+                    return Err(HELP.into());
+                }
                 let found = words.iter().map(|one| (one.trim_end_matches('='), one.ends_with('=')));
                 let (name, takes) = found
                     .into_iter()

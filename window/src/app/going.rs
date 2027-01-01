@@ -52,7 +52,16 @@ impl App {
         told.retain(|number, _| listed.has(*number)); // one may have just ended
         let Some(next) = next_call(&told, here) else {
             let is_here = told.get(&here).and_then(|told| told.sign) == Some(Sign::Needs);
-            window.remark(if is_here { "no other window needs you" } else { "no window needs you" }.into());
+            // That one is for whoever gave it the work. But they may be gone, and its user looks for who waits.
+            let asks_another = told.values().any(|told| told.sign == Some(Sign::OtherAsks));
+            window.remark(
+                match (is_here, asks_another) {
+                    (true, _) => "no other window needs you",
+                    (false, true) => "no window needs you, but one asks another agent",
+                    (false, false) => "no window needs you",
+                }
+                .into(),
+            );
             return Ok(());
         };
         self.show(events, next, Some(self.tab_for(next, here)))
