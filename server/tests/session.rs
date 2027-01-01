@@ -1531,6 +1531,18 @@ fn a_shell_that_says_at_its_prompt_that_it_can_tell_pastes_is_asked_nothing_afte
     }
 }
 
+/// A window draws the columns that it has, and `sofya attach` would draw nothing of a screen with others.
+#[test]
+fn a_program_that_asks_for_132_columns_leaves_the_screen_with_those_of_its_window() {
+    let server =
+        Server::start("columns", &sh("printf 'before'; sleep 0.3; printf '\\033[?40h\\033[?3hafter'; sleep 60"));
+    let mut window = server.window();
+    window.see("before");
+    let columns = window.frame.cols;
+    window.see("after");
+    assert_eq!(window.frame.cols, columns);
+}
+
 #[test]
 fn clearing_leaves_the_line_of_the_cursor_or_asks_the_shell_for_its_prompt() {
     let numbers = "n=0; while [ $n -lt 50 ]; do n=$((n+1)); echo line $n; done; printf 'last '";

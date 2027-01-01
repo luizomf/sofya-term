@@ -1033,6 +1033,7 @@ impl<'a> Session<'a> {
                     let words = if is_still { self.give_back(Some(words))? } else { words.into() };
                     let words = self.put_at_the_left(words);
                     self.take_in(&words, arrived)?;
+                    self.keep_size()?;
                     self.bring_title_back()?;
                     last = Instant::now();
                     (self.printed, self.printed_at) = (last, SystemTime::now());
@@ -1645,6 +1646,16 @@ impl<'a> Session<'a> {
     fn is_direct(&self) -> Outcome<bool> {
         let reports = self.direct.stands && !self.turn.reports().is_empty();
         Ok(reports && self.terminal.kitty_keyboard_flags()? != KittyKeyFlags::DISABLED)
+    }
+
+    /// A program may ask the terminal for 80 or 132 columns. The window has the ones that it has, and whoever draws
+    /// the screen counts on them.
+    fn keep_size(&mut self) -> Outcome<()> {
+        let Size { cols, rows, cell } = self.size;
+        if self.terminal.cols()? != cols {
+            self.terminal.resize(cols, rows, cell[0].into(), cell[1].into())?;
+        }
+        Ok(())
     }
 
     fn resize(&mut self, size: Size) -> Outcome<()> {
