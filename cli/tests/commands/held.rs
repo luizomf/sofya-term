@@ -241,3 +241,39 @@ fn an_agent_works_in_another_window_when_a_line_was_left_in_the_first() {
     hand.types("ne\r");
     home.see("%1", "\nmine\n");
 }
+
+/// An agent that reads each key. At the first letter of what it's told it asks for a permission, as one does that was at
+/// work when the message came. It notes an Enter that it gets while it asks.
+const ASKS_AT_ONCE: &str = r#"
+say() { printf '\033]7501;%s\a' "$1"; }
+key() { dd bs=1 count=1 2>/dev/null | od -An -tx1 | tr -d ' \n'; }
+stty -icanon -echo min 1 time 0
+say 'state=idle:app=agent'
+first=$(key)
+say 'state=blocked:kind=permission:msg=cm0gLXJmIGJ1aWxk'
+echo "it asks" >> log
+while :; do
+  byte=$(key)
+  [ "$byte" = 0d ] || [ "$byte" = 0a ] && { echo "an Enter answered" >> log; break; }
+done
+say 'state=working'
+sleep 120
+"#;
+
+/// The Enter of a message waits until the agent has read the text. A question that came meanwhile isn't answered by it.
+#[test]
+fn the_enter_of_a_message_answers_no_question_that_came_after_its_text() {
+    let home = Home::new("held-asks");
+    fs::write(home.folder.join(".zshrc"), "PS1='%% '\nunset HISTFILE\n").unwrap();
+    fs::write(home.folder.join("asks"), ASKS_AT_ONCE).unwrap();
+    assert_eq!(home.with_zsh(&["new", "-dP", "-F", "#{pane_id}"]), (0, "%1".into()));
+    let there = ["type", "-t", "%1", "--timeout", "20", "--enter"];
+    assert_eq!(home.with_zsh(&[there.as_slice(), &["sh asks"]].concat()), (0, "idle".into()));
+    let (code, said) = home.with_zsh(&[there.as_slice(), &["--no-wait", "hello"]].concat());
+    assert!(code == 1 && said.contains("with no Enter"), "{code}: {said}");
+    thread::sleep(Duration::from_secs(2));
+    assert_eq!(home.file("log"), "it asks\n", "no Enter came");
+    // Whoever saw the question may still answer it.
+    assert_eq!(home.with_zsh(&[there.as_slice(), &["--no-wait", "--anyway", ""]].concat()).0, 0);
+    home.until("the answer", || home.file("log").contains("an Enter answered"));
+}

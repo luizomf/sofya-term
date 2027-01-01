@@ -79,6 +79,9 @@ const OVER: &str = "its command ended, and an Enter there runs it again: send-ke
 const ASKS: &str = "the program there asks something, and an Enter would answer: look with capture-pane, and answer \
                     with send-keys, or with type --anyway";
 
+const ASKED: &str = "the text is there with no Enter: the program began to ask something before the Enter went, and \
+                     it would have answered. Look with capture-pane, and answer with send-keys";
+
 const BUSY: &str = "a command still runs there, and would get this: wait-window waits for it, and --text is for one that reads \
                     what you type, as Python does";
 const READS: &str = "the program there reads what you type and doesn't say when it's done. If this is for it, type it with \
@@ -247,6 +250,16 @@ impl Session<'_> {
             if !self.outgoing.waits() {
                 self.waits_since = None;
                 return Ok(());
+            }
+            // The question wasn't there when the text went, and an Enter now would be its answer.
+            if self.turn.is_blocked()
+                && let Some(whose) = self.outgoing.take_back()
+            {
+                self.waits_since = None;
+                if let Some(client) = self.clients.iter_mut().find(|client| client.id == whose) {
+                    client.answer(&Reply::Failed(ASKED.into()));
+                }
+                continue;
             }
             let now = Instant::now();
             let is_unread = self.is_unread();
@@ -562,9 +575,10 @@ impl Session<'_> {
         // alone, since its user sees the line and may want zsh to expand it.
         let expands = self.expands && !is_bash && self.is_first(now);
         self.outgoing.told_by = (reader == Reader::Agent).then_some(id);
+        self.outgoing.heeds_questions = !typing.anyway;
         let typed = self.type_all(typing.steps, expands, who);
         self.outgoing.then(Given::All(id));
-        self.outgoing.told_by = None;
+        (self.outgoing.told_by, self.outgoing.heeds_questions) = (None, false);
         typed?;
         Ok(Progress::Going(Errand::Typing(reader), None))
     }

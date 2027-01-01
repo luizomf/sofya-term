@@ -427,7 +427,8 @@ gives up with 3 and types nothing. An Enter by itself that would send their line
 In a shell, open another window. In Claude Code, `sofya send-keys -t %17 C-s` sets the draft aside, and it comes back once your message is
 sent.
 
-`type` pastes text, and `send-keys` presses keys, by tmux's names. `type` never presses Enter on a question: that would be an answer. Text
+`type` pastes text, and `send-keys` presses keys, by tmux's names. `type` never presses Enter on a question: that would be an answer. If the
+program begins to ask after the text went and before its Enter, the Enter stays out and `type` fails, with the text still there. Text
 can come from a file, too: `sofya type -t %17 < notes.txt`. Typing in a window that sleeps wakes it.
 
 ### Read and list
