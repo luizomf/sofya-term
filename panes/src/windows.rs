@@ -1,0 +1,149 @@
+//! The windows of the list: one or more panes that show together, in one place of the row and with one name.
+//!
+//! Each pane has a copy of both, so that they outlive any of them. The place is the lowest of its panes, and the name
+//! that of the first one. A pane that can't be shown with the others is a window by itself, so that each is always in
+//! exactly one.
+
+use std::{
+    cmp::Reverse,
+    collections::{HashMap, HashSet},
+    iter,
+};
+
+use crate::{
+    Damage, Pane, Shape, Splits,
+    list::{compare, place},
+};
+
+#[derive(Clone, Debug)]
+pub struct Window<'a> {
+    first: &'a Pane,
+    others: Vec<&'a Pane>,
+    /// Where each of its panes is. It has no others.
+    pub shape: Shape,
+}
+
+impl<'a> Window<'a> {
+    const fn alone(pane: &'a Pane) -> Self {
+        Self { first: pane, others: vec![], shape: Shape::One(pane.number) }
+    }
+
+    /// Its panes, in the order of `Shape::panes`.
+    pub fn panes(&self) -> impl Iterator<Item = &'a Pane> + '_ {
+        iter::once(self.first).chain(self.others.iter().copied())
+    }
+
+    /// The one that gives the window its name.
+    #[must_use]
+    pub const fn first(&self) -> &'a Pane {
+        self.first
+    }
+
+    #[must_use]
+    pub const fn is_split(&self) -> bool {
+        !self.others.is_empty()
+    }
+
+    #[must_use]
+    pub fn has(&self, number: u32) -> bool {
+        self.panes().any(|pane| pane.number == number)
+    }
+
+    #[must_use]
+    pub fn session(&self) -> &'a str {
+        &self.first.session
+    }
+
+    #[must_use]
+    pub fn label(&self) -> String {
+        self.first.label()
+    }
+
+    /// The pane that its user is in, or was last.
+    #[must_use]
+    pub fn current(&self) -> &'a Pane {
+        self.panes().max_by_key(|pane| (pane.visited, Reverse(self.index(pane)))).unwrap_or(self.first)
+    }
+
+    /// Which of its panes this is, from 1.
+    #[must_use]
+    pub fn index(&self, pane: &Pane) -> usize {
+        self.panes().take_while(|one| one.number != pane.number).count() + 1
+    }
+
+    /// The pane that stands for it in the row, as it does in an older version, which shows each of them there.
+    pub(crate) fn lowest(&self) -> &'a Pane {
+        self.panes().min_by_key(|pane| place(pane)).unwrap_or(self.first)
+    }
+}
+
+/// All windows, by session and in the order of their row. A pane that can't be read comes last, in no session.
+#[derive(Clone, Debug)]
+pub struct Windows<'a> {
+    all: Vec<Window<'a>>,
+    /// A pane that can't be read. It may be before any other.
+    lost: Option<u32>,
+    /// Why it isn't known which panes are one window.
+    damage: Option<Damage>,
+}
+
+impl<'a> Windows<'a> {
+    #[must_use]
+    pub fn of(panes: &'a [Pane], splits: &Splits) -> Self {
+        let known: HashMap<_, _> =
+            panes.iter().filter(|pane| pane.damage.is_none()).map(|pane| (pane.number, pane)).collect();
+        let mut all: Vec<_> = splits.shapes().filter_map(|shape| together(shape, &known)).collect();
+        let taken: HashSet<_> = all.iter().flat_map(Window::panes).map(|pane| pane.number).collect();
+        all.extend(panes.iter().filter(|pane| !taken.contains(&pane.number)).map(Window::alone));
+        all.sort_by(|one, other| compare(one.lowest(), other.lowest()));
+        let lost = panes.iter().find(|pane| pane.damage.is_some()).map(|pane| pane.number);
+        Self { all, lost, damage: splits.damage().cloned() }
+    }
+
+    /// Why the window in a place may not be the one that somebody means, if that is so.
+    pub(crate) fn doubt(&self, target: &str) -> Option<String> {
+        let lost = self.lost.map(|lost| format!("%{lost} can't be read, and may have been {target}"));
+        let unknown = || self.damage.as_ref().map(|why| format!("which windows are split can't be read ({why})"));
+        lost.or_else(unknown).map(|why| format!("{why}: say which one by its %NUMBER"))
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = &Window<'a>> {
+        self.all.iter()
+    }
+
+    /// The windows of a session, in the order of their row.
+    pub fn session<'b>(&'b self, name: &str) -> impl Iterator<Item = &'b Window<'a>> {
+        self.iter().filter(move |window| window.first.damage.is_none() && window.session() == name)
+    }
+
+    /// The window where this pane is.
+    #[must_use]
+    pub fn of_pane(&self, number: u32) -> Option<&Window<'a>> {
+        self.iter().find(|window| window.has(number))
+    }
+
+    /// The window of a session that its user is in, or was last.
+    #[must_use]
+    pub fn current(&self, name: &str) -> Option<&Window<'a>> {
+        self.session(name).max_by_key(|window| {
+            let lowest = window.lowest();
+            (window.current().visited, Reverse((lowest.order, lowest.number)))
+        })
+    }
+
+    /// Its place in its session, from 1 and without gaps.
+    #[must_use]
+    pub fn index(&self, window: &Window<'_>) -> usize {
+        self.session(window.session()).take_while(|one| one.first.number != window.first.number).count() + 1
+    }
+}
+
+/// The panes of a shape that can show together: those that are there, in the session of the first.
+fn together<'a>(shape: &Shape, known: &HashMap<u32, &'a Pane>) -> Option<Window<'a>> {
+    let mut panes = shape.panes().into_iter().filter_map(|number| known.get(&number).copied());
+    let first = panes.next()?;
+    let others: Vec<_> = panes.filter(|pane| pane.session == first.session).collect();
+    let is_here = |number| number == first.number || others.iter().any(|pane| pane.number == number);
+    let shape = shape.clone().with_only(&mut { is_here })?;
+    Some(Window { first, others, shape })
+}

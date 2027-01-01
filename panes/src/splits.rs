@@ -1,0 +1,406 @@
+//! Which panes show together. `panes/splits` has a tree for each window with more than one:
+//!
+//! ```json
+//! {"windows": [{"shape": {"across": 0.5, "first": 17, "second": {"down": 0.6, "first": 19, "second": 23}}}]}
+//! ```
+//!
+//! A window of one isn't there, and without any split there's no such file. The panes are the truth and this is a hint:
+//! it says what shows together, and never that a pane exists or is gone. So whoever reads skips what it can't show,
+//! and a pane that no tree names is a window by itself. Only a number whose own file is gone leaves the tree: when the
+//! machine is turned off all shells end at once, and the splits have to be there the next time.
+//!
+//! A file that can't be understood is never written over by itself, since a newer version may have left it. Then every
+//! pane is a window by itself. See `List::set_splits_aside`.
+
+use std::{
+    collections::HashSet,
+    fs,
+    io::{self, ErrorKind},
+    path::PathBuf,
+};
+
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value, json};
+
+use crate::{
+    Damage, List,
+    list::{is_of_this_file, replace},
+};
+
+const FILE: &str = "splits";
+
+/// How many splits can be inside each other. JSON with more than 128 levels can't be read back.
+const DEEPEST: usize = 64;
+
+/// How little of the room one side can have. The window that draws it has limits of its own, in columns and rows.
+const LEAST: f64 = 0.02;
+
+/// Where something new goes beside what is there.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Side {
+    Left,
+    Right,
+    Up,
+    Down,
+}
+
+/// The place for a pane that comes into a window.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Spot {
+    /// The pane that it goes beside.
+    pub of: u32,
+    /// Beside all the panes of that window, and not that one alone.
+    pub whole: bool,
+    pub side: Side,
+    /// How much of the room it takes there, from 0 to 1.
+    pub share: f64,
+}
+
+/// What a window shows: one pane, or two parts with a line between them.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Shape {
+    One(u32),
+    Two(Box<Two>),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Two {
+    /// The second is below the first, and not at its right.
+    pub down: bool,
+    /// How much of the room the first has, from 0 to 1.
+    pub share: f64,
+    pub first: Shape,
+    pub second: Shape,
+    /// Fields of a later version.
+    rest: Map<String, Value>,
+}
+
+impl Shape {
+    /// The panes, from the first to the last: at the left before the right, and above before below.
+    #[must_use]
+    pub fn panes(&self) -> Vec<u32> {
+        match self {
+            Self::One(number) => vec![*number],
+            Self::Two(two) => [two.first.panes(), two.second.panes()].concat(),
+        }
+    }
+
+    #[must_use]
+    pub fn has(&self, number: u32) -> bool {
+        match self {
+            Self::One(one) => *one == number,
+            Self::Two(two) => two.first.has(number) || two.second.has(number),
+        }
+    }
+
+    /// What is left with only the panes that stay. What was beside one that goes gets its room.
+    #[must_use]
+    pub fn with_only(self, stays: &mut impl FnMut(u32) -> bool) -> Option<Self> {
+        match self {
+            Self::One(number) => stays(number).then_some(self),
+            Self::Two(two) => {
+                let Two { down, share, first, second, rest } = *two;
+                match (first.with_only(stays), second.with_only(stays)) {
+                    (Some(first), Some(second)) => Some(Self::Two(Box::new(Two { down, share, first, second, rest }))),
+                    (first, second) => first.or(second),
+                }
+            }
+        }
+    }
+
+    /// Adds a pane. False if the one that it goes beside isn't here.
+    fn add(&mut self, number: u32, spot: Spot) -> bool {
+        if !self.has(spot.of) {
+            return false;
+        }
+        if let Self::Two(two) = self
+            && !spot.whole
+        {
+            return two.first.add(number, spot) || two.second.add(number, spot);
+        }
+        let (there, new) = (self.clone(), Self::One(number));
+        let (first, second, share) = match spot.side {
+            Side::Left | Side::Up => (new, there, spot.share),
+            Side::Right | Side::Down => (there, new, 1.0 - spot.share),
+        };
+        let down = matches!(spot.side, Side::Up | Side::Down);
+        *self = Self::Two(Box::new(Two { down, share: within(share), first, second, rest: Map::new() }));
+        true
+    }
+
+    /// What has the line between these two panes, if they are in this shape.
+    fn between(&mut self, one: u32, other: u32) -> Option<&mut Two> {
+        let Self::Two(two) = self else { return None };
+        let is_here = |first: u32, second: u32| two.first.has(first) && two.second.has(second);
+        if is_here(one, other) || is_here(other, one) {
+            return Some(two);
+        }
+        let Two { first, second, .. } = &mut **two;
+        first.between(one, other).or_else(|| second.between(one, other))
+    }
+
+    fn exchange(&mut self, one: u32, other: u32) {
+        match self {
+            Self::One(number) if *number == one => *number = other,
+            Self::One(number) if *number == other => *number = one,
+            Self::One(_) => {}
+            Self::Two(two) => {
+                two.first.exchange(one, other);
+                two.second.exchange(one, other);
+            }
+        }
+    }
+
+    fn depth(&self) -> usize {
+        match self {
+            Self::One(_) => 0,
+            Self::Two(two) => 1 + two.first.depth().max(two.second.depth()),
+        }
+    }
+
+    fn read(value: Value, depth: usize) -> Result<Self, String> {
+        let mut two = match value {
+            Value::Number(number) => {
+                let pane = number.as_u64().and_then(|number| u32::try_from(number).ok());
+                return pane.map(Self::One).ok_or_else(|| format!("{number} is no pane"));
+            }
+            Value::Object(two) if depth < DEEPEST => two,
+            Value::Object(_) => return Err("there are too many splits inside each other".into()),
+            _ => return Err("there's something that is neither a pane nor a split".into()),
+        };
+        let (down, share) = match (two.remove("across"), two.remove("down")) {
+            (Some(share), None) => (false, share),
+            (None, Some(share)) => (true, share),
+            _ => return Err("there's a split of an unknown kind".into()),
+        };
+        let share = within(share.as_f64().ok_or("the share of a split is no number")?);
+        let mut part = |name| Self::read(two.remove(name).ok_or("half of a split is missing")?, depth + 1);
+        Ok(Self::Two(Box::new(Two { down, share, first: part("first")?, second: part("second")?, rest: two })))
+    }
+
+    fn write(&self) -> Value {
+        match self {
+            Self::One(number) => json!(number),
+            Self::Two(two) => {
+                let mut all = two.rest.clone();
+                all.insert(if two.down { "down" } else { "across" }.into(), json!(two.share));
+                all.insert("first".into(), two.first.write());
+                all.insert("second".into(), two.second.write());
+                all.into()
+            }
+        }
+    }
+}
+
+const fn within(share: f64) -> f64 {
+    share.clamp(LEAST, 1.0 - LEAST)
+}
+
+#[derive(Clone, Debug, PartialEq)]
+struct Split {
+    shape: Shape,
+    /// Fields of a later version.
+    rest: Map<String, Value>,
+}
+
+/// All that `panes/splits` says. No pane is in it twice.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(try_from = "Value", into = "Value")]
+pub struct Splits {
+    windows: Vec<Split>,
+    /// Fields of a later version.
+    rest: Map<String, Value>,
+    /// Why nothing is known of them.
+    damage: Option<Damage>,
+}
+
+impl TryFrom<Value> for Splits {
+    type Error = String;
+
+    fn try_from(value: Value) -> Result<Self, String> {
+        let Value::Object(mut rest) = value else { return Err("these are no splits".into()) };
+        let Some(Value::Array(all)) = rest.remove("windows") else { return Err("there are no windows in it".into()) };
+        let mut seen = HashSet::new();
+        let mut windows = vec![];
+        for window in all {
+            let Value::Object(mut rest) = window else { return Err("one of the windows is none".into()) };
+            let shape = Shape::read(rest.remove("shape").ok_or("one of the windows has no shape")?, 0)?;
+            let shape = shape.with_only(&mut |number| seen.insert(number));
+            windows.extend(shape.map(|shape| Split { shape, rest }));
+        }
+        Ok(Self { windows, rest, damage: None })
+    }
+}
+
+impl From<Splits> for Value {
+    fn from(splits: Splits) -> Self {
+        let windows = splits.windows.into_iter().map(|Split { shape, mut rest }| {
+            rest.insert("shape".into(), shape.write());
+            Self::from(rest)
+        });
+        let windows = windows.collect();
+        let mut all = splits.rest;
+        all.insert("windows".into(), windows);
+        all.into()
+    }
+}
+
+impl Splits {
+    /// Why it isn't known which panes are one window.
+    #[must_use]
+    pub const fn damage(&self) -> Option<&Damage> {
+        self.damage.as_ref()
+    }
+
+    pub fn shapes(&self) -> impl Iterator<Item = &Shape> {
+        self.windows.iter().map(|window| &window.shape)
+    }
+
+    /// Keeps only the panes that stay.
+    pub(crate) fn retain(&mut self, mut stays: impl FnMut(u32) -> bool) {
+        let all = std::mem::take(&mut self.windows).into_iter();
+        self.windows =
+            all.filter_map(|Split { shape, rest }| Some(Split { shape: shape.with_only(&mut stays)?, rest })).collect();
+    }
+
+    /// A window of one needs no shape.
+    pub(crate) fn forget_those_alone(&mut self) {
+        self.windows.retain(|window| matches!(window.shape, Shape::Two(_)));
+    }
+
+    /// Puts a pane that is in none of these beside another, which may be alone until now.
+    pub(crate) fn add(&mut self, number: u32, spot: Spot) -> Result<(), String> {
+        if !self.windows.iter_mut().any(|window| window.shape.add(number, spot)) {
+            let mut shape = Shape::One(spot.of);
+            shape.add(number, spot);
+            self.windows.push(Split { shape, rest: Map::new() });
+        }
+        if self.shapes().any(|shape| shape.depth() > DEEPEST) {
+            return Err("that window has too many splits inside each other".into());
+        }
+        Ok(())
+    }
+
+    /// Moves the line between two panes. False if there's none.
+    pub(crate) fn share(&mut self, one: u32, other: u32, share: f64) -> bool {
+        let line = self.windows.iter_mut().find_map(|window| window.shape.between(one, other));
+        line.map(|line| line.share = within(share)).is_some()
+    }
+
+    /// Two panes of a window change places.
+    pub(crate) fn exchange(&mut self, one: u32, other: u32) {
+        if let Some(window) = self.windows.iter_mut().find(|window| window.shape.has(one) && window.shape.has(other)) {
+            window.shape.exchange(one, other);
+        }
+    }
+}
+
+impl List {
+    fn splits_file(&self) -> PathBuf {
+        self.folder().join(FILE)
+    }
+
+    /// Which panes are one window now. Only if there's no such file there are no splits.
+    pub(crate) fn splits(&self) -> io::Result<Splits> {
+        let read = match fs::read(self.splits_file()) {
+            Err(error) if error.kind() == ErrorKind::NotFound => return Ok(Splits::default()),
+            Err(error) if is_of_this_file(&error) => Err(Damage::Unread(error.to_string())),
+            read => serde_json::from_slice(&read?).map_err(|error| Damage::Broken(error.to_string())),
+        };
+        Ok(read.unwrap_or_else(|damage| Splits { damage: Some(damage), ..Splits::default() }))
+    }
+
+    /// For a caller with the lock.
+    pub(crate) fn write_splits(&self, splits: &Splits) -> io::Result<()> {
+        replace(&self.splits_file(), &serde_json::to_vec(splits)?)
+    }
+
+    /// Lets a person split windows again after the file that says which are split became unreadable. It's kept as
+    /// `splits.unread`. Nothing happens if it can be read.
+    ///
+    ///  # Errors
+    ///  When it can't be read for another reason, or not be moved.
+    pub fn set_splits_aside(&self) -> io::Result<()> {
+        let _turn = self.lock()?;
+        if self.splits()?.damage.is_some() {
+            fs::rename(self.splits_file(), self.splits_file().with_extension("unread"))?;
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn read(text: &str) -> Result<Splits, String> {
+        serde_json::from_str(text).map_err(|error| error.to_string())
+    }
+
+    #[test]
+    fn what_a_newer_version_wrote_stays_at_every_level() {
+        let text = r##"{"windows":[{"shape":{"across":0.5,"first":17,"second":{"down":0.6,"first":19,"second":23,"tint":"#fff"},
+            "lit":true},"zoomed":19}],"since":[3]}"##;
+        let mut splits = read(text).unwrap();
+        let as_written = |splits: &Splits| serde_json::to_value(splits).unwrap();
+        assert_eq!(as_written(&splits), serde_json::from_str::<Value>(text).unwrap());
+        splits.add(29, Spot { of: 23, whole: false, side: Side::Left, share: 0.25 }).unwrap();
+        assert!(splits.share(17, 23, 0.3));
+        splits.exchange(17, 19);
+        let second =
+            json!({"down": 0.6, "first": 17, "second": {"across": 0.25, "first": 29, "second": 23}, "tint": "#fff"});
+        let shape = json!({"across": 0.3, "first": 19, "second": second, "lit": true});
+        assert_eq!(as_written(&splits), json!({"windows": [{"shape": shape, "zoomed": 19}], "since": [3]}));
+    }
+
+    #[test]
+    fn what_makes_no_sense_is_damage_and_nothing_panics() {
+        let deep = |depth| {
+            (0..depth)
+                .fold("1".to_owned(), |inner, turn| format!(r#"{{"down":0.5,"first":{},"second":{inner}}}"#, turn + 2))
+        };
+        let with = |shape: &str| format!(r#"{{"windows":[{{"shape":{shape}}}]}}"#);
+        for text in [
+            "",
+            "{}",
+            "[]",
+            "7",
+            "null",
+            r#"{"windows":7}"#,
+            r#"{"windows":[7]}"#,
+            r#"{"windows":[{}]}"#,
+            &with(r#"{"tabs":0.5,"first":1,"second":2}"#),
+            &with(r#"{"across":0.5,"down":0.5,"first":1,"second":2}"#),
+            &with(r#"{"across":"half","first":1,"second":2}"#),
+            &with(r#"{"across":0.5,"first":1}"#),
+            &with(r#"{"across":0.5,"first":1,"second":-2}"#),
+            &with(r#"{"across":0.5,"first":1,"second":4294967296}"#),
+            &with("\"1\""),
+            &with(&deep(DEEPEST + 1)),
+            &with(&deep(100_000)),
+        ] {
+            assert!(read(text).is_err(), "{text:.99}");
+        }
+        assert_eq!(read(&with(&deep(DEEPEST))).unwrap().shapes().next().unwrap().panes().len(), DEEPEST + 1);
+    }
+
+    #[test]
+    fn a_pane_that_is_there_twice_counts_once_and_a_share_leaves_room_for_both() {
+        let text = r#"{"windows":[{"shape":{"across":-3,"first":1,"second":{"down":9,"first":2,"second":1}}},
+            {"shape":{"down":0.5,"first":2,"second":3}},{"shape":{"down":0.5,"first":2,"second":3}}]}"#;
+        let splits = read(text).unwrap();
+        assert_eq!(splits.shapes().map(Shape::panes).collect::<Vec<_>>(), [vec![1, 2], vec![3]]);
+        let Some(Shape::Two(two)) = splits.shapes().next() else { panic!("{splits:?}") };
+        assert!((0.0..0.1).contains(&two.share) && two.share > 0.0, "{two:?}");
+    }
+
+    #[test]
+    fn a_window_takes_no_more_than_can_be_read_back() {
+        let mut splits = Splits::default();
+        let spot = |of| Spot { of, whole: false, side: Side::Right, share: 0.5 };
+        let most = (1..=1000).take_while(|of| splits.add(of + 1, spot(*of)).is_ok()).count();
+        assert_eq!(most, DEEPEST);
+        splits.retain(|number| number <= 65);
+        assert_eq!(read(&serde_json::to_string(&splits).unwrap()).unwrap(), splits);
+    }
+}

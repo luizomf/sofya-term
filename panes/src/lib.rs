@@ -16,15 +16,18 @@ mod list;
 #[cfg(target_os = "macos")]
 mod login;
 mod machine;
+mod moves;
 mod names;
 mod place;
 mod plain;
 #[cfg(target_os = "linux")]
 mod scope;
 mod servers;
+mod splits;
 mod tabs;
 mod target;
 pub mod text;
+mod windows;
 
 pub use conversation::{Conversation, Running};
 pub use covered::Holder;
@@ -34,4 +37,6 @@ pub use names::{check_session, free_session, name_after, readable};
 pub use place::{Place, is_a_passing_copy, is_installed, listen, make_private, own_program, state};
 pub use plain::{SHELLS, gives_way, is_plain};
 pub use servers::{Start, is_spent};
-pub use target::{address, find, find_beside, find_from, only_session};
+pub use splits::{Shape, Side, Splits, Spot, Two};
+pub use target::{Found, address, find, find_beside, find_from, only_session};
+pub use windows::{Window, Windows};

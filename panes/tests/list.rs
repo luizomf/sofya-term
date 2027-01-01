@@ -15,7 +15,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use sofya_panes::{Damage, List, Pane, current, index, session, sessions};
+use sofya_panes::{Damage, List, Pane, Side, Splits, Spot, Windows, current, index, listen, session, sessions};
 
 /// Tells a process of these tests that it's one of many, and what to do.
 const ROLE: &str = "SOFYA_TEST_ROLE";
@@ -51,6 +51,20 @@ fn add(list: &List, session: &str) -> Pane {
     list.add(|_| Ok::<_, io::Error>(Pane { session: session.into(), ..Pane::default() })).unwrap()
 }
 
+const fn beside(of: u32) -> Spot {
+    Spot { of, whole: false, side: Side::Right, share: 0.5 }
+}
+
+fn split(list: &List, of: u32) -> u32 {
+    list.split(beside(of), |_| Pane::default()).unwrap().unwrap().number
+}
+
+/// The numbers of the panes of each window, in the order of the list.
+fn windows((panes, splits): &(Vec<Pane>, Splits)) -> Vec<Vec<u32>> {
+    let windows = Windows::of(panes, splits);
+    windows.iter().map(|window| window.panes().map(|pane| pane.number).collect()).collect()
+}
+
 /// Tries until it succeeds. A `List` only waits as long as somebody would at a screen, and changes nothing after that.
 /// With many changes at once on a busy disk it may take longer.
 fn sure<T>(mut change: impl FnMut() -> io::Result<T>) -> T {
@@ -60,6 +74,21 @@ fn sure<T>(mut change: impl FnMut() -> io::Result<T>) -> T {
             Err(error) if error.kind() == ErrorKind::WouldBlock && Instant::now() < end => {}
             done => return done.unwrap(),
         }
+    }
+}
+
+/// The second window of four gets a pane from after it and from before it, and they go back.
+fn split_and_join(list: &List) {
+    let now = windows(&list.read_windows().unwrap());
+    let middle = now.iter().find(|window| window.contains(&2)).unwrap();
+    if let Some(other) = middle.iter().find(|number| **number != 2) {
+        sure(|| list.break_off(*other)).unwrap();
+    }
+    for [first, second] in [[1, 3], [4, 1]] {
+        sure(|| list.join(first, beside(2))).unwrap();
+        sure(|| list.join(second, beside(2))).unwrap();
+        sure(|| list.break_off(first)).unwrap();
+        sure(|| list.break_off(2)).unwrap();
     }
 }
 
@@ -81,6 +110,11 @@ fn another_process() {
             let done =
                 if turn % 2 == 0 { list.move_after(row[0], &row) } else { list.swap(row[0], row[row.len() - 1]) };
             assert!(done.unwrap());
+        }
+    }
+    if role == "split" {
+        for _ in 0..u64::MAX {
+            split_and_join(&list);
         }
     }
     let mut made = vec![];
@@ -488,4 +522,234 @@ fn how_long_a_change_takes() {
     let started = Instant::now();
     list.read().unwrap();
     println!("and all are read in {:.2?}", started.elapsed());
+}
+
+/// Nobody who never splits has anything new on disk.
+#[test]
+fn without_a_split_there_is_no_file_for_them_and_each_pane_is_a_window() {
+    let home = Home::new("none");
+    let list = home.list();
+    let [one, two, three] = [(); 3].map(|()| add(&list, "a").number);
+    list.swap(one, three).unwrap();
+    list.move_after(two, &[]).unwrap();
+    assert!(list.name_window(one, "x").unwrap() && !list.name_window(99, "x").unwrap());
+    assert_eq!(list.break_off(one).unwrap().unwrap_err(), format!("%{one} is alone in its window"));
+    list.join(one, beside(one)).unwrap().unwrap_err();
+    list.join(one, beside(99)).unwrap().unwrap_err();
+    list.split(beside(99), |_| Pane::default()).unwrap().unwrap_err();
+    list.share(one, two, 0.3).unwrap().unwrap_err();
+    list.set_splits_aside().unwrap();
+    assert_eq!(windows(&list.read_windows().unwrap()), [[two], [three], [one]]);
+    let names = fs::read_dir(list.folder()).unwrap().map(|entry| entry.unwrap().file_name().into_string().unwrap());
+    let mut names: Vec<_> = names.collect();
+    names.sort_unstable();
+    assert_eq!(names, ["1.json", "2.json", "3.json"]);
+}
+
+#[test]
+fn a_pane_splits_goes_beside_another_and_breaks_off_to_the_end() {
+    let home = Home::new("splits");
+    let list = home.list();
+    let [one, two, three] = [(); 3].map(|()| add(&list, "a").number);
+    let other = add(&list, "b").number;
+    assert!(list.name_window(two, "x").unwrap());
+    let new = split(&list, two);
+    let now = || windows(&list.read_windows().unwrap());
+    assert_eq!(now(), [vec![one], vec![two, new], vec![three], vec![other]]);
+    let name = |number: u32| list.read().unwrap().into_iter().find(|pane| pane.number == number).unwrap().name;
+    assert_eq!([name(two), name(new)], ["x", "x"]);
+
+    list.break_off(two).unwrap().unwrap();
+    assert_eq!(now(), [vec![one], vec![new], vec![three], vec![two], vec![other]], "no other moved");
+    assert_eq!([name(two), name(new)], ["", "x"]);
+
+    list.join(one, Spot { side: Side::Up, ..beside(new) }).unwrap().unwrap();
+    list.join(two, Spot { whole: true, side: Side::Left, ..beside(new) }).unwrap().unwrap();
+    assert_eq!(now(), [vec![two, one, new], vec![three], vec![other]]);
+    assert_eq!([name(one), name(two)], ["x", "x"]);
+    let why = list.join(one, beside(other)).unwrap().unwrap_err();
+    assert_eq!(why, format!("%{one} is in the session a, and %{other} in b"));
+
+    // Any of them stands for the window.
+    assert!(list.swap(three, one).unwrap() && list.name_window(new, "y").unwrap());
+    list.exchange(two, new).unwrap().unwrap();
+    assert_eq!(now(), [vec![three], vec![new, one, two], vec![other]]);
+    assert_eq!([name(one), name(two), name(new)], ["y", "y", "y"]);
+    assert!(list.move_after(two, &[]).unwrap());
+    assert_eq!(now(), [vec![new, one, two], vec![three], vec![other]]);
+}
+
+/// The servers are ended a moment after the shells, so all files stay, and for that moment all panes are gone.
+#[test]
+fn the_splits_are_there_after_the_machine_was_turned_off() {
+    let home = Home::new("off");
+    let list = home.list();
+    let [one, two, three] = [(); 3].map(|()| add(&list, "a").number);
+    let [new, newer] = [split(&list, one), split(&list, two)];
+    let before = windows(&list.read_windows().unwrap());
+    assert_eq!(before, [vec![one, new], vec![two, newer], vec![three]]);
+    // This process is the server of all but the last.
+    let over = [one, new, two, newer];
+    let servers = over.map(|number| {
+        let place = list.place(number);
+        fs::write(&place.lock, format!("{} 1 1", std::process::id())).unwrap();
+        assert!(list.retire(number).unwrap());
+        listen(&place.socket).unwrap()
+    });
+    assert_eq!(windows(&list.read_windows().unwrap()), [[three]]);
+    let newest = split(&list, three);
+    list.move_after(three, &[]).unwrap();
+    list.break_off(newest).unwrap().unwrap();
+    drop(servers);
+    for number in over {
+        fs::remove_file(list.place(number).socket).unwrap();
+        list.wake(number).unwrap();
+    }
+    let mut now = windows(&list.read_windows().unwrap());
+    now.sort_unstable();
+    assert_eq!(now, [vec![one, new], vec![two, newer], vec![three], vec![newest]]);
+}
+
+/// It knows of no splits, and sees a window for each pane.
+#[test]
+fn an_older_version_ends_names_and_moves_one_of_them_and_no_pane_is_lost() {
+    let home = Home::new("older");
+    let list = home.list();
+    let [one, two, three] = [(); 3].map(|()| add(&list, "a").number);
+    let [new, newer] = [split(&list, two), split(&list, two)];
+    let now = || windows(&list.read_windows().unwrap());
+    let name = |number: u32| list.read().unwrap().into_iter().find(|pane| pane.number == number).unwrap().name;
+    assert_eq!(now(), [vec![one], vec![two, newer, new], vec![three]]);
+
+    list.edit(two, |pane| pane.name = "x".into()).unwrap();
+    // It moved the last of the row to the second place, and wrote a place for each.
+    for (order, number) in (0..).zip([one, two, three, newer, new]) {
+        list.edit(number, |pane| pane.order = order).unwrap();
+    }
+    assert_eq!(now(), [vec![one], vec![two, newer, new], vec![three]], "where its first is");
+    list.break_off(two).unwrap().unwrap();
+    assert_eq!(now(), [vec![one], vec![newer, new], vec![three], vec![two]]);
+    assert_eq!([name(two), name(newer), name(new)], ["", "x", "x"], "the window still has the name");
+
+    list.remove(newer).unwrap();
+    assert_eq!(now(), [vec![one], vec![new], vec![three], vec![two]]);
+    list.join(one, beside(new)).unwrap().unwrap();
+    let (_, splits) = list.read_windows().unwrap();
+    assert!(splits.shapes().all(|shape| !shape.has(newer)), "its file is gone: {splits:?}");
+    fs::remove_file(home.0.join("next")).unwrap();
+    list.remove(new).unwrap();
+    assert_eq!(add(&list, "a").number, new + 1, "only the splits tell of it, and it isn't given again");
+}
+
+#[test]
+fn splits_that_cannot_be_read_stay_as_they_are_until_their_user_splits_again() {
+    let home = Home::new("damage");
+    let list = home.list();
+    let [one, two] = [(); 2].map(|()| add(&list, "a").number);
+    let new = split(&list, one);
+    let file = list.folder().join("splits");
+    for contents in [Some("{\"windows\":[{\"sha"), Some(r#"{"windows":[{"shape":{"stack":[1,3]}}]}"#), None] {
+        fs::remove_file(&file).unwrap();
+        // A folder in its place, since whoever runs this test may be allowed to read any file.
+        contents.map_or_else(|| fs::create_dir(&file), |contents| fs::write(&file, contents)).unwrap();
+        let now = list.read_windows().unwrap();
+        assert!(now.1.damage().is_some());
+        assert_eq!(windows(&now), [[one], [new], [two]]);
+        let found = |target| Windows::of(&now.0, &now.1).find(target, None).map(|found| found.pane.unwrap().number);
+        assert_eq!((found("%3"), found("a:2").is_err()), (Ok(3), true), "its place may be another");
+        list.split(beside(one), |_| Pane::default()).unwrap().unwrap_err();
+        list.join(one, beside(two)).unwrap().unwrap_err();
+        assert!(list.swap(one, two).unwrap() && list.swap(one, two).unwrap() && list.visit(one).unwrap());
+        list.retire(one).unwrap();
+        list.wake(one).unwrap();
+        list.remove(add(&list, "a").number).unwrap();
+        match contents {
+            Some(contents) => assert_eq!(fs::read_to_string(&file).unwrap(), contents),
+            None => assert!(file.is_dir()),
+        }
+        list.set_splits_aside().unwrap();
+        assert!(!file.exists() && file.with_extension("unread").exists());
+        if contents.is_none() {
+            return;
+        }
+        fs::remove_file(file.with_extension("unread")).unwrap(); // no folder can take its place
+        list.join(new, beside(one)).unwrap().unwrap();
+        assert_eq!(windows(&list.read_windows().unwrap()), [vec![one, new], vec![two]]);
+    }
+}
+
+/// Each of four windows is in the same place all the time, or one further up while another shares one.
+#[test]
+fn whoever_dies_while_it_splits_takes_nothing_along() {
+    let home = Home::new("dies-splitting");
+    let list = home.list();
+    (0..4).for_each(|_| drop(add(&list, "a")));
+    let mut left = HashSet::new();
+    for turn in 0..40 {
+        let mut other = home.other("split");
+        thread::sleep(Duration::from_micros(15_000 + turn * 997));
+        other.kill().unwrap();
+        other.wait().unwrap();
+        let now = windows(&list.read_windows().unwrap());
+        let mut all = now.concat();
+        all.sort_unstable();
+        assert_eq!(all, [1, 2, 3, 4], "{now:?}");
+        left.insert(now);
+        // The next one begins from anywhere.
+    }
+    assert!(left.len() > 1, "they died too early to say anything");
+}
+
+/// Readers don't take the lock, so panes come and go while they read.
+#[test]
+fn a_reader_sees_each_window_in_its_place_while_others_split_and_join() {
+    let home = Home::new("looks");
+    let list = home.list();
+    let [first, moving, other, fourth] = [(); 4].map(|()| add(&list, "a").number);
+    let end = Instant::now() + Duration::from_secs(1);
+    let mut seen = HashSet::new();
+    thread::scope(|scope| {
+        scope.spawn(|| {
+            while Instant::now() < end {
+                sure(|| list.join(moving, beside(other))).unwrap();
+                sure(|| list.join(fourth, beside(other))).unwrap();
+                sure(|| list.break_off(moving)).unwrap();
+                sure(|| list.break_off(fourth)).unwrap();
+                sure(|| list.swap(moving, fourth));
+                sure(|| list.move_after(moving, &[first]));
+            }
+        });
+        while Instant::now() < end {
+            let now = windows(&list.read_windows().unwrap());
+            let mut all = now.concat();
+            all.sort_unstable();
+            assert_eq!(all, [first, moving, other, fourth], "{now:?}");
+            assert_eq!(now[0], [first], "{now:?}");
+            seen.insert(now);
+        }
+    });
+    assert!(seen.len() > 3, "{seen:?}");
+}
+
+/// The reader waits in a pipe with the splits as they were, while a window is split from beginning to end.
+#[test]
+fn a_reader_that_was_there_for_all_of_a_split_reads_again() {
+    let home = Home::new("split-pipe");
+    let list = home.list();
+    let [one, two] = [(); 2].map(|()| add(&list, "a").number);
+    let new = split(&list, one);
+    let file = list.folder().join("splits");
+    let before = fs::read(&file).unwrap();
+    fs::remove_file(&file).unwrap();
+    assert!(sofya_kernel::output(Command::new("mkfifo").arg(&file)).unwrap().status.success());
+    thread::scope(|scope| {
+        let reader = scope.spawn(|| windows(&list.read_windows().unwrap()));
+        let mut pipe = File::options().write(true).open(&file).unwrap(); // once the reader is there
+        fs::remove_file(&file).unwrap();
+        fs::write(&file, &before).unwrap();
+        let newer = split(&list, two);
+        pipe.write_all(&before).unwrap();
+        drop(pipe);
+        assert_eq!(reader.join().unwrap(), [vec![one, new], vec![two, newer]]);
+    });
 }

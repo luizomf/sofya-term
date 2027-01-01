@@ -4,7 +4,7 @@
 use std::{env, fs::File, io, process};
 
 use rustix::process::{Resource, Rlimit, getrlimit, setrlimit};
-use sofya_panes::{List, Pane, listen};
+use sofya_panes::{List, Pane, Side, Spot, listen};
 
 const MOST: u64 = 64;
 
@@ -21,6 +21,9 @@ fn whoever_has_no_files_left_never_hears_that_a_window_is_gone_or_asleep() {
     let automatic = |name: &str| Pane { session: name.into(), automatic: Some(name.into()), ..Pane::default() };
     let panes = ["a", "b", "c"].map(|name| list.add(|_| Ok::<_, io::Error>(automatic(name))).unwrap().number);
     let [awake, asleep, _] = panes;
+    let spot = Spot { of: panes[2], whole: false, side: Side::Right, share: 0.5 };
+    let split = list.split(spot, |_| Pane::default()).unwrap().unwrap().number;
+    let panes = [panes[0], panes[1], panes[2], split];
     // This process claims to be its server. It answers nobody, so the shell must never be taken for one that only
     // waits.
     let place = list.place(awake);
@@ -36,6 +39,9 @@ fn whoever_has_no_files_left_never_hears_that_a_window_is_gone_or_asleep() {
             failed += usize::from(read.is_err());
             assert!(read.as_ref().map_or(true, |read| *read == panes), "with room for {room}: {read:?}");
         }
+        let splits = list.read_windows().map(|(_, splits)| splits.shapes().count());
+        failed += usize::from(splits.is_err());
+        assert!(splits.as_ref().map_or(true, |splits| *splits == 1), "with room for {room}: {splits:?}");
         assert!(panes.iter().all(|pane| !list.is_gone(*pane) && list.has(*pane).unwrap()), "with room for {room}");
         let server = list.process(awake);
         failed += usize::from(server.is_err());

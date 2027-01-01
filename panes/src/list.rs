@@ -13,7 +13,7 @@
 //! what was left. The file goes when all the panes have the name.
 
 use std::{
-    cmp::Reverse,
+    cmp::{Ordering, Reverse},
     collections::HashSet,
     env,
     ffi::OsString,
@@ -30,7 +30,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 use crate::{
-    Conversation, Holder,
+    Conversation, Holder, Shape, Splits,
     names::{check_session, name_after, readable},
     place::{Place, make_private, state},
     plain::automatic,
@@ -293,6 +293,22 @@ impl List {
         self.read_once()
     }
 
+    /// The same, and which of them are one window. `Windows::of` puts the two together.
+    pub fn read_windows(&self) -> io::Result<(Vec<Pane>, Splits)> {
+        let mut splits = self.splits()?;
+        for _ in 1..TRIES {
+            let panes = self.read_all()?;
+            let now = self.splits()?;
+            if now == splits {
+                return Ok((panes, splits));
+            }
+            // A pane left its window or came to one meanwhile, and its file may be from another moment than this.
+            splits = now;
+        }
+        let _turn = self.lock(); // as above
+        Ok((self.read_once()?, self.splits()?))
+    }
+
     fn read_once(&self) -> io::Result<Vec<Pane>> {
         // Both before and after, since a change of name that began meanwhile may be in only some of the files.
         let before = self.renaming()?;
@@ -412,8 +428,20 @@ impl List {
         self.change_in_turn(change)
     }
 
-    /// The same, for a caller with the lock. It also gives the new name to panes that didn't get it yet.
+    /// The same, for a caller with the lock.
     fn change_in_turn<T>(&self, change: impl FnOnce(&mut [Pane]) -> T) -> io::Result<T> {
+        let (mut panes, _) = self.settle()?;
+        let before = panes.clone();
+        let result = change(&mut panes);
+        for (pane, _) in panes.iter().zip(&before).filter(|(pane, before)| pane != before) {
+            self.write(pane)?;
+        }
+        Ok(result)
+    }
+
+    /// The panes that a caller with the lock may change, in order, and those whose shells are over, whose files are about
+    /// to go. It also gives the new name to those that didn't get it yet.
+    pub(crate) fn settle(&self) -> io::Result<(Vec<Pane>, Vec<Pane>)> {
         let mut panes = self.files()?;
         if let Some(renaming) = self.renaming()? {
             let mut done = true;
@@ -425,14 +453,10 @@ impl List {
                 let _ = self.forget_renaming(&renaming, &panes); // or the next change does it
             }
         }
-        panes.retain(|pane| pane.damage.is_none() && !self.is_over(pane));
+        panes.retain(|pane| pane.damage.is_none());
+        let (over, mut panes): (Vec<_>, Vec<_>) = panes.into_iter().partition(|pane| self.is_over(pane));
         sort(&mut panes);
-        let before = panes.clone();
-        let result = change(&mut panes);
-        for (pane, _) in panes.iter().zip(&before).filter(|(pane, before)| pane != before) {
-            self.write(pane)?;
-        }
-        Ok(result)
+        Ok((panes, over))
     }
 
     /// Changes this pane. False if it's gone, since nothing may bring it back.
@@ -482,50 +506,6 @@ impl List {
         replace(&self.panes.join(RENAMING), &serde_json::to_vec(&renaming)?)?;
         let _ = self.change_in_turn(|_| ()); // it already has the name, and the next change tries again
         Ok(Ok(()))
-    }
-
-    /// Two windows of a session change places. False if one of them is gone, or is in another session.
-    pub fn swap(&self, one: u32, other: u32) -> io::Result<bool> {
-        self.arrange(one, |row| {
-            let place = |number| row.iter().position(|one| *one == number);
-            let places = place(one).zip(place(other));
-            places.inspect(|(one, other)| row.swap(*one, *other)).is_some()
-        })
-    }
-
-    /// Moves a window of a session: after the last of these that is there, or to the beginning.
-    pub fn move_after(&self, number: u32, left: &[u32]) -> io::Result<bool> {
-        self.arrange(number, |row| {
-            row.retain(|one| *one != number);
-            row.insert(row.iter().rposition(|one| left.contains(one)).map_or(0, |index| index + 1), number);
-            true
-        })
-    }
-
-    /// Puts the windows of a session in the order in which `change` leaves their numbers. It has to keep all of them.
-    /// If this is stopped half way, some are still where they were.
-    fn arrange(&self, number: u32, change: impl FnOnce(&mut Vec<u32>) -> bool) -> io::Result<bool> {
-        self.change(|panes| {
-            let Some(name) = panes.iter().find(|pane| pane.number == number).map(|pane| pane.session.clone()) else {
-                return false;
-            };
-            let (mut row, orders): (Vec<_>, Vec<_>) =
-                session(panes, &name).map(|pane| (pane.number, pane.order)).unzip();
-            let before = row.clone();
-            let changed = change(&mut row);
-            if row == before {
-                return changed; // and nothing to write
-            }
-            // The same places are used again, so that one that can't be read now keeps its own. Two may have the same
-            // place.
-            let mut free = 0;
-            for (number, order) in row.into_iter().zip(orders) {
-                let order = order.max(free);
-                free = order.saturating_add(1);
-                panes.iter_mut().filter(|pane| pane.number == number).for_each(|pane| pane.order = order);
-            }
-            changed
-        })
     }
 
     /// Adds the pane that `make` returns, which gets to see the others. It comes last in its session, and doesn't give
@@ -644,14 +624,14 @@ impl List {
     }
 
     /// The number for a new pane. It's used up even if there never is such a pane.
-    fn next(&self) -> io::Result<u32> {
+    pub(crate) fn next(&self) -> io::Result<u32> {
         let counter = self.state.join("next");
         let said = match fs::read_to_string(&counter) {
             Err(error) if error.kind() != ErrorKind::NotFound => return Err(error),
             said => said.unwrap_or_default().trim().parse().unwrap_or(1),
         };
-        // If the counter was lost, the files of the panes tell.
-        let mut used = 0;
+        // If the counter was lost, the files of the panes tell, and the splits, which may name one that is gone.
+        let mut used = self.splits()?.shapes().flat_map(Shape::panes).max().unwrap_or(0);
         for entry in fs::read_dir(&self.panes)? {
             used = used.max(number(&entry?.path()).unwrap_or(0));
         }
@@ -661,14 +641,14 @@ impl List {
         Ok(next)
     }
 
-    fn write(&self, pane: &Pane) -> io::Result<()> {
+    pub(crate) fn write(&self, pane: &Pane) -> io::Result<()> {
         replace(&self.place(pane.number).file, &serde_json::to_vec_pretty(pane)?)
     }
 }
 
 /// Whether an error is about the file that was read, and not about this program or the machine, such as having no more
 /// files to open. Those may be over in a moment, and concern all files.
-fn is_of_this_file(error: &io::Error) -> bool {
+pub fn is_of_this_file(error: &io::Error) -> bool {
     [ErrorKind::PermissionDenied, ErrorKind::IsADirectory].contains(&error.kind())
         || Errno::from_io_error(error) == Some(Errno::IO)
 }
@@ -679,11 +659,18 @@ pub fn since_1970(time: SystemTime) -> u64 {
 }
 
 fn sort(panes: &mut [Pane]) {
-    panes.sort_by(|one, other| {
-        let key = |pane: &Pane| (pane.order, pane.number);
-        let session = one.damage.is_some().cmp(&other.damage.is_some()).then(one.session.cmp(&other.session));
-        session.then(key(one).cmp(&key(other)))
-    });
+    panes.sort_by(compare);
+}
+
+/// The order of the list. One that can't be read comes last.
+pub fn compare(one: &Pane, other: &Pane) -> Ordering {
+    let session = one.damage.is_some().cmp(&other.damage.is_some()).then(one.session.cmp(&other.session));
+    session.then(place(one).cmp(&place(other)))
+}
+
+/// Where it is among those of its session.
+pub const fn place(pane: &Pane) -> (u32, u32) {
+    (pane.order, pane.number)
 }
 
 fn number(path: &Path) -> Option<u32> {
