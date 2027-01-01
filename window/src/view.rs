@@ -429,6 +429,14 @@ impl View {
         (self.grid, self.taken, self.owed, self.awaited) = (None, true, None, None);
     }
 
+    /// The same, as its server says. What that said before may be older.
+    pub const fn be_taken(&mut self) {
+        self.lose();
+        if let Some(status) = &mut self.status {
+            status.shown = true;
+        }
+    }
+
     /// Its server left, and nobody here asked for that. Another may start in a moment, as after `sofya respawn-window`.
     pub fn end_for_now(&mut self, trouble: Option<String>) {
         let shell = self.status.as_ref().and_then(|status| status.shell);
@@ -522,10 +530,16 @@ impl View {
         self.taken || self.grid.is_none() && self.status.as_ref().is_some_and(|status| status.shown)
     }
 
-    /// Whether it runs and shows nowhere, though it has a place here: somebody else woke it after this asked to show it.
+    /// Whether another window had it and no window shows it now.
+    pub fn is_given_back(&self) -> bool {
+        self.taken && self.status.as_ref().is_some_and(|status| !status.shown)
+    }
+
+    /// Whether it runs and shows nowhere, though it has a place here: somebody else woke it after this asked to show it,
+    /// or the other window that had it left.
     pub fn is_left_out(&self) -> bool {
         let is_troubled = self.cut.is_some() || self.trouble.is_some() || self.is_unreached || self.is_owed();
-        self.grid.is_none() && self.is_awake() && !self.is_elsewhere() && !is_troubled
+        self.grid.is_none() && self.is_awake() && (!self.is_elsewhere() || self.is_given_back()) && !is_troubled
     }
 
     pub fn note(&mut self, status: Status) {

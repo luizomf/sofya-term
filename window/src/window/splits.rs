@@ -118,10 +118,11 @@ impl TerminalWindow {
     }
 
     /// Shows those that didn't `before`, another shell that took the place of one that ended, and in a split window one
-    /// that somebody else woke. This isn't the doing of whoever is here, so nothing wakes. And while another window has the pane in front, it has the others too.
+    /// that somebody else woke, or that another window had and left. This isn't the doing of whoever is here, so nothing
+    /// wakes. And while another window has the pane in front, it has the others too.
     pub(super) fn show_new(&mut self, before: &[u32]) {
-        let is_ours = !self.view().is_elsewhere();
         let (mut is_new, is_split) = (false, self.tab().group().is_split());
+        let is_ours = !self.view().is_elsewhere() || is_split && self.view().is_given_back();
         for pane in self.shown() {
             let is_back = self.view_of(pane).is_some_and(|view| view.is_back());
             let is_left_out = is_split && self.view_of(pane).is_some_and(|view| view.is_left_out());

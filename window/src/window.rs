@@ -878,12 +878,18 @@ impl TerminalWindow {
             }
             News::Status(status) => {
                 view.note(*status);
+                let is_back = shows && view.is_given_back();
                 self.name(false);
+                // One alone waits for its user, who may go on over there.
+                if is_back && self.tab().group().is_split() {
+                    self.show_new(&self.shown());
+                    self.follow();
+                }
             }
             News::Alternate(alternate) => view.alternate = Some(alternate),
             News::Direct(direct) => view.direct = direct,
             News::Taken => {
-                view.lose();
+                view.be_taken();
                 self.follow();
             }
             News::Cut(said) => {

@@ -26,7 +26,7 @@ fn drawn(list: &List) -> Vec<String> {
     Windows::of(&panes, &splits).iter().map(|window| draw(&window.shape)).collect()
 }
 
-fn until_drawn(list: &List, what: &str, wanted: &[&str]) {
+pub fn until_drawn(list: &List, what: &str, wanted: &[&str]) {
     until(what, || drawn(list) == wanted, || format!("{:?}", drawn(list)));
 }
 

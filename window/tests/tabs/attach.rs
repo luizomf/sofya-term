@@ -2,7 +2,7 @@
 
 use std::process::ChildStdin;
 
-use super::{far::until, *};
+use super::{far::until, splitting::until_drawn, *};
 
 /// A terminal that doesn't say which one it is, with its input.
 struct Terminal(Child, ChildStdin);
@@ -114,4 +114,34 @@ fn a_tab_that_closes_leads_to_one_that_no_other_terminal_took() {
     }
     app.say("text "); // Enter
     app.until_the_shell_answers();
+}
+
+/// Nobody else has the window then, so nothing here waits for its user.
+#[test]
+fn what_another_terminal_had_of_several_shells_is_back_when_it_leaves_and_so_is_what_a_command_brings() {
+    let mut app = App::with_two("had-it");
+    app.press("17 t", "command");
+    until("another tab", || app.shown() == Some(4), || format!("{:?}", app.shown()));
+    app.until_the_shell_answers();
+    app.press("18 1", "command");
+    until("the first tab", || app.shown() == Some(2), || format!("{:?}", app.shown()));
+    app.until_the_shell_answers();
+    app.hear_labels();
+    let mut terminal = Terminal::attach(&app, "%2");
+    assert_eq!(terminal.place(&app), "%2");
+    app.until_it_says("open in another window");
+    drop(terminal);
+    let shown = || [2, 3, 4].map(|pane| app.list.status(pane).unwrap().is_some_and(|status| status.shown));
+    until("it's back as soon as the other left", || shown() == [true, true, false], || format!("{:?}", shown()));
+    app.run(&["join-pane", "-d", "-h", "-s", "%4", "-t", "%3"]);
+    until_drawn(&app.list, "all in one", &["(2 | (3 | 4))", "1"]);
+    until("and all show", || shown() == [true; 3], || format!("{:?}", shown()));
+
+    // While somebody is in one of them there, only that one is there, and nobody here takes it.
+    let mut terminal = Terminal::attach(&app, "%4");
+    assert_eq!(terminal.place(&app), "%4");
+    thread::sleep(Duration::from_millis(500)); // for what must not come
+    assert_eq!(terminal.place(&app), "%4", "it's still there");
+    drop(terminal);
+    until("until it leaves", || shown() == [true; 3], || format!("{:?}", shown()));
 }
