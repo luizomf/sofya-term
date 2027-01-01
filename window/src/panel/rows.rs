@@ -244,6 +244,8 @@ pub struct Rows {
     ended: Vec<Ended>,
     /// Those of them that were seen asleep since. If one is awake after that, somebody woke it.
     slept: HashSet<u32>,
+    /// The cursor went to another row because its own left the list, and no key has come since.
+    strayed: bool,
 }
 
 impl Rows {
@@ -388,6 +390,7 @@ impl Rows {
         self.query.clear();
         self.order();
         self.cursor = self.before_this();
+        self.strayed = false;
     }
 
     /// By machine, session and number. On each machine, the panes that are awake and need their user come first.
@@ -520,6 +523,7 @@ impl Rows {
         query.trim().clone_into(&mut self.query);
         self.arrange();
         self.cursor = if self.is_searching() { self.best() } else { self.before_this() };
+        self.strayed = false;
     }
 
     pub const fn is_searching(&self) -> bool {
@@ -528,6 +532,7 @@ impl Rows {
 
     pub fn point_to(&mut self, item: Item) {
         self.cursor = Some(item);
+        self.strayed = false;
     }
 
     /// Searches again. The cursor stays where it was, or near.
@@ -541,7 +546,14 @@ impl Rows {
             let lines = self.lines();
             let near = place.and_then(|place| lines.get(place.min(lines.len().saturating_sub(1))));
             self.cursor = near.and_then(|line| self.last_used(line)).or_else(|| self.best());
+            self.strayed |= cursor.is_some() && self.cursor.as_ref().map(Item::anchor) != cursor;
         }
+    }
+
+    /// Whether the cursor moved by itself since its user last put it somewhere, with a key, a click or a search. They
+    /// may not have seen that yet, so a key that does something to the row is for the one that left.
+    pub const fn take_strayed(&mut self) -> bool {
+        std::mem::replace(&mut self.strayed, false)
     }
 
     fn arrange(&mut self) {

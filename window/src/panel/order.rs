@@ -327,3 +327,15 @@ fn an_agent_that_talks_beside_two_hundred_windows_costs_little() {
     }
     assert!(slowest < 8, "{slowest} ms");
 }
+
+/// What left while nobody was in the panel holds no key back: its user sees the cursor where it is when they come.
+#[test]
+fn enter_right_after_the_panel_takes_the_keyboard_goes_where_the_cursor_is() {
+    let mut pinned = Pinned::new("comes-later", 2);
+    let at = pinned.rows().cursor().cloned();
+    let Some(Item::Window(pane)) = at else { panic!("{at:?}") };
+    pinned.stage.panes.retain(|one| one.number != pane);
+    pinned.list();
+    pinned.stage.panel.begin_typing();
+    assert!(matches!(pinned.stage.enter(), Wish::Go { .. }));
+}

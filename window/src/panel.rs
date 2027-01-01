@@ -378,6 +378,13 @@ impl Panel {
         Some(if open.rows.has_others(pane) { Item::Session(pane) } else { Item::Window(pane) })
     }
 
+    /// The session whose name is under the mouse, with its machine.
+    fn named(&self) -> Option<(String, Option<String>)> {
+        let open = self.open.as_ref()?;
+        let group = open.rows.groups().get(open.plan.named(self.place_in_list()?)?)?;
+        Some((group.name.clone(), group.host.clone()))
+    }
+
     /// Puts all in order again, unless the user is in the panel. Returns whether something moved.
     fn catch_up(&mut self) -> bool {
         let is_free = self.open.as_ref().is_some_and(Open::is_free);
@@ -550,7 +557,7 @@ impl Panel {
 
     /// Changes what is listed. Something else may be under the mouse after that.
     fn change(&mut self, change: impl FnOnce(&mut Rows)) -> bool {
-        let under = self.find();
+        let under = (self.find(), self.named()); // the right button also takes the name of a session
         let Some(open) = &mut self.open else { return false };
         let (before, slept) = (open.rows.groups().to_vec(), open.rows.fold());
         change(&mut open.rows);
@@ -560,7 +567,7 @@ impl Panel {
             return false;
         }
         self.settle();
-        if self.find() != under
+        if (self.find(), self.named()) != under
             && let Some(open) = &mut self.open
         {
             (open.hover, open.unsure) = (None, true);
@@ -765,6 +772,10 @@ impl Panel {
         }
         let (command, control) = (modifiers.super_key(), modifiers.control_key());
         let is_plain = (modifiers & !ModifiersState::SHIFT).is_empty();
+        let acts = *key == Key::Named(NamedKey::Enter) || matches!(shortcut, Some(Shortcut::End | Shortcut::NotSeen));
+        if open.rows.take_strayed() && acts {
+            return Wish::Nothing; // it was meant for the row that has just left, as in `click`
+        }
         let step = match key.as_ref() {
             Key::Named(NamedKey::Escape) if is_plain && open.rows.is_lost() => {
                 return self.edit(&Key::Named(NamedKey::Backspace), None, ModifiersState::SUPER);
