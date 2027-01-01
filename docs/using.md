@@ -10,7 +10,7 @@ Every day:
 
 With agents:
 
-- [Agents in Sofya](agents.md): it calls you when one needs you, Claude Code and Pi come back where you left them, and an agent or a script works in
+- [Agents in Sofya](agents.md): it calls you when one needs you, Claude Code and [some others](agents.md#what-each-agent-has) come back where you left them, and an agent or a script works in
   another window and knows how it went
 
 Further:
@@ -125,7 +125,7 @@ command is about the window where you type it. You can shorten a command while n
 them work with the app closed too.
 
 With tmux, mosh, screen or zellij in front, `Ctrl+B` goes to that program. In an `ssh` it goes to the other side while something there
-has the whole screen, since that may be a tmux. A Claude Code or a Pi right there isn't one, so the key stays with Sofya. Anywhere else, press it
+has the whole screen, since that may be a tmux. [An agent that Sofya knows](agents.md#what-each-agent-has) right there isn't one, so the key stays with Sofya. Anywhere else, press it
 twice to send one.
 
 A sign after a window's name says how it is, and a tab has the one of its windows that asks most of you. [The signs](#the-signs) are the
@@ -419,7 +419,7 @@ If `ssh` was refused, Sofya tries again after 5 minutes and then less often, or 
 finds no Sofya that works, after a few quick tries, since each one is a login there. Enter tries at once.
 
 **When that machine restarts,** the tab waits for it too. What ran there ended, so Enter begins a new shell in the same folder, with
-[Claude Code's line](agents.md#claude-code-where-you-left-it), or [Pi's](agents.md#pi-where-you-left-it), if you were in a conversation.
+[the line of your agent](agents.md#claude-code-where-you-left-it), if you were in a conversation.
 
 **When you go on from `studio` to a third machine,** and the tab goes along, the window on `studio` where you typed that `ssh` is in no list:
 `Ctrl+B` `d` takes you back to it. If the app is away for more than half a minute, as when your laptop sleeps, `sofya ls` on `studio`

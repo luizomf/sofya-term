@@ -212,6 +212,18 @@ fn split_arguments(answer: &[u8]) -> Option<Vec<OsString>> {
     (arguments.len() == count).then_some(arguments)
 }
 
+unsafe extern "C" {
+    /// No header has it. Browsers have asked it about their own processes for many years.
+    fn sandbox_check(pid: c_int, operation: *const c_char, kind: c_int, ...) -> c_int;
+}
+
+/// Whether this process is in a sandbox, as what `sandbox-exec` starts. So is one that can't be looked at.
+#[must_use]
+pub fn is_confined(pid: u32) -> bool {
+    // SAFETY: without an operation there's nothing more to read, and it only returns a number.
+    pid.try_into().map_or(true, |pid| unsafe { sandbox_check(pid, ptr::null(), 0) } != 0)
+}
+
 #[must_use]
 pub fn program(pid: u32) -> Option<PathBuf> {
     let mut path = vec![0_u8; usize::try_from(libc::PROC_PIDPATHINFO_MAXSIZE).ok()?];
@@ -380,6 +392,28 @@ mod tests {
         assert!(children(own, &mut [0; 16]).is_ok());
         let error = children(own, &mut []).unwrap_err(); // as when the kernel has no memory
         assert_eq!(error.raw_os_error(), Some(libc::ENOMEM));
+    }
+
+    #[test]
+    fn what_a_sandbox_holds_is_told_from_what_runs_beside_it() {
+        assert!(!is_confined(1), "nothing holds launchd");
+        // The fence of the tests is one too, and no other can begin inside it.
+        if is_confined(std::process::id()) {
+            return;
+        }
+        let mut free = Command::new("sleep").arg("60").spawn().unwrap();
+        let rules = "(version 1)(allow default)(deny network*)";
+        let mut held = Command::new("sandbox-exec").args(["-p", rules, "sleep", "60"]).spawn().unwrap();
+        let end = SystemTime::now() + Duration::from_secs(10);
+        while !is_confined(held.id()) {
+            assert!(SystemTime::now() < end, "it's never in it");
+            thread::sleep(Duration::from_millis(5));
+        }
+        assert!(!is_confined(free.id()));
+        for child in [&mut free, &mut held] {
+            child.kill().unwrap();
+            child.wait().unwrap();
+        }
     }
 
     #[test]

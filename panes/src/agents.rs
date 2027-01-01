@@ -3,13 +3,19 @@
 
 mod claude;
 mod pi;
+mod qwen;
 
-use std::fmt::{self, Debug, Formatter};
+use std::{
+    ffi::OsString,
+    fmt::{self, Debug, Formatter},
+    path::Path,
+    time::{Duration, UNIX_EPOCH},
+};
 
 use crate::Running;
 
 /// All of them. The first is of whatever was written down before there was more than one.
-pub const AGENTS: [&Agent; 2] = [&claude::CLAUDE, &pi::PI];
+pub const AGENTS: [&Agent; 3] = [&claude::CLAUDE, &pi::PI, &qwen::QWEN];
 
 pub struct Agent {
     /// Its name in its reports, and in what is written down of its conversations.
@@ -61,8 +67,45 @@ pub struct Files {
     /// Options that aren't needed any more: they say which conversation it was, which is known by now, or give it a
     /// name, which it remembers.
     pub spent: &'static [&'static str],
-    /// Whether it may do more without asking, with this option and its value.
-    pub frees: fn(&str, Option<&str>) -> bool,
+    /// Whether it may do more without asking, with this option and its value. These go when another option has to be left
+    /// out, which may be what made them safe, and then it asks. None for one that asks less than that even without them:
+    /// with an option left out it isn't offered at all.
+    pub frees: Option<fn(&str, Option<&str>) -> bool>,
+}
+
+/// A file is written after the process has started. And Linux only tells the start to a hundredth of a second, by a clock
+/// that may have been set since.
+const SLACK: Duration = Duration::from_secs(2);
+
+/// Whether this process was there already at this time, in milliseconds since 1970. An agent that was killed leaves what it
+/// wrote of itself, and another program may have its number by now.
+fn was_there(process: u32, at: u64) -> bool {
+    let at = UNIX_EPOCH.checked_add(Duration::from_millis(at) + SLACK);
+    sofya_kernel::began(process).zip(at).is_some_and(|(began, at)| began <= at)
+}
+
+/// The process of an agent on Node that this one only started, as some do to have other settings or more memory. None if
+/// this isn't the `node` that its user's command started, or if it put the agent in a sandbox: a line that goes without
+/// what limited it would be wrong.
+fn started_by(process: u32, program: &str) -> Option<u32> {
+    let arguments = sofya_kernel::arguments(process)?;
+    let options = options_after(&arguments, program)?;
+    let child = sofya_kernel::child(process).ok()??;
+    (sofya_kernel::arguments(child)?.ends_with(options) && !sofya_kernel::is_confined(child)).then_some(child)
+}
+
+/// What follows the program in the arguments of a `node` that runs it.
+fn options_after<'a>(arguments: &'a [OsString], program: &str) -> Option<&'a [OsString]> {
+    let is = |word: &OsString, name: &str| Path::new(word).file_name() == Some(name.as_ref());
+    match arguments {
+        [node, script, options @ ..] if is(node, "node") && is(script, program) => Some(options),
+        _ => None,
+    }
+}
+
+/// The lines of a sign from each of these points to the next.
+fn through<const POINTS: usize>(points: [[f32; 2]; POINTS]) -> Vec<[[f32; 2]; 2]> {
+    points.array_windows().copied().collect()
 }
 
 /// An input box: the rows between two rules, where the first row begins with a prompt.
@@ -103,5 +146,27 @@ impl Eq for Agent {}
 impl Debug for Agent {
     fn fmt(&self, to: &mut Formatter<'_>) -> fmt::Result {
         to.write_str(self.app)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_node_of_an_agent_speaks_for_its_child() {
+        for (line, options) in [
+            ("node /usr/local/bin/qwen --yolo -d", Some("--yolo -d")),
+            ("/opt/homebrew/bin/node /opt/homebrew/bin/qwen", Some("")),
+            ("node", None),
+            ("node /usr/local/bin/other qwen", None),
+            ("/bin/sh /home/a/bin/qwen", None),
+            ("firejail --net=none qwen", None),
+            ("npm exec qwen", None),
+        ] {
+            let words: Vec<_> = line.split(' ').map(OsString::from).collect();
+            let found = options_after(&words, "qwen").map(|options| options.join(" ".as_ref()));
+            assert_eq!(found, options.map(OsString::from), "{line}");
+        }
     }
 }
