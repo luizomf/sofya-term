@@ -9,8 +9,8 @@ use sofya_wire::{
     Size, Span, State, Status, Step, Stop, Typing, Underline, Until, pack,
 };
 
-/// Never change these bytes, or the shells that run now are lost. A new message goes in a new version, with its own
-/// file.
+/// Don't change these bytes, or the app loses its way to the shells that run now. A new message goes in a new version,
+/// with its own file.
 #[test]
 fn what_version_1_said_keeps_its_bytes() {
     let mut bytes = vec![];

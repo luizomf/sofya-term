@@ -22,11 +22,16 @@ after, because the number is inside the files: the nightlies between 0.1.0 and 0
 Something broke in a stable one? The fix is in the next night, and `tools/release.sh` makes that a release as soon as somebody tried it. The files of
 a release are never replaced by others. If they do harm they're deleted, and its notes say why: `gh release delete-asset v0.1.0 FILE`.
 
-## What was in a nightly is out
+## What was released is out
 
-Somebody has it installed, and [their shells keep the server they were born with](design.md). So a message in `wire` never changes from its first
-nightly on: `just check` compares the `version*.bin` with those of the tags `nightly` and `v*`. The oldest version that a build speaks stays
-at 1 too, or whoever goes back to an older app loses the way to newer shells.
+Somebody has it installed, and [their shells keep the server they were born with](design.md). So what is in `wire` stays as it is, and a new message goes
+after the others, in a new version: `just check` compares the `version*.bin` with those of each release. The oldest version that a build speaks stays at
+1 too, or whoever goes back to an older app loses the way to newer shells.
+
+That's how we work, and no promise. When old messages cost more than they're worth, a build may stop speaking them: `VERSIONS` begins after the newest
+version of the releases that it leaves behind, and `just check` then lets their messages go. The app finds no way to the shells of those releases, which go on
+out of reach. So the notes of that alpha, and of each one after it, begin with this: coming from that release or an older one, end your open shells before you
+update.
 
 ## The key of the Mac's app
 

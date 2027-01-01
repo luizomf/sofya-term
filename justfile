@@ -63,10 +63,10 @@ dependencies:
     @cargo about generate --workspace --locked --fail -o target/crates.txt tools/notices.hbs > target/about.txt 2>&1 || { cat target/about.txt; exit 1; }
     @cargo shear --locked > target/shear.txt 2>&1 || { cat target/shear.txt; exit 1; }
 
-# Once a nightly or a release has been out, its messages never change. `wire/src/lib.rs` says how to add one.
+# The open shells of whoever has a release speak its messages, so those keep their bytes. `wire/src/lib.rs` says how to add one.
 [private]
 messages:
-    @for tag in $(git tag --merged HEAD --list nightly 'v*'); do git diff --exit-code --diff-filter=a --stat "$tag" -- 'wire/tests/version*.bin' || { echo "$tag was installed with these messages as they were: put them back, and the new ones in a new version"; exit 1; }; done
+    @tools/messages.sh
 
 [private]
 test:
