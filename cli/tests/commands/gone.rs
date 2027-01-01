@@ -42,6 +42,8 @@ impl Home {
     fn end_the_agent(&self) {
         let agent = Pid::from_raw(self.file("process").trim().parse().unwrap()).unwrap();
         kill_process(agent, Signal::KILL).unwrap();
+        // On a busy machine it goes on for a moment, and is as idle as it was.
+        self.until("the end of the agent", || sofya_kernel::all_ended(agent.as_raw_nonzero().get().unsigned_abs()));
     }
 
     fn kill_the_agent(&self) {
