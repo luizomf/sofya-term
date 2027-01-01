@@ -311,7 +311,6 @@ impl Chrome {
             if !is_there || !self.has_several() {
                 self.put_down();
             }
-            self.zone = None; // until the mouse moves
         }
         if matches!(self.under, Under::Header(..) | Under::Line(_)) && self.dragged.is_none() {
             self.unsure = true;
@@ -327,6 +326,11 @@ impl Chrome {
     /// The terminal that goes with the mouse.
     pub const fn carried(&self) -> Option<u32> {
         if let Some(Dragged::Pane(pane)) = self.dragged { Some(pane) } else { None }
+    }
+
+    /// The line that goes with the mouse, and how much of the room it gives to what is before it.
+    pub const fn moved_line(&self) -> Option<([u32; 2], f64)> {
+        if let Some(Dragged::Line(between, Some(share))) = self.dragged { Some((between, share)) } else { None }
     }
 
     /// Takes where that one would land.
@@ -891,7 +895,7 @@ impl Chrome {
     }
 
     /// Where the mouse is, in pixels.
-    fn at(&self) -> [f64; 2] {
+    pub fn at(&self) -> [f64; 2] {
         self.mouse.to_physical::<f64>(self.window.scale_factor()).into()
     }
 

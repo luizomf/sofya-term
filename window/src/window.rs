@@ -667,6 +667,9 @@ impl TerminalWindow {
         if self.tabs.is_empty() {
             return;
         }
+        if let Some((between, share)) = self.chrome.moved_line() {
+            self.tabs[self.current].group_mut().move_line(between, share); // the list hears of it at the end
+        }
         self.follow_sendings(); // the pane of one may be gone
         self.list_in_panel(listed);
         let before = shape.as_ref().map_or_default(Shape::panes);
@@ -1511,6 +1514,9 @@ impl TerminalWindow {
         self.show_panel(); // it takes some of the width
         self.layout = self.layout_of(&self.tab().group().shown());
         self.chrome.surround(self.layout.clone(), self.font_size * scale);
+        if let Some(pane) = self.chrome.carried() {
+            self.carry(pane, self.chrome.at()); // there may be something else under it now
+        }
         for (pane, grid) in self.grids() {
             if let Some(view) = self.view_of(pane) {
                 view.fit(grid);

@@ -213,6 +213,15 @@ fn the_line_between_two_goes_with_the_mouse_and_stays_where_it_is_left() {
     app.say("drag 620 300");
     until("the shell hears at once", || app.size()[1] > half, String::new);
     assert_eq!(share(&app.list), Some(0.5), "but not the list yet");
+    let moved = app.size();
+    app.run(&["rename-window", "-t", "%1", "notes"]);
+    thread::sleep(Duration::from_millis(500)); // for what must not come
+    assert_eq!(app.size(), moved, "something else changes in the list, and the line stays in the hand");
+    app.press("53 \u{1b}", "");
+    until("Escape puts it back", || app.size()[1] == half, String::new);
+    app.say("release 620 300");
+    app.say("hold 480 300");
+    assert_eq!(share(&app.list), Some(0.5));
     app.say("drag 700 320");
     app.say("release 700 320");
     until(
