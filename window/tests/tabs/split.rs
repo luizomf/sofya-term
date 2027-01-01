@@ -73,7 +73,7 @@ fn shells_of_one_window_show_together_and_the_arrows_take_the_keyboard_to_each()
     assert_eq!(app.who(), "%3", "nothing is there");
 
     // All the room for one of them, which the arrows still leave.
-    app.say("prefix 6 z");
+    app.press("36 enter", "shift+command");
     until("it has all the room", || app.size()[1] > left + right, String::new);
     app.say(&format!("prefix {LEFT}"));
     app.until("the other one, and both show", &["garden"], 2);

@@ -44,7 +44,7 @@ const MODIFIERS: [(ModifiersState, &str); 4] = [
 const TABS: usize = 8;
 const WINDOWS: usize = 9;
 
-const SHORTCUTS: [(Shortcut, &str); 44] = [
+const SHORTCUTS: [(Shortcut, &str); 45] = [
     (Shortcut::Copy, "copy what is selected"),
     (Shortcut::CopyOutput, "copy what the last command printed"),
     (Shortcut::Paste, "paste"),
@@ -75,6 +75,7 @@ const SHORTCUTS: [(Shortcut, &str); 44] = [
     (Shortcut::Tab(usize::MAX), "to the last tab"),
     (Shortcut::NextTab, "to the next tab"),
     (Shortcut::PreviousTab, "to the tab before"),
+    (Shortcut::Zoom, "give all the room to this split, or back to the others"),
     (Shortcut::Row, "hide the row of tabs, or show it"),
     (Shortcut::Bar, "show the title bar, or hide it"),
     (Shortcut::FullScreen, "full screen, and back"),

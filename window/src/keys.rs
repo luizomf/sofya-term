@@ -45,6 +45,8 @@ pub enum Shortcut {
     Minimize,
     Open,
     OpenTab,
+    /// Gives all the room to one of the splits, or back to the others.
+    Zoom,
     /// Counted from 0. One that doesn't exist means the last.
     Tab(usize),
     NextTab,
@@ -85,6 +87,7 @@ const fn may_repeat(shortcut: Shortcut) -> bool {
             | Shortcut::Pin
             | Shortcut::NextCall
             | Shortcut::CopyOutput
+            | Shortcut::Zoom
     )
 }
 
@@ -111,6 +114,7 @@ fn find_shortcut(key: &Logical, modifiers: ModifiersState) -> Option<Shortcut> {
         Logical::Character("," | "<") if command && modifiers.shift_key() => Shortcut::Reload,
         Logical::Character("f") if command && modifiers.shift_key() => Shortcut::EndSearch,
         Logical::Character("g") if command && modifiers.shift_key() => Shortcut::Seek(Seek::Newer),
+        Logical::Named(NamedKey::Enter) if modifiers == ModifiersState::SUPER | ModifiersState::SHIFT => Shortcut::Zoom,
         // Only with these modifiers, since it can't be undone.
         Logical::Character("w") if modifiers == ModifiersState::SUPER | ModifiersState::SHIFT => Shortcut::End,
         Logical::Character("w") if modifiers == ModifiersState::SUPER | ModifiersState::ALT => Shortcut::CloseAll,
@@ -490,6 +494,9 @@ mod tests {
         for letter in ["h", "l", "b"] {
             assert_eq!((find(letter, command), find(letter, control)), (None, None), "{letter}");
         }
+        let enter = |modifiers| find_shortcut(&Logical::Named(NamedKey::Enter), modifiers);
+        assert_eq!([command, command | shift].map(enter), [Shortcut::FullScreen, Shortcut::Zoom].map(Some));
+        assert_eq!([shift, command | shift | control].map(enter), [None, None]);
         let tab = |modifiers| find_shortcut(&Logical::Named(NamedKey::Tab), modifiers);
         assert_eq!(tab(control), Some(Shortcut::NextTab));
         assert_eq!(tab(control | shift), Some(Shortcut::PreviousTab));

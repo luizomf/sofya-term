@@ -1126,6 +1126,8 @@ impl TerminalWindow {
         }
         // Shortcuts that type something are for a shell.
         let shortcut = shortcut.filter(|one| !(self.is_in_bar() && matches!(one, Shortcut::Type(_))));
+        // And this key is the program's while there's nothing to give room to.
+        let shortcut = shortcut.filter(|one| *one != Shortcut::Zoom || self.tab().group().is_split());
         if let Some(shortcut) = shortcut {
             // A key held a little too long would send the same file again and again.
             let is_again = event.repeat && shortcut == Shortcut::Paste && self.view().host().is_some();
@@ -1252,6 +1254,7 @@ impl TerminalWindow {
                 self.chrome.toggle_row();
                 self.fit();
             }
+            Shortcut::Zoom => self.zoom(),
             Shortcut::Panel => self.toggle_panel(),
             Shortcut::Pin => self.toggle_pin(),
             Shortcut::Emoji => system::pick_emoji(),
