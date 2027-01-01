@@ -42,6 +42,7 @@ mod pictures;
 mod prefix;
 mod question;
 mod quit;
+mod recent;
 mod report;
 mod reserve;
 mod row;

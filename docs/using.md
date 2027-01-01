@@ -93,6 +93,7 @@ other key.
 | open a session | `Cmd+T`, in a new tab | `sofya new-session`, in this one |
 | go to a window | `Ctrl+B` `1` to `9`, or click it | `sofya attach -t notes:2` |
 | the next, the previous, the last awake one you were in | `Ctrl+B` `n`, `p`, `l` | |
+| go back to the last awake window, in any session | `Ctrl` and the key above `Tab`: [back and forth](#back-and-forth) | |
 | go back to the last awake session, on any machine | `Ctrl+B` `L` | `sofya attach`, awake or not |
 | go through all that are awake, in any session | `Shift+Cmd+J`, `Shift+Cmd+K`, in [the order of the panel](#one-by-one) | |
 | see all of them | `Cmd+P`, or `Ctrl+B` `s` | `sofya list-windows -a`, which also says how each one is, or `sofya ls` for the sessions |
@@ -179,6 +180,23 @@ long. What sleeps is folded into one line at the bottom, blue while you're in on
 next time too, until another click there. While the mouse or the keyboard is in the panel, every window keeps its place. Enter,
 `Esc` or a click on the terminal gives the keyboard back, and `Cmd+P` searches again.
 
+### Back and forth
+
+Hold `Ctrl` and tap the key above `Tab`, the one that has a `` ` `` on an American keyboard, and you're in the window that you used
+before, in any session and on any machine. The same again brings you back.
+
+Keep `Ctrl` down and the panel lists the awake windows, the last used first. Each tap goes one down, and with `Shift` one up. Let go of
+`Ctrl` to go to the one that is lit. `Esc` leaves you where you are, and so does going to another app. Until you let go, no window
+counts as seen or used.
+
+What matters is where the key is, and not what is on it. In the menus of a Mac, *Window*, *Last Used Window* shows the key as your
+keyboard has it. Keyboards differ:
+
+- **On a European keyboard of Apple** the key beside the left `Shift` does it too. It's the one with the `` ` `` on many of them.
+- **On a Japanese one** there's no key above `Tab` on a Mac. Use the menu. On Linux it's the one that turns Japanese input on
+  (`半角/全角`), which your desktop may take first.
+- **Rime**, an input method for Chinese, opens its own menu with the same keys, and gets them first while it's on. Its settings can change that.
+
 ### One by one
 
 `Shift+Cmd+J` goes to the next window down the panel, and `Shift+Cmd+K` to the one above, whether the panel is open or not. They go
@@ -186,6 +204,8 @@ through every window that is awake, in all sessions and on all machines, and rou
 
 While you go from one to the next, every window keeps its place, even if an agent begins to need you. Once you type or click, or stay in
 one for ten seconds, the panel is in order again.
+
+To [go back](#back-and-forth) after that leads to where you began, and not to one that you went through.
 
 A window that you only go through keeps its green check, and its mark as not seen. Stay there for two seconds, or type something, and you
 have seen it.
@@ -280,6 +300,7 @@ does, and `docs.rs/x` doesn't, since it looks like a file. A file is only shown 
 | the panel | `Cmd+P` | `Ctrl+Shift+P` |
 | the panel, pinned | `Shift+Cmd+S`, `Shift+Cmd+P` | `Ctrl+Shift+Alt+S`, `Ctrl+Shift+Alt+P` |
 | the next window that needs you | `Cmd+J` | `Ctrl+Shift+J` |
+| [back to the window used before](#back-and-forth); hold `Ctrl` for the list, and `Shift` goes up | `Ctrl` and the key above `Tab` | the same |
 | the next awake window, [down the panel](#one-by-one), and the one above | `Shift+Cmd+J`, `Shift+Cmd+K` | `Ctrl+Shift+Alt+J`, `Ctrl+Shift+Alt+K` |
 | mark the window as not seen, or as seen | `Shift+Cmd+U` | `Ctrl+Shift+Alt+U` |
 | a page up, down | `Cmd+PageUp`, `Cmd+PageDown` | `Shift+PageUp`, `Shift+PageDown` |

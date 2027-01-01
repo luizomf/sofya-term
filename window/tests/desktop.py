@@ -44,6 +44,7 @@ ESCAPE, TAB, ENTER, CONTROL, SHIFT, ALT, F11, LEFTWARDS, DOWN = 1, 15, 28, 29, 4
 KEYS = dict(zip("1234567890-=", range(2, 14), strict=True)) | {" ": 57, "\n": ENTER, ",": 51, ".": 52, "/": 53}
 for row, first in (("qwertyuiop", 16), ("asdfghjkl", 30), ("zxcvbnm", 44)):
     KEYS |= {letter: first + index for index, letter in enumerate(row)}
+ABOVE_TAB = 41
 # Where these keys are on a Brazilian keyboard.
 TILDE, ACUTE, CEDILLA = 40, 26, 39
 # KDE's title bar: its height, and the distance of two buttons from its right end.
@@ -136,6 +137,10 @@ class Hands:
             for code in order:
                 self.send(INPUT, 10, struct.pack("<II", code, down))
                 time.sleep(0.01)
+
+    def hold(self, code: int, *, down: bool) -> None:
+        self.send(INPUT, 10, struct.pack("<II", code, down))
+        time.sleep(0.01)
 
     def type(self, line: str) -> None:
         for letter in line:
@@ -601,6 +606,47 @@ def come_forward(desk: Desk) -> None:
     desk.until("and goes", lambda: len(desk.windows()) == 1)
 
 
+def go_back(desk: Desk) -> None:
+    """Control and the key above Tab, by what KWin says when Control goes up, or the keyboard goes elsewhere."""
+    hands, words = desk.hands, count()
+
+    def until_in(pane: str, what: str) -> None:
+        hands.type(f"echo word{(word := next(words))}\n")
+        desk.until(what, lambda: f"\nword{word}" in desk.screen(pane))
+
+    first = desk.panes("pane_id")[-1]
+    hands.shortcut("t")
+    desk.until("another tab", lambda: desk.panes("pane_id")[-1] != first)
+    second = desk.panes("pane_id")[-1]
+    desk.until("with its prompt", lambda: "$" in desk.screen(second))
+    until_in(second, "and the keyboard")
+    for pane in (first, second):
+        hands.press(CONTROL, ABOVE_TAB)
+        until_in(pane, "a tap goes back, and the next key is for that window")
+    hands.hold(CONTROL, down=True)
+    hands.press(ABOVE_TAB)
+    time.sleep(0.5)
+    hands.hold(CONTROL, down=False)
+    until_in(first, "so does a Control that stays down for a while, once it's up")
+    hands.hold(CONTROL, down=True)
+    hands.press(ABOVE_TAB)
+    hands.press(SHIFT, ABOVE_TAB)
+    time.sleep(0.5)
+    hands.hold(CONTROL, down=False)
+    until_in(first, "Shift goes back up, to where they were")
+    hands.hold(CONTROL, down=True)
+    hands.press(ABOVE_TAB)
+    time.sleep(0.5)
+    desk.leave()
+    hands.hold(CONTROL, down=False)
+    desk.come_back()
+    until_in(first, "whoever goes to another app in the middle is where they were")
+    hands.press(CONTROL, ABOVE_TAB)
+    until_in(second, "and the key goes back as before")
+    desk.sofya("kill-window", "-t", second)
+    desk.until("the other tab goes", lambda: desk.panes("pane_id")[-1] == first)
+
+
 def open_link(desk: Desk) -> None:
     """The program that opens an address comes to the front, with the token of the desktop."""
     hands, pane, opened = desk.hands, desk.panes("pane_id")[-1], desk.home / "opened"
@@ -821,6 +867,7 @@ def walk(desk: Desk) -> None:
         select,
         drag_in,
         come_forward,
+        go_back,
         open_link,
         start_again,
         send_there,

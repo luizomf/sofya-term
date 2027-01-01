@@ -30,6 +30,8 @@ pub struct Walk {
     at: Option<(u32, Instant)>,
     /// Those that were in front for less than a glance.
     passed: HashSet<u32>,
+    /// The others, and first the one where it began.
+    stays: Vec<u32>,
 }
 
 impl Walk {
@@ -47,6 +49,10 @@ impl Walk {
         others.into_iter().find(|pane| is_awake(*pane))
     }
 
+    pub fn order(&self) -> &[u32] {
+        &self.order
+    }
+
     /// Puts each new one after the one that it follows in the panel.
     fn join(&mut self, now: &[u32]) {
         let mut place = 0;
@@ -59,14 +65,21 @@ impl Walk {
         }
     }
 
-    pub fn arrive(&mut self, pane: u32, now: Instant) {
-        if let Some((left, since)) = self.at.replace((pane, now)) {
-            if now < since + GLANCE {
-                self.passed.insert(left);
-            } else {
-                self.passed.remove(&left);
-            }
+    /// It came from `left` to this one.
+    pub fn arrive(&mut self, left: u32, pane: u32, now: Instant) {
+        let since = self.at.replace((pane, now)).map(|(_, since)| since);
+        if since.is_some_and(|since| now < since + GLANCE) {
+            self.passed.insert(left);
+        } else {
+            self.passed.remove(&left);
+            self.stays.push(left);
         }
+    }
+
+    /// Where its user was for more than a glance, in order, if there are others that they only passed. Those have the
+    /// time of a visit too, which is later than that of the one where it all began.
+    pub fn stays(&self) -> &[u32] {
+        if self.passed.is_empty() { &[] } else { &self.stays }
     }
 
     /// Whether its user only went through this pane, or has just come to it and may go on.
@@ -137,15 +150,17 @@ mod tests {
     #[test]
     fn whoever_goes_on_at_once_has_not_seen_it() {
         let (mut walk, start) = (Walk::default(), Instant::now());
-        walk.arrive(1, start);
+        walk.arrive(9, 1, start);
         assert!(walk.passes(1, start) && !walk.passes(9, start), "the one where they began was seen");
-        walk.arrive(2, start + seconds(1));
-        walk.arrive(3, start + seconds(4));
+        assert_eq!(walk.stays(), [0; 0], "the times of their visits are right");
+        walk.arrive(1, 2, start + seconds(1));
+        walk.arrive(2, 3, start + seconds(4));
+        assert_eq!(walk.stays(), [9, 2], "they went through the first one");
         let later = start + seconds(5);
         assert_eq!([1, 2, 3].map(|pane| walk.passes(pane, later)), [true, false, true]);
         assert!(!walk.passes(3, start + seconds(6)), "they stay");
-        walk.arrive(1, start + seconds(7));
-        walk.arrive(2, start + seconds(10));
+        walk.arrive(3, 1, start + seconds(7));
+        walk.arrive(1, 2, start + seconds(10));
         assert!(!walk.passes(1, start + seconds(10)), "the second time they stayed");
     }
 
@@ -153,12 +168,12 @@ mod tests {
     fn it_is_over_a_while_after_the_last_step() {
         let (mut walk, start) = (Walk::default(), Instant::now());
         assert!(walk.is_over(start) && walk.due(start).is_none(), "it went nowhere");
-        walk.arrive(1, start);
+        walk.arrive(9, 1, start);
         assert_eq!(walk.due(start), Some(start + GLANCE));
         assert_eq!(walk.due(start + GLANCE), Some(start + HOLD));
         assert!(!walk.is_over(start + seconds(9)) && walk.is_over(start + HOLD));
         assert_eq!(walk.due(start + HOLD), None);
-        walk.arrive(2, start + seconds(9));
+        walk.arrive(1, 2, start + seconds(9));
         assert!(!walk.is_over(start + seconds(18)));
     }
 }

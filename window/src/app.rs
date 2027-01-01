@@ -1018,6 +1018,7 @@ impl ApplicationHandler<AppEvent> for App {
     }
 
     fn about_to_wait(&mut self, events: &ActiveEventLoop) {
+        self.finish_recent(events);
         let now = Instant::now();
         if self.walk.as_ref().is_some_and(|walk| walk.is_over(now)) {
             self.end_walk();
@@ -1056,6 +1057,13 @@ impl ApplicationHandler<AppEvent> for App {
     fn window_event(&mut self, events: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
         if event == WindowEvent::CloseRequested && system::desktop_ends() {
             return events.exit(); // nobody closed the window, so it's there the next time
+        }
+        if event != WindowEvent::Focused(false) {
+            self.finish_recent(events); // first, since the next key is for the window where they go
+        }
+        if self.windows.iter().any(|window| window.id() == id && window.recalls(&event)) {
+            self.note_hands();
+            self.end_walk(); // first, since what they only passed isn't what they used last
         }
         let Some(window) = self.windows.iter_mut().find(|window| window.id() == id) else { return };
         if matches!(event, WindowEvent::Focused(true)) {

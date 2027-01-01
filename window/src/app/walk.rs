@@ -5,9 +5,7 @@ use std::{collections::HashMap, time::Instant};
 use winit::{event_loop::ActiveEventLoop, window::WindowId};
 
 use super::{App, TerminalWindow};
-use crate::{Outcome, walk::Way};
-
-const NOWHERE: &str = "no other window is awake";
+use crate::{Outcome, walk::Way, window::NOWHERE};
 
 impl App {
     /// Goes to the next pane on the way, as Enter in the panel would, and never to one that sleeps. If there's no
@@ -29,14 +27,26 @@ impl App {
         };
         self.windows.iter_mut().for_each(|window| window.hold_rows(true));
         self.show(events, next, Some(self.tab_for(next, from)))?;
-        self.walk.get_or_insert_default().arrive(next, Instant::now());
+        self.walk.get_or_insert_default().arrive(from, next, Instant::now());
         Ok(())
     }
 
-    /// Their user does something else, or stays where they are.
+    /// Their user does something else, or stays where they are. To go back leads to where they were before, and not to
+    /// a pane that they only passed.
     pub(super) fn end_walk(&mut self) {
-        if self.walk.take().is_some() {
-            self.windows.iter_mut().for_each(|window| window.hold_rows(false));
+        let Some(walk) = self.walk.take() else { return };
+        self.windows.iter_mut().for_each(|window| window.hold_rows(false));
+        let here = self.used_index().map(|index| self.windows[index].view().pane.number);
+        let stays = walk.stays().iter().copied();
+        stays.chain(here.filter(|_| !walk.stays().is_empty())).for_each(|pane| self.list.visit(pane));
+    }
+
+    /// Goes where a window wants to, now that its user has let go of Control: see `../recent.rs`.
+    pub(super) fn finish_recent(&mut self, events: &ActiveEventLoop) {
+        let wishes: Vec<_> =
+            self.windows.iter_mut().filter_map(|window| Some((window.id(), window.finish_recent()?))).collect();
+        for (id, wish) in wishes {
+            self.grant(events, id, Some(wish));
         }
     }
 
