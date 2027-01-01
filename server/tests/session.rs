@@ -1103,7 +1103,8 @@ fn an_image_reaches_each_window_whole_and_goes_when_it_is_deleted() {
 
 #[test]
 fn a_file_that_would_hold_whoever_opens_it_is_refused() {
-    let script = "stty raw -echo; d=$(mktemp -d); mkfifo $d/pipe; printf abc > $d/tty-graphics-protocol; \
+    // On a Mac, mktemp alone doesn't look at $TMPDIR.
+    let script = "stty raw -echo; d=$(mktemp -d ${TMPDIR:-/tmp}/sofya-XXXXXX); mkfifo $d/pipe; printf abc > $d/tty-graphics-protocol; \
                   ask() { printf '\\033_Ga=q,i=1,t=%s,f=24,s=1,v=1;%s\\033\\' $1 $(printf $2 | base64); \
                   IFS= read -r -d '\\' answer; printf '%s\\r\\n' \"${answer#?}\"; }; \
                   for file in pipe tty-graphics-protocol; do ask f $d/$file; ask t $d/$file; done; \

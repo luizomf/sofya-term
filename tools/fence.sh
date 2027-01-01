@@ -43,6 +43,8 @@ if [[ -d ${HOME-}/.local/share/fonts ]]; then
   mkdir -p "$home/.local/share"
   ln -s "$HOME/.local/share/fonts" "$home/.local/share/fonts"
 fi
+# Some tests use up all the files that they may open, which never ends with the million that some programs give to what they start.
+[[ $(ulimit -Sn) != unlimited && $(ulimit -Sn) -le 10240 ]] || ulimit -Sn 10240
 code=0
 env -u XDG_CACHE_HOME -u XDG_CONFIG_HOME -u XDG_DATA_HOME -u XDG_STATE_HOME HOME="$home" ${fence[@]+"${fence[@]}"} "$@" || code=$?
 # Libraries may write in their caches.
