@@ -174,8 +174,8 @@ also splitw
   -t WINDOW             which shell it goes beside; without it, the one where
                         you type this. Of a window with several, the last used
   -d                    open it without going there
-  -P                    print which one it is, as notes:2.2
-  -F FORMAT             what -P prints, such as '#{pane_id}' for its %17
+  -P                    print which one it is, as %17
+  -F FORMAT             what -P prints instead, such as '#{pane_tty}'
   -c FOLDER             where it begins; without it, this folder
   -e NAME=VALUE         a variable for it. It may come more than once
   COMMAND               what to run there instead of your shell. A single word

@@ -176,6 +176,19 @@ fn open(home: &Home, line: &[&str]) -> String {
     home.run(&[line, &["-dP", "-F", "#{pane_id}", "cat"]].concat()).unwrap()
 }
 
+/// Its place in the window is that of another one after the next split beside the same shell.
+#[test]
+fn what_split_window_prints_is_still_that_shell_after_another_split() {
+    let home = Home::new("split-says");
+    open(&home, &["new-session", "-s", "notes"]);
+    let split = || home.run(&["split-window", "-hdP", "-t", "%1", "cat"]).unwrap();
+    let (first, second) = (split(), split());
+    assert_eq!(drawn(&home, "%1"), "((%1 0.50| %3) 0.50| %2)", "the second is between them");
+    home.run(&["kill-pane", "-t", &first]).unwrap();
+    assert_eq!(drawn(&home, "%1"), "(%1 0.50| %3)");
+    assert_eq!((first, second), ("%2".into(), "%3".into()));
+}
+
 #[test]
 fn split_window_puts_a_shell_where_tmux_does() {
     let home = Home::new("split-window");
@@ -195,7 +208,7 @@ fn split_window_puts_a_shell_where_tmux_does() {
 
     // One that only waits for its user sleeps until they come, and is beside the one where this was typed.
     let typed = home.run_in(Some(2), &["split-window", "-d", "-P"]).unwrap();
-    assert_eq!(typed, "notes:1.5");
+    assert_eq!(typed, "%6");
     assert!(!home.list.is_awake(6), "{}", drawn(&home, &one));
     assert!(home.panes().iter().all(|pane| pane.kept), "a command made them, so closing a tab ends none");
 

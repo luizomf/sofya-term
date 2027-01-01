@@ -924,11 +924,13 @@ fn make(list: &List, given: &Given, choose: impl FnOnce(&[Pane], &Path) -> Resul
 }
 
 /// Says which one it is: by this format, or else with the address to use with `-t`. That has the number when the name of
-/// the session alone wouldn't be enough.
+/// the session alone wouldn't be enough. One of several shells gets its number instead: `notes:2.2` is another shell after
+/// the next split.
 fn print(list: &List, pane: &Pane, format: Option<&Format<'_>>) -> Done {
     let (panes, splits) = list.read_windows()?;
     let windows = Windows::of(&panes, &splits);
-    let address = windows.address_of(pane).filter(|address| !address.ends_with('-'));
+    let is_one_of_several = windows.of_pane(pane.number).is_some_and(Tiles::is_split);
+    let address = windows.address_of(pane).filter(|address| !(is_one_of_several || address.ends_with('-')));
     let short = || address.unwrap_or_else(|| format!("%{}", pane.number));
     say([format.map_or_else(|| Ok(short()), |format| format.say(list, &windows, pane))?])
 }
