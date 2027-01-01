@@ -98,7 +98,8 @@ matters about a program that you don't trust.
 In `~/.local/state/sofya`, where only you can enter:
 
 - the name and the folder of each window, and the command that it began with, until it ends. **A password in a command that you gave to
-  `sofya -e`, `new-window` or `new-session` is there too.** What `new-window -e NAME=VALUE` gives a command isn't written down;
+  `sofya -e`, `new-window` or `new-session` is there too.** What `new-window -e NAME=VALUE` gives a command isn't written down, though
+  other users of the computer can read it in the list of processes while that `sofya` runs;
 - the exit code of a window's command, for a day;
 - which conversation with [an agent that comes back](agents.md#what-each-agent-has) was in a window, with
   [the options that hold no secret](agents.md#claude-code-where-you-left-it), and for one that reports its way back the number of its process, until you're done with it. For
@@ -182,6 +183,11 @@ before by the same `ssh`.
 A program there may [put text in your clipboard](using.md#what-you-copy-in-a-tab-of-another-machine) while its tab is the one that shows, as
 any program in a terminal may, and nothing tells you. It never hears what was there. Look at what you paste into a shell.
 
+**Sofya asks before a paste of many lines only where the program in front can't tell a paste from typing.** A program says that it can by a
+code (`ESC [ ? 2004 h`), which any output can have too, and it stays said for the next program. After a `cat` of a bad file, or an `ssh` that
+ended badly, a paste into a shell that can't tell, such as dash or the bash that comes with macOS, runs each line with no question. zsh, fish
+and bash 5.1 or newer say it again at each prompt. Ghostty does the same.
+
 ## In a terminal that isn't Sofya's
 
 [`sofya attach`](using.md#in-any-other-terminal) asks that terminal to put in its clipboard what you select, and what a program in the window
@@ -224,7 +230,7 @@ whether that worked, which tells it that the file exists and how large it is, ne
 image or not:
 
 - a piece of shared memory that you can read, whatever it's called;
-- a regular file in a temporary folder (`/tmp` or your own), if the program says that it's temporary and its path has
+- a regular file in a temporary folder (`/tmp`, `/dev/shm` or your own), if the program says that it's temporary and its path has
   `tty-graphics-protocol` anywhere, folders included.
 
 ## A file for your shell
