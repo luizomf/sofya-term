@@ -873,6 +873,7 @@ impl Session<'_> {
         self.note_shown();
         let past = Past { by_hand: self.hands.theirs, seen: self.shown.is_some_and(|shown| shown >= since) };
         for client in &mut self.clients {
+            client.inform_of_touched(self.outgoing.touched);
             client.inform_of_past(past);
             client.inform_of_doing(&doing);
             client.inform_of_details(&details, reports, printed);

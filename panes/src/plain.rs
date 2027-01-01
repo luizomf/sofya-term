@@ -31,7 +31,7 @@ const MOMENT: Duration = Duration::from_millis(5);
 /// Between two checks of a shell, since one that runs many programs in a row has none for an instant.
 const PAUSE: Duration = Duration::from_millis(40);
 
-/// How long a shell may take until its first prompt.
+/// For how long a shell may still be on the way to its first prompt, even if somebody typed in it.
 const TO_START: Duration = Duration::from_secs(3);
 
 /// Between two checks of a pane whose tab was closed, while it may end soon.
@@ -108,11 +108,17 @@ impl List {
     ///  # Errors
     ///  When the list can't be read or changed. The window is still in the list then, too.
     pub fn end_plain(&self, number: u32) -> io::Result<bool> {
-        self.end_if(number, Self::may_end)
+        self.end_if(number, Self::may_end, false)
     }
 
-    /// Ends a pane if the list says that it `may` go, nobody sees it and its shell has nothing to do.
-    pub(crate) fn end_if(&self, number: u32, may: fn(&Self, u32) -> io::Result<bool>) -> io::Result<bool> {
+    /// Ends a pane if the list says that it `may` go, nobody sees it and its shell has nothing to do. With `untouched`,
+    /// only if nobody ever gave that shell anything either.
+    pub(crate) fn end_if(
+        &self,
+        number: u32,
+        may: fn(&Self, u32) -> io::Result<bool>,
+        untouched: bool,
+    ) -> io::Result<bool> {
         if !may(self, number)? || !self.is_out_of_sight(number) || !self.is_idle(number) {
             return Ok(false);
         }
@@ -122,6 +128,10 @@ impl List {
         // Whoever wants to give it a name now has to wait, and then finds it either gone or unchanged.
         let turn = self.lock()?;
         if !may(self, number)? || self.process(number)? != Some(process) || !self.is_idle(number) {
+            return Ok(false);
+        }
+        // Asked last, since somebody may have typed while the others were found out.
+        if untouched && !matches!(self.touched_within(number, PATIENCE), Ok(Some(false))) {
             return Ok(false);
         }
         self.end(number, process)?;
@@ -187,18 +197,18 @@ impl List {
     /// a tab was closed, its window and the server may need a moment. This stops when the pane has a tab again, in any
     /// app, or when the caller `gives_up`.
     ///
-    /// Only its age says whether a shell is new, since it isn't known whether its user has typed something. A command
-    /// of theirs that ends within that time goes with the tab. And if the machine is so busy that the first prompt
-    /// comes later, the shell stays.
+    /// A shell that nobody ever gave anything only runs its startup files, so this waits for its prompt, however old it
+    /// is by then, and ends it only if that's still so. Of any other, and of one whose server is too old to say, only
+    /// its age tells whether it's new. A command of its user that ends within that time goes with the tab.
     ///
     ///  # Errors
     ///  As above.
     pub fn close(&self, number: u32, asleep_too: bool, gives_up: impl Fn() -> bool) -> io::Result<bool> {
         let late = Instant::now() + SLOWEST;
-        let (mut had_shell, mut waits) = (!asleep_too, true);
+        let (mut had_shell, mut waits, mut untouched) = (!asleep_too, true, false);
         while self.may_end(number)? {
             // If it had a shell and is asleep now, somebody put it to sleep.
-            if if had_shell { self.end_plain(number)? } else { self.close_plain(number)? } {
+            if if had_shell { self.end_if(number, Self::may_end, untouched)? } else { self.close_plain(number)? } {
                 return Ok(true);
             }
             let waited = waits;
@@ -213,7 +223,12 @@ impl List {
             waits = Instant::now() < late && !gives_up() && (starts || leaves());
             // What it waited for may have happened since the last try.
             if !(waits || waited) {
-                break;
+                // One that doesn't answer in time may still say so before the shell ends.
+                let may_be = || !matches!(self.touched_within(number, PATIENCE), Ok(Some(true) | None));
+                untouched = Instant::now() < late && !gives_up() && may_be();
+                if !untouched {
+                    break;
+                }
             }
             thread::sleep(AGAIN);
         }

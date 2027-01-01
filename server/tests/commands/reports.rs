@@ -2,7 +2,7 @@
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use sofya_wire::{DOING, PAST, Past, REPORTED};
+use sofya_wire::{Act, Button, DOING, PAST, Past, Pointer, REPORTED, TOUCHED};
 
 use super::*;
 
@@ -194,4 +194,38 @@ fn whoever_comes_later_hears_whose_the_work_is_and_whether_a_window_showed_how_i
 
     let mut old = follow(&home, pane, DOING);
     assert!(matches!(old.hear(), Reply::Doing(_)));
+}
+
+/// It asks the terminal for something, and for the focus and the mouse, and has a prompt.
+const ASKS: &str = r"printf '\033[c\033[?1000h\033[?1004h\033]133;A\a$ '; exec sleep 60";
+
+#[test]
+fn whoever_follows_hears_whether_anybody_gave_the_shell_anything() {
+    let press = Pointer { act: Act::Press(Button::Left), at: [5, 5], shift: false, ctrl: false, alt: false };
+    for request in [
+        Request::Key(enter()),
+        Request::Text("a".into()),
+        Request::Paste("a".into()),
+        Request::Pointer(press),
+        Request::Clear,
+        Request::Type(Box::new(Typing { awaited: false, anyway: true, ..line_of("a") })),
+    ] {
+        let home = Home::new("touched");
+        let pane = home.open(&["/bin/sh", "-c", ASKS]);
+        home.wait_to_see(pane, "$");
+        let mut window = home.talk(pane);
+        window.attach(SIZE);
+        window.ask(&Request::Focus(false));
+        window.ask(&Request::Focus(true));
+        window.ask(&Request::SelectAll);
+        thread::sleep(Duration::from_millis(200)); // for the server to hear that, and the program its answers
+        let mut follower = follow(&home, pane, TOUCHED);
+        assert_eq!(follower.hear(), Reply::Touched(false), "before {request:?}");
+        window.ask(&request);
+        let end = Instant::now() + PATIENCE;
+        while follower.hear() != Reply::Touched(true) {
+            assert!(Instant::now() < end, "it never heard of {request:?}");
+        }
+        assert!(matches!(follow(&home, pane, TOUCHED - 1).hear(), Reply::Past(_)), "an older one isn't told");
+    }
 }

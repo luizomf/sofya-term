@@ -35,10 +35,19 @@ pub struct Outgoing {
     pieces: VecDeque<Piece>,
     /// Who tells an agent what is added now.
     pub told_by: Option<u64>,
+    /// Whether a window or a command ever gave the program anything.
+    pub touched: bool,
 }
 
 impl Outgoing {
+    /// Adds what a window or a command gives the program.
     pub fn push(&mut self, bytes: &[u8]) {
+        self.touched |= !bytes.is_empty();
+        self.push_unasked(bytes);
+    }
+
+    /// Adds what the terminal says by itself, such as an answer. Nobody gave the program anything by that.
+    pub fn push_unasked(&mut self, bytes: &[u8]) {
         if bytes.is_empty() {
             return;
         }

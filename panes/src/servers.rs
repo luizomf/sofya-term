@@ -16,7 +16,7 @@ use rustix::{
     io::Errno,
     process::{Pid, Signal, kill_process},
 };
-use sofya_wire::{Activity, COMMANDS, Details, Inbox, REPORTED, Reply, Request, Status, pack};
+use sofya_wire::{Activity, COMMANDS, Details, Inbox, REPORTED, Reply, Request, Status, TOUCHED, pack};
 
 use crate::{List, Pane, Running, files, own_program};
 
@@ -301,6 +301,20 @@ impl List {
         }
         self.ask(pane, &Request::Follow, PATIENCE, |reply| match reply {
             Reply::Reported { printed, .. } => Some(printed),
+            _ => None,
+        })
+    }
+
+    /// Whether a window or a command ever gave its shell anything. None as in `details`.
+    ///
+    ///  # Errors
+    ///  As above.
+    pub fn touched_within(&self, pane: u32, patience: Duration) -> io::Result<Option<bool>> {
+        if self.version(pane)?.is_none_or(|version| version < TOUCHED) {
+            return Ok(None);
+        }
+        self.ask(pane, &Request::Follow, patience, |reply| match reply {
+            Reply::Touched(touched) => Some(touched),
             _ => None,
         })
     }

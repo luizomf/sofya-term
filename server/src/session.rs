@@ -1329,7 +1329,7 @@ impl<'a> Session<'a> {
             let event = if focused { focus::Event::Gained } else { focus::Event::Lost };
             let mut buffer = [0; 8];
             let length = event.encode(&mut buffer)?;
-            self.outgoing.push(buffer.get(..length).unwrap_or_default());
+            self.outgoing.push_unasked(buffer.get(..length).unwrap_or_default());
         }
         Ok(())
     }
@@ -1562,7 +1562,7 @@ impl<'a> Session<'a> {
     /// told of what is long past.
     fn grant(&mut self) -> Outcome<()> {
         let effects = self.terminal.effect_handler_mut::<Effects>()?;
-        self.outgoing.push(&mem::take(&mut effects.say));
+        self.outgoing.push_unasked(&mem::take(&mut effects.say));
         let copy = effects.copy.take();
         if let Some(window) = self.clients.iter_mut().find(|client| client.attached.is_some()) {
             if let Some(text) = copy {
