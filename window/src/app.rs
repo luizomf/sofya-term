@@ -288,6 +288,9 @@ impl App {
 
     /// Opens the windows of the last time, or a new session if there are none.
     fn open_all(&mut self, events: &ActiveEventLoop) -> Outcome<()> {
+        // Before the list is read, or a panel would open with the windows of a machine that has no tab any more.
+        let tabs = self.saved.windows.iter().flat_map(|window| &window.tabs);
+        self.list.list_only(&self.machines_of(tabs.flat_map(SavedTab::panes)));
         let panes = self.read_list()?;
         let windows = mem::take(&mut self.saved.windows);
         let mut opened = Ok(());
@@ -532,8 +535,7 @@ impl App {
             self.leftovers.follow(&self.list, tabs);
             self.leave_ways();
             // At the end, since what comes before may still need these machines.
-            let waiting = self.waiting.values().filter_map(|wait| wait.machine);
-            self.list.keep(&self.had().filter_map(machine_of).chain(waiting).collect());
+            self.list.keep(&self.machines_of(self.had()));
         }
         if !stale {
             return;
@@ -549,6 +551,12 @@ impl App {
             self.unsaved = true;
             self.again.get_or_insert_with(|| Instant::now() + PAUSE);
         }
+    }
+
+    /// The other machines of these panes, and those that something waits for.
+    fn machines_of(&self, panes: impl Iterator<Item = u32>) -> HashSet<u32> {
+        let waiting = self.waiting.values().filter_map(|wait| wait.machine);
+        panes.filter_map(machine_of).chain(waiting).collect()
     }
 
     /// The panes of all tabs, in front or not, and those that the tabs can go back to.

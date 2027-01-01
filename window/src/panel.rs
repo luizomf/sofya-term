@@ -296,6 +296,10 @@ impl Panel {
         let (Item::Window(pane) | Item::Session(pane)) = *cursor else { return Wish::Nothing };
         if !is_here(pane) {
             let host = group.host.as_deref().unwrap_or("another machine");
+            if row.entry.away {
+                let way_out = "end it from its tab later, or close its tabs and it leaves this list";
+                return Wish::Say(format!("there's no way to {host} now: {way_out}"));
+            }
             return Wish::Say(format!("this is on {host}: go there first, and end it from its tab"));
         }
         Wish::End(match (cursor, rows.whole(pane)) {

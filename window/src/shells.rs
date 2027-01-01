@@ -120,6 +120,11 @@ impl Shells {
         self.far.iter().for_each(|far| far.tell_tabs(windows, covered));
     }
 
+    /// Lists the panes of no machines but these, without following them yet.
+    pub fn list_only(&self, machines: &HashSet<u32>) {
+        self.far.iter().for_each(|far| far.list_only(machines));
+    }
+
     /// Follows only these machines.
     pub fn keep(&self, machines: &HashSet<u32>) {
         self.far.iter().for_each(|far| far.keep(machines));

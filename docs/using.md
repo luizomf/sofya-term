@@ -196,7 +196,8 @@ somebody woke it meanwhile.
 brings them all back. If something runs in any of them, Sofya asks once, and says in how many. A window where something begins
 while you read the question isn't ended.
 
-A window of [another machine](#other-machines) can't be ended from here: go there, and press `Shift+Cmd+W` in its tab.
+A window of [another machine](#other-machines) can't be ended from here: go there, and press `Shift+Cmd+W` in its tab. If that machine is off,
+[close its tabs](#when-something-looks-wrong).
 
 ### The signs
 
@@ -485,7 +486,9 @@ can do. `TERM_PROGRAM` is `sofya`.
   sense, so Sofya began with what runs, and that's the old file.
 - **To report a bug,** put what `sofya --version --verbose` prints in the [report](https://github.com/luizomf/sofya-term/issues/new/choose).
   It says which build you have and which the servers that run are, which may be older, and your system, with no path, user or machine name.
-- **To have Sofya forget the other machines,** quit it and delete `~/.local/state/sofya/machines.json`. What runs there stays.
+- **The panel still lists a machine that's gone.** It does while a tab has it. Go to one of its windows, close the tab with `Cmd+W`, also
+  while it's reconnecting, and do the same with its others. What runs there goes on, and `sofya --host` goes there again. Its name stays
+  in `~/.local/state/sofya/machines.json`, with those of all the others: to have them off the disk, quit Sofya and delete it.
 
 ## What Sofya keeps
 
