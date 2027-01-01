@@ -117,6 +117,24 @@ fn a_key_that_is_held_closes_no_shell_after_the_first() {
     until_drawn(&app.list, "one closes", &["(2 | 3)", "1"]);
     thread::sleep(Duration::from_millis(500)); // for what must not come
     until_drawn(&app.list, "and only that", &["(2 | 3)", "1"]);
+
+    // A keyboard waits before it repeats, and by then the other may be alone.
+    app.press("17 t", "command");
+    app.until_in("another tab", 5);
+    app.until_the_shell_answers();
+    app.press(SPLIT.0, SPLIT.1);
+    app.until_in("with two", 6);
+    app.until_the_shell_answers();
+    let tabs = app.tabs();
+    app.say("down 13 w command");
+    app.until_list("one of two closes", &[1, 2, 3, 5]);
+    app.until_in("and the other is alone", 5);
+    thread::sleep(Duration::from_millis(300));
+    app.say("again 13 w command then again 13 w command then up 13 w command");
+    thread::sleep(Duration::from_millis(500)); // for what must not come
+    assert_eq!((app.list(), app.tabs()), (vec![1, 2, 3, 5], tabs), "it stays, and so does its tab");
+    app.press("13 w", "command");
+    app.until_list("until somebody presses it again", &[1, 2, 3]);
 }
 
 /// There it would take the keys of whoever types.
@@ -504,4 +522,23 @@ fn a_shell_beside_that_somebody_else_wakes_shows_at_once() {
     until("it shows", || shows(4), String::new);
     assert!(shows(2) && shows(3));
     assert_eq!(app.shown(), Some(2), "and the keyboard stays");
+}
+
+#[test]
+fn a_shell_stays_where_it_is_when_the_other_tab_has_no_room_for_it() {
+    let mut app = App::with_two("no-room-there");
+    for _ in 0..6 {
+        app.split(2, Side::Right);
+    }
+    app.press("17 t", "command");
+    app.until_in("another tab", 10);
+    app.until_the_shell_answers();
+    app.press(SPLIT.0, SPLIT.1);
+    app.until_in("with two", 11);
+    app.until_the_shell_answers();
+    let all = drawn(&app.list);
+    app.carry([700, 40], [240, 15]);
+    thread::sleep(Duration::from_millis(300)); // for what must not come
+    assert_eq!(drawn(&app.list), all);
+    app.until_in("where it was", 11);
 }

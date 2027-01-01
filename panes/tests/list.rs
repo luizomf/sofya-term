@@ -890,6 +890,7 @@ fn a_pane_that_is_out_of_sight_shares_no_window_until_it_is_back() {
         list.split(beside(one), |_| Pane::default()).unwrap().unwrap_err(),
         list.join(two, beside(one)).unwrap().unwrap_err(),
         list.join(one, beside(two)).unwrap().unwrap_err(),
+        list.alone(one).unwrap().unwrap_err(),
     ];
     assert!(why.iter().all(|why| why.contains("out of sight")), "{why:?}");
     assert_eq!(now(&list), [[one], [two]]);

@@ -1,7 +1,7 @@
 //! What ends when somebody closes one shell of a split window, or the tab that has all of it. The app asks for both by
 //! the relay, as from another machine, and on its own it calls the same functions.
 
-use std::ffi::OsString;
+use std::{ffi::OsString, sync::mpsc};
 
 use sofya_panes::{Conversation, Side, Spot, Start, Windows};
 
@@ -246,8 +246,11 @@ fn a_shell_that_is_put_to_sleep_while_it_is_being_closed_stays() {
     let fresh = garden.beside(panes[1]);
     garden.run_in(fresh, "sleep 100"); // what has just begun may only run its startup files, so it gets a while
     let list = garden.home.list.clone();
-    let closes = thread::spawn(move || list.close_window(panes[0], true, || false).unwrap());
-    thread::sleep(Duration::from_millis(200));
+    let (tell, looked) = mpsc::channel();
+    // It asks this after each look at them. One that slept before the first look would be as any that sleeps.
+    let gives_up = move || tell.send(()).is_err();
+    let closes = thread::spawn(move || list.close_window(panes[0], true, gives_up).unwrap());
+    looked.recv().unwrap();
     garden.home.list.sleep(fresh).unwrap();
     assert!(!closes.join().unwrap());
     assert!([panes[0], panes[1], fresh].into_iter().all(|pane| garden.has(pane)));
