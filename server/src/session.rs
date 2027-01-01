@@ -21,7 +21,10 @@ use std::{
         },
     },
     path::{Path, PathBuf},
-    sync::mpsc::{self, Sender},
+    sync::{
+        Once,
+        mpsc::{self, Sender},
+    },
     thread::{self, JoinHandle},
     time::{Duration, Instant, SystemTime},
 };
@@ -1751,12 +1754,14 @@ impl Session<'_> {
         let age = self.ahead.age;
         let next = match self.ahead.next(&mut self.terminal, self.size.cell) {
             Ok(next) => next,
-            // These rows only save a wait. Without them the window asks as it did before, and the shell goes on.
+            // These rows only save a wait. Without them the window asks as it did before, and the shell goes on. Nothing
+            // is forgotten for it: that would begin a new age, with a screen for the window and the same error after it,
+            // for as long as it lasts. The next try comes after the next screen.
             Err(error) => {
-                eprintln!("no rows ahead of time: {error}");
-                self.ahead.forget();
+                static SAID: Once = Once::new();
+                SAID.call_once(|| eprintln!("no rows ahead of time: {error}"));
                 self.goes_ahead = false;
-                None
+                return Ok(());
             }
         };
         match next {
