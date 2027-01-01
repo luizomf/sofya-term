@@ -694,6 +694,25 @@ mod tests {
     }
 
     #[test]
+    fn a_tab_says_who_is_in_each_shell_that_it_shows_only_if_those_are_several() {
+        let panes = [pane(1, "a", 0), pane(2, "a", 0), pane(3, "a", 0)];
+        let claude = Status { programs: vec!["claude".into()], ..Status::default() };
+        let mut alone = tab(&panes[..1], 1);
+        alone.view_mut().note(claude.clone());
+        assert_eq!(alone.target("here", false).inside, [], "its name is enough");
+
+        let listed = split(&panes, SPLIT);
+        let mut tab = open(&listed, 3);
+        tab.view_mut().note(claude);
+        let inside: Vec<_> = tab.target("here", false).inside.iter().map(|agent| agent.map(|one| one.app)).collect();
+        assert_eq!(inside, [None, Some("claude-code")], "not the window behind");
+        tab.view_mut().note(Status { programs: vec!["sh".into()], ..Status::default() });
+        assert_eq!(tab.target("here", false).inside, [None, None], "the agent left");
+        tab.turn_to_pane(2);
+        assert_eq!(tab.target("here", false).inside, [], "that one is alone in its window");
+    }
+
+    #[test]
     fn a_tab_has_the_name_of_its_session_unless_a_tmux_or_an_ssh_knows_better() {
         let mut tab = tab(&[pane(1, "a", 0)], 1);
         let _server = wake(tab.view_mut());

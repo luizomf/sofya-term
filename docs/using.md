@@ -161,8 +161,9 @@ it, near an edge of the window that whole side, and in the middle of another the
 The tabs are at the top while you drag, also when there is only one. Let go on a tab and the shell goes to the right of what that one shows. Wait
 over it for half a second and it opens, so you choose the place in there. Let go between two tabs, or after the last, and the shell gets a tab of its
 own. Over its own tab it's the same, and the new tab comes after that one. What goes with the mouse says so, and also when there's no room for the shell
-there. Each tab is a session, so the shell is in that one from then on, and a session with none left is gone. A shell stays on its machine: the tabs of others are dim. If that machine
-refuses what you move, as one with an older Sofya does, it all goes back to where it was and the window says why.
+there. Each tab is a session, so the shell is in that one from then on, and a session with none left is gone. A shell stays on its machine: the
+tabs of others are dim. If that machine refuses what you move, as one with an older Sofya does, it all goes back to where it was and the
+window says why.
 
 A shell that is alone has no header, and goes by its tab: pull that down, out of the row, and what you had before shows below it, with the places
 lighting up as above. A window with one shell goes the same way, pulled up out of the row at the bottom. Within its row, a tab or a window only changes
