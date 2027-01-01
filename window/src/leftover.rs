@@ -184,3 +184,29 @@ impl Leftovers {
         self.wait();
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use super::*;
+    use crate::folder::Folder;
+
+    /// It would find the other one still beside it, and take the window for one in use.
+    #[test]
+    fn a_tab_that_was_closed_waits_for_the_shell_that_was_closed_out_of_it() {
+        let folder = Folder::new();
+        let list = Shells::new(List::at(&folder).unwrap(), |_| ()).unwrap();
+        let name = "garden".to_owned();
+        let pane = Pane { session: name.clone(), automatic: Some(name), ..Pane::default() };
+        let pane = list.here().add(|_| Ok::<_, std::io::Error>(pane)).unwrap().number;
+        let mut leftovers = Leftovers::default();
+        let closing = leftovers.closings.begin();
+        leftovers.end(&list, pane, false, true);
+        thread::sleep(Duration::from_millis(300)); // for what must not come
+        assert!(list.here().has(pane).unwrap());
+        drop(closing);
+        leftovers.wait();
+        assert!(!list.here().has(pane).unwrap());
+    }
+}

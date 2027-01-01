@@ -187,3 +187,21 @@ fn closing_a_split_window_ends_all_its_shells_or_none() {
         assert_eq!(panes.iter().filter(|pane| pane.session == name).count(), if is_busy { 2 } else { 0 }, "{name}");
     }
 }
+
+/// The shell stays for the other one. That may be there for hours, so nobody waits for it.
+#[test]
+fn closing_one_of_two_that_show_the_same_shell_gives_the_terminal_back_soon() {
+    let home = Home::new("close-shared");
+    let pane = open_plain(&home, "both");
+    let [mut first, mut second] = [(); 2].map(|()| home.attach(&format!("%{pane}"), SIZE));
+    first.see("$");
+    second.see("$");
+    let began = Instant::now();
+    first.say(b"\x02X");
+    assert_eq!(first.end(), Some(0));
+    assert!(began.elapsed() < Duration::from_secs(8), "{:?}", began.elapsed());
+    assert!(first.words().contains("[both:1 goes on."), "{}", first.words());
+    assert!(home.list.is_awake(pane));
+    second.say(b"\x02d");
+    assert_eq!(second.end(), Some(0));
+}

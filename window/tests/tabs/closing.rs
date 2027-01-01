@@ -132,6 +132,94 @@ fn one_comes_back_though_the_shell_beside_it_is_gone() {
     until_together(&app.list, "at the right", &[&[4, 3]]);
 }
 
+/// The next tab with no name has the same automatic name, and it's for something else.
+#[test]
+fn one_with_nothing_left_beside_it_comes_back_as_a_tab_and_never_in_one_that_took_the_name() {
+    let (mut app, own) = App::plain_with_two("close-name");
+    let there = app.folder.join("there");
+    app.say(&format!("prefix {RIGHT}"));
+    until("its place", || app.shown() == Some(2), String::new);
+    app.go_into(2, &there);
+    app.hit(CLOSE);
+    app.until_list("the idle one ends", &[1]);
+    app.press("17 t", "command");
+    app.until_list("another tab", &[1, 3]);
+    app.list.kill(1).unwrap();
+    until("the first one goes", || app.tabs().len() == 1, || format!("{:?}", app.tabs()));
+    app.press("17 t", "command");
+    until("one with its name", || app.tabs().contains(&own), || format!("{:?}", app.tabs()));
+    let same = app.shown().unwrap();
+
+    app.hit(BACK);
+    until("a tab of its own", || app.tabs().len() == 3, || format!("{:?}", app.tabs()));
+    assert_ne!(app.shown(), Some(same));
+    assert_eq!(panes_together(&app.list), [[0; 0]; 0], "nothing came beside another");
+    let back = app.shown().unwrap().try_into().unwrap();
+    app.until_folder(back, &there);
+}
+
+/// With a name that somebody gave, the session is the same one, whatever it has now.
+#[test]
+fn one_with_nothing_left_beside_it_goes_to_another_window_of_a_session_with_a_name() {
+    let mut app = App::with_two("close-named");
+    app.run(&["new-window", "-d", "-t", "garden"]);
+    app.until_list("another window", &[1, 2, 3, 4]);
+    app.say(&format!("prefix {RIGHT}"));
+    app.until("the one at the right", &["garden"], 3);
+    app.until_the_shell_answers();
+    app.hit(CLOSE);
+    app.until_list("it ends", &[1, 2, 4]);
+    app.list.kill(2).unwrap();
+    until("the other window", || app.shown() == Some(4), || format!("{:?}", app.shown()));
+    app.hit(BACK);
+    until_together(&app.list, "beside what there is", &[&[4, 5]]);
+}
+
+/// It's a part of that session, and not the tab that came back.
+#[test]
+fn one_can_still_come_back_after_the_session_it_was_in_has_a_tab_again() {
+    let mut app = App::with_two("close-again");
+    app.say(&format!("prefix {RIGHT}"));
+    app.until("the one at the right", &["garden"], 3);
+    app.until_the_shell_answers();
+    app.hit(CLOSE);
+    app.until_list("it ends", &[1, 2]);
+    app.run(&["attach", "-t", "%1"]);
+    until("elsewhere", || app.shown() == Some(1), || format!("{:?}", app.shown()));
+    app.run(&["attach", "-t", "garden"]);
+    until("and again there", || app.shown() == Some(2), || format!("{:?}", app.shown()));
+    app.hit(BACK);
+    until_together(&app.list, "beside it", &[&[2, 4]]);
+}
+
+/// Its user put it somewhere else since.
+#[test]
+fn one_that_shows_beside_another_by_now_stays_there_when_it_is_brought_back() {
+    let mut app = App::with_two("close-joined");
+    app.run(&["new-window", "-d", "-t", "garden"]);
+    app.until_list("another window", &[1, 2, 3, 4]);
+    app.say(&format!("prefix {RIGHT}"));
+    app.until("the one at the right", &["garden"], 3);
+    app.busy_in(3);
+    app.hit(CLOSE);
+    until_together(&app.list, "both are alone", &[]);
+    app.run(&["join-pane", "-h", "-d", "-s", "%3", "-t", "%4"]);
+    until_together(&app.list, "beside the other", &[&[4, 3]]);
+    app.hit(BACK);
+    app.until("it shows", &["garden"], 3);
+    thread::sleep(WHILE);
+    until_together(&app.list, "where it was put", &[&[4, 3]]);
+}
+
+/// Both wait and have a tab, so they sleep as it does. The first that sleeps is no reason for the other to stay awake.
+#[test]
+fn all_the_shells_of_a_tab_sleep_when_the_app_quits() {
+    let (mut app, _) = App::plain_with_two("close-quit");
+    app.quit();
+    app.until_awake("none is awake", &[]);
+    until_together(&app.list, "they are still one window", &[&[1, 2]]);
+}
+
 /// None of them ends alone, or the tab couldn't come back as it was.
 #[test]
 fn a_tab_with_no_name_ends_with_all_its_shells_and_comes_back_with_as_many() {

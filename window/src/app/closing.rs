@@ -47,7 +47,8 @@ impl App {
     }
 
     /// Puts a shell back beside the one that it was beside, or begins another there if it ended. If that one is gone it
-    /// goes to the right of a window of its session. False if nothing is left of that either.
+    /// goes to the right of a window of its session. False if nothing is left of that either, or if both ended and the
+    /// session had no name: another may have the same automatic name by now.
     pub(super) fn join_again(
         &mut self,
         events: &ActiveEventLoop,
@@ -63,6 +64,7 @@ impl App {
         let session = found.map_or(&tab.session, |pane| &pane.session);
         let others = windows.session(session).filter(|window| !window.has(pane));
         let last = others.map(Window::current).max_by_key(|pane| pane.visited);
+        let last = last.filter(|last| found.is_some() || !last.is_unnamed());
         let aside = last.map(|last| Place { of: last.number, whole: true, side: Side::Right, share: HALF });
         let is_beside = windows.of_pane(pane).is_some_and(Window::is_split);
         let spot = if windows.pane(spot.of).is_some() { Some(spot) } else { aside }.filter(|_| !is_beside);

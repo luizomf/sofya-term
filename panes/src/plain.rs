@@ -232,7 +232,8 @@ impl List {
     }
 
     /// Whether a window may still show it: its server says so, or doesn't answer in time.
-    pub(crate) fn may_be_shown(&self, number: u32) -> bool {
+    #[must_use]
+    pub fn may_be_shown(&self, number: u32) -> bool {
         let is_out_of_sight = |status: Option<Status>| status.is_some_and(|status| !status.shown);
         !matches!(self.process(number), Ok(None)) && !self.status_within(number, AGAIN).is_ok_and(is_out_of_sight)
     }

@@ -106,6 +106,8 @@ fn how_it_is(list: &List, pane: u32) -> &'static str {
     }
 }
 
+/// How long a server may take to notice that this has left.
+const TO_LEAVE: Duration = Duration::from_secs(1);
 const WORKS: &str = " works";
 const ANSWERED: &str = " answered";
 const NEEDS_YOU: &str = " needs you";
@@ -201,7 +203,10 @@ fn close(list: &List, pane: u32, kept: &[u32]) -> io::Result<bool> {
     let beside = list.shells_beside(pane)?;
     let own = || kept.iter().filter(|pane| beside.contains(pane));
     own().try_for_each(|pane| list.stop_keeping(*pane).map(drop))?;
-    let has_ended = list.close_window(pane, true, || false);
+    let began = Instant::now();
+    // This one has left by now, so whoever shows them after that is somebody else, who may stay for hours.
+    let is_elsewhere = || began.elapsed() > TO_LEAVE && beside.iter().any(|pane| list.may_be_shown(*pane));
+    let has_ended = list.close_window(pane, true, is_elsewhere);
     if !matches!(has_ended, Ok(true)) {
         // Its user may come back to what goes on.
         for pane in list.read()?.iter().filter(|pane| own().any(|own| *own == pane.number)) {

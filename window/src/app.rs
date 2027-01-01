@@ -709,8 +709,13 @@ impl App {
         if self.has_to_wait_for_its_end(&closed, asked) {
             return Ok(true);
         }
-        if let Some(split) = closed.split.clone() {
-            return self.join_again(events, closed, split, asked);
+        if let Some(split) = closed.split.take() {
+            let whole = Closed { split: Some(split.clone()), ..closed.clone() };
+            if self.join_again(events, whole, split.clone(), asked)? {
+                return Ok(true);
+            }
+            // Nothing that it showed with is left, so it's a tab of its own.
+            closed.window.tabs.iter_mut().for_each(|tab| tab.folder = tab.folder.take().or_else(|| split.folder.clone()));
         }
         let mut listed = self.list.read()?;
         let taken = self.sessions();

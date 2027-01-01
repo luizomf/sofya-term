@@ -206,3 +206,49 @@ fn a_shell_comes_back_beside_the_one_where_it_was() {
     let pane = garden.home.panes().into_iter().find(|pane| pane.number == new).unwrap();
     assert_eq!((pane.folder.as_deref(), garden.home.list.is_awake(new)), (Some(std::path::Path::new("/usr")), false));
 }
+
+/// An app that quits doesn't wait, and has no tab with them: they are all idle right now and nobody wants them, or all
+/// of them stay. The first must not end before the others are looked at.
+#[test]
+fn a_window_that_is_left_over_ends_at_once_with_all_its_shells_or_none() {
+    let garden = Garden::new("left-over");
+    let list = &garden.home.list;
+    let ends = |why: &str, panes: [u32; 2], wanted: bool| {
+        assert_eq!(panes.map(|pane| list.is_idle_plain_window(pane)), [wanted; 2], "{why}");
+        assert_eq!(list.end_plain_window(panes[0]).unwrap(), wanted, "{why}");
+        assert_eq!(panes.map(|pane| garden.has(pane)), [!wanted; 2], "{why}");
+    };
+    let busy = garden.two("busy");
+    garden.run_in(busy[1], "sleep 100");
+    ends("one is busy", busy, false);
+    let asleep = garden.two("asleep");
+    assert!(list.sleep(asleep[1]).unwrap());
+    ends("one sleeps, for later", asleep, false);
+    let kept = garden.two("kept");
+    garden.change(kept[1], |pane| pane.kept = true);
+    ends("a command used one", kept, false);
+
+    let free = garden.two("free");
+    let other = list.place(garden.two("other")[0]).file;
+    let whole = fs::read(&other).unwrap();
+    fs::write(&other, "{\"sess").unwrap();
+    ends("a pane that can't be read may be of this window", free, false);
+    assert!(!list.close_window(free[0], true, || false).unwrap());
+    fs::write(&other, whole).unwrap();
+    ends("nothing speaks against it", free, true);
+}
+
+/// Whoever puts one to sleep while its closed tab waits for it wants it later.
+#[test]
+fn a_shell_that_is_put_to_sleep_while_it_is_being_closed_stays() {
+    let garden = Garden::new("closing-asleep");
+    let panes = garden.two("garden");
+    let fresh = garden.beside(panes[1]);
+    garden.run_in(fresh, "sleep 100"); // what has just begun may only run its startup files, so it gets a while
+    let list = garden.home.list.clone();
+    let closes = thread::spawn(move || list.close_window(panes[0], true, || false).unwrap());
+    thread::sleep(Duration::from_millis(200));
+    garden.home.list.sleep(fresh).unwrap();
+    assert!(!closes.join().unwrap());
+    assert!([panes[0], panes[1], fresh].into_iter().all(|pane| garden.has(pane)));
+}
