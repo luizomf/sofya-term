@@ -14,7 +14,10 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 
-use crate::{List, Pane, is_plain, plain::is_shell};
+use crate::{
+    List, Pane,
+    plain::{is_plain, is_shell},
+};
 
 /// Between two checks of an ssh that may have ended.
 const BETWEEN: Duration = Duration::from_secs(1);

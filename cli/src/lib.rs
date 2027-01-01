@@ -46,8 +46,8 @@ use respawn::respawn_window;
 use rustix::{process::getpgrp, termios::tcgetpgrp};
 use sofya_panes::text::quote;
 use sofya_panes::{
-    Damage, Found, List, Pane, Start, Window as Tiles, Windows, check_session, current, entry, free_session, gives_way,
-    is_plain, last, name_after, only_session, readable, session, sessions, shell, without_damaged,
+    Damage, Found, List, Pane, Start, Window as Tiles, Windows, check_session, current, free_session, gives_way, last,
+    name_after, only_session, readable, session, shell, without_damaged,
 };
 
 pub const USAGE: &str = include_str!("usage.txt");
@@ -388,11 +388,12 @@ fn show_here_unless(in_a_window: impl FnOnce() -> Outcome, show: impl FnOnce(&[u
 fn show_last(said: &[u8]) -> Outcome {
     let find = || {
         let list = List::open()?;
-        let panes = list.read_all()?;
-        let Some(name) = last_session(&panes, None) else {
+        let (panes, splits) = list.read_windows()?;
+        let windows = Windows::of(&panes, &splits);
+        let Some(name) = last_session(&windows, None) else {
             return Ok(begin(&list, &Beginning { folder: env::current_dir().ok(), ..Beginning::default() })?);
         };
-        let found = entry(&panes, name, |pane| list.is_awake(pane));
+        let found = windows.entry(name, |pane| list.is_awake(pane));
         found.map(|pane| pane.number).ok_or_else(|| Failure::Other("there are no sessions".into()))
     };
     find().map_or_else(|failure| fail(failure, "sofya --help"), |pane| show_here(pane, said))
@@ -634,7 +635,7 @@ fn list_sessions(list: &List, arguments: &[OsString]) -> Done {
     let panes = in_sight(without_damaged(panes));
     let windows = Windows::of(&panes, &splits);
     if let Some(format) = format {
-        let current = sessions(&panes).into_iter().filter_map(|name| current(&panes, name));
+        let current = windows.sessions().into_iter().filter_map(|name| current(&panes, name));
         return say_all(current.map(|pane| format.say(list, &windows, pane)));
     }
     let line = |name| {
@@ -649,7 +650,7 @@ fn list_sessions(list: &List, arguments: &[OsString]) -> Done {
         let windows = if all == 1 { "window" } else { "windows" };
         Ok(format!("{name}: {all} {windows}, {awake} awake{}", if is_shown { " (attached)" } else { "" }))
     };
-    say_all(sessions(&panes).into_iter().map(line))
+    say_all(windows.sessions().into_iter().map(line))
 }
 
 /// The same as `say`, or the first error.
@@ -975,19 +976,19 @@ fn attach(list: &List, arguments: &[OsString]) -> Done {
         only_session(target, own.is_some())
     } else {
         let none = || own.map_or_else(|| NONE.into(), |own| format!("{own} is the only session"));
-        Some(last_session(&panes, own).ok_or_else(none)?)
+        Some(last_session(&windows, own).ok_or_else(none)?)
     };
-    let entry = session.and_then(|name| entry(&panes, name, |pane| list.is_awake(pane)));
+    let entry = session.and_then(|name| windows.entry(name, |pane| list.is_awake(pane)));
     let found = || window(list, &windows, &given, 't');
     let pane = entry.map_or_else(|| found().map(|found| found.pane.unwrap_or_else(|| found.window.current())), Ok)?;
     check_read(pane).map(|()| Some(pane.number))
 }
 
 /// The session that was used last, other than `own`. A tab that nobody named counts only if there's nothing else.
-fn last_session<'a>(panes: &'a [Pane], own: Option<&str>) -> Option<&'a str> {
+fn last_session<'a>(windows: &Windows<'a>, own: Option<&str>) -> Option<&'a str> {
     let others =
-        || panes.iter().filter(|pane| pane.damage.is_none() && !pane.covered && Some(pane.session.as_str()) != own);
-    let named = || others().filter(|pane| !is_plain(panes, &pane.session));
+        || windows.panes().filter(|pane| pane.damage.is_none() && !pane.covered && Some(pane.session.as_str()) != own);
+    let named = || others().filter(|pane| !windows.is_plain(&pane.session));
     let found = last(named()).or_else(|| named().next()).or_else(|| last(others())).or_else(|| others().next());
     found.map(|pane| pane.session.as_str())
 }

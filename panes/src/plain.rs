@@ -50,7 +50,6 @@ impl Pane {
     }
 }
 
-#[must_use]
 pub fn is_plain(panes: &[Pane], name: &str) -> bool {
     let mut windows = session(panes, name);
     windows.next().is_some_and(Pane::is_unnamed) && windows.next().is_none()

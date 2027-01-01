@@ -15,9 +15,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use sofya_panes::{
-    Conversation, Damage, List, Pane, Side, Splits, Spot, Windows, current, index, listen, session, sessions,
-};
+use sofya_panes::{Conversation, Damage, List, Pane, Side, Splits, Spot, Windows, current, listen, session};
 
 /// Tells a process of these tests that it's one of many, and what to do.
 const ROLE: &str = "SOFYA_TEST_ROLE";
@@ -133,6 +131,15 @@ fn another_process() {
     for pane in made {
         println!("made {pane}");
     }
+}
+
+/// Each in a window of its own.
+fn alone(panes: &[Pane]) -> Windows<'_> {
+    Windows::of(panes, &Splits::default())
+}
+
+fn sessions(panes: &[Pane]) -> Vec<&str> {
+    alone(panes).sessions()
 }
 
 #[test]
@@ -494,7 +501,8 @@ fn the_current_window_is_the_one_visited_last_and_indexes_have_no_gaps() {
     add(&list, "b");
     let now = || {
         let panes = list.read().unwrap();
-        let indexes: Vec<_> = session(&panes, "a").map(|pane| index(&panes, pane)).collect();
+        let windows = alone(&panes);
+        let indexes: Vec<_> = windows.session("a").map(|window| windows.index(window)).collect();
         (current(&panes, "a").unwrap().number, indexes)
     };
     assert_eq!(now(), (one, vec![1, 2, 3]), "the first, before anyone visited any");

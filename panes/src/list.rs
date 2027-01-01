@@ -179,28 +179,12 @@ pub fn session<'a>(panes: &'a [Pane], name: &str) -> impl Iterator<Item = &'a Pa
 /// The pane of a session that its user is in, or was last.
 #[must_use]
 pub fn current<'a>(panes: &'a [Pane], name: &str) -> Option<&'a Pane> {
-    latest(session(panes, name))
-}
-
-fn latest<'a>(panes: impl Iterator<Item = &'a Pane>) -> Option<&'a Pane> {
-    panes.max_by_key(|pane| (pane.visited, Reverse(pane.order), Reverse(pane.number)))
-}
-
-/// Where to go in a session: to the last pane that its user was in, among those that are awake. Only if all of them are
-/// asleep, one wakes.
-pub fn entry<'a>(panes: &'a [Pane], name: &str, awake: impl Fn(u32) -> bool) -> Option<&'a Pane> {
-    latest(session(panes, name).filter(|pane| awake(pane.number))).or_else(|| current(panes, name))
+    session(panes, name).max_by_key(|pane| (pane.visited, Reverse(pane.order), Reverse(pane.number)))
 }
 
 /// The pane that somebody was in last. None if nobody has been in any. Those that an ssh went from don't count.
 pub fn last<'a>(panes: impl IntoIterator<Item = &'a Pane>) -> Option<&'a Pane> {
     panes.into_iter().filter(|pane| pane.visited > 0 && !pane.covered && !pane.way).max_by_key(|pane| pane.visited)
-}
-
-/// Its place in its session, from 1 and without gaps.
-#[must_use]
-pub fn index(panes: &[Pane], pane: &Pane) -> usize {
-    session(panes, &pane.session).take_while(|one| one.number != pane.number).count() + 1
 }
 
 /// A session that gets a new name, and the panes that it has at that time.
@@ -693,12 +677,6 @@ pub fn replace(path: &Path, contents: &[u8]) -> io::Result<()> {
         let _ = fs::remove_file(draft); // it may be incomplete, on a full disk
     }
     done
-}
-
-#[must_use]
-pub fn sessions(panes: &[Pane]) -> Vec<&str> {
-    let mut seen = HashSet::new();
-    panes.iter().map(|pane| pane.session.as_str()).filter(|session| seen.insert(*session)).collect()
 }
 
 #[cfg(test)]

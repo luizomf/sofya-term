@@ -29,7 +29,7 @@ use rustix::{
     io::Errno,
 };
 use sofya_kernel::{Signal, Signals};
-use sofya_panes::{List, Pane, Shape, Window, Windows, back, readable, sessions, without_damaged};
+use sofya_panes::{List, Pane, Shape, Window, Windows, back, readable, without_damaged};
 use sofya_wire::{
     Act, Activity, Button, Frame, Inbox, Key, Pointer, Reply, Request, SCROLLED, Scroll, Scrolled, Size, Stop, pack,
 };
@@ -917,7 +917,7 @@ impl Client<'_> {
             }
             "s" => {
                 let line = |name: &str| format!("{}{}", readable(name), if name == own.session { "*" } else { "" });
-                let names: Vec<_> = sessions(&panes).into_iter().map(line).collect();
+                let names: Vec<_> = windows.sessions().into_iter().map(line).collect();
                 self.question = Some(Question::List(format!("{}\nsofya attach -t NAME goes to one", names.join("\n"))));
                 None
             }
