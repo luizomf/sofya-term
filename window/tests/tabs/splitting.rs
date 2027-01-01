@@ -149,7 +149,7 @@ fn a_key_that_is_held_closes_no_shell_after_the_first() {
     app.until_in("the other is alone", 3);
     thread::sleep(Duration::from_millis(300));
     app.say("again 13 w then again 13 w then up 13 w");
-    app.until_the_shell_answers();
+    assert_eq!(app.who(), "%3", "which has none of it in its line");
 }
 
 #[test]
