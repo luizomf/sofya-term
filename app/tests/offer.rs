@@ -1,7 +1,10 @@
 //! Which key gives which answer to an unexpected question: nothing that was typed for something else is a yes.
 #![cfg(target_os = "macos")]
 
-use std::cell::Cell;
+use std::{
+    cell::{Cell, OnceCell},
+    rc::Rc,
+};
 
 use block2::RcBlock;
 use objc2::{MainThreadMarker, Message as _, rc::Retained};
@@ -48,14 +51,19 @@ thread_local! {
 /// Asks, and does this while the question is open. Its window is never visible.
 fn answer_to(does: impl Fn(&NSApplication, &NSWindow) + 'static) -> Answer {
     GIVEN_UP.set(false);
-    let does = later(0.1, does);
-    let gives_up = later(0.6, |app, _| {
-        GIVEN_UP.set(true);
-        app.abortModal();
+    let gives_up = Rc::new(OnceCell::new());
+    let begins = Rc::clone(&gives_up);
+    let does = later(0.1, move |app, window| {
+        does(app, window);
+        // Only from now on, or on a busy machine it may be time for both at once, before any key is read.
+        let _ = begins.set(later(0.5, |app, _| {
+            GIVEN_UP.set(true);
+            app.abortModal();
+        }));
     });
     let is_yes = sofya_app::offer("Is it a test?", "It is.", YES);
     does.invalidate();
-    gives_up.invalidate();
+    gives_up.get().expect("it began").invalidate();
     match (GIVEN_UP.get(), is_yes) {
         (true, _) => Answer::None,
         (_, true) => Answer::Yes,
