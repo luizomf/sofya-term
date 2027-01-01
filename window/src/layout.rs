@@ -25,7 +25,7 @@ pub struct Given {
     /// The size of a cell in the terminal's font, and the top and the bottom of a capital in it.
     pub cell: [u16; 2],
     pub capital: [i32; 2],
-    /// Whether the panes of the session have a row.
+    /// Whether the status line shows: the row with the panes of the session.
     pub has_strip: bool,
 }
 

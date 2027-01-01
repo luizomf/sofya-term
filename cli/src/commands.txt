@@ -259,6 +259,16 @@ sofya kill-session [-t SESSION]
 
 What runs in its windows ends, and it doesn't ask first.
 ---
+sofya set-option [-g] [-t WINDOW] status on|off
+also set
+
+  -t WINDOW             the app window that shows this one; without it, the one
+                        where you type this
+  -g                    all app windows, and those that open later
+
+It shows or hides the status line, which lists the windows of the session. The
+only option of tmux that Sofya has is this one.
+---
 sofya list-keys
 also lsk
 ---

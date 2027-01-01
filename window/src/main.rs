@@ -123,6 +123,7 @@ fn main() -> ExitCode {
             let _ = io::stdout().write_all(listing::keys().as_bytes()); // whoever reads it may stop early
             return ExitCode::SUCCESS;
         }
+        Some(sofya_cli::Outcome::Status { pane, shows }) => return show_status(pane, shows),
         Some(sofya_cli::Outcome::Visit(hop)) => {
             if sofya_cli::typed_in().is_some_and(is_elsewhere) {
                 let host = hop.host();
@@ -143,6 +144,20 @@ fn main() -> ExitCode {
     } else {
         report(&*error);
     }
+    ExitCode::FAILURE
+}
+
+/// Has the app that runs show or hide the status line. Nothing here starts one for it.
+fn show_status(pane: Option<u32>, shows: bool) -> ExitCode {
+    let asked = List::open().map(|list| door::ask(&door(&list), &Ask::Status { pane, shows }));
+    let why = match asked {
+        Ok(Some(Ok(()))) => return ExitCode::SUCCESS,
+        Ok(Some(Err(why))) => why,
+        // One of an earlier build hangs up.
+        Ok(None) => "the status line is of the app, and none runs here, or only one from before this command".into(),
+        Err(error) => error.to_string(),
+    };
+    eprintln!("sofya: {why}");
     ExitCode::FAILURE
 }
 

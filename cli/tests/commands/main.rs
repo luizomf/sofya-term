@@ -688,6 +688,22 @@ fn a_command_says_how_it_is_used_and_does_nothing() {
     assert_eq!(home.run(&["list-keys", "x"]).unwrap_err().0, 2);
 }
 
+#[test]
+fn the_status_line_is_the_only_option() {
+    let home = Home::new("option");
+    home.run(&["new", "-d", "-s", "a"]).unwrap();
+    for line in [&["set", "-g", "status", "off"][..], &["set-option", "-t", "a", "status", "on"]] {
+        let (code, why) = home.run(line).unwrap_err();
+        assert!(code == 1 && why.contains("there's none here"), "this one has no window: {why}");
+    }
+    for line in [&["set", "status"][..], &["set", "-g", "status", "2"], &["set", "-g", "mouse", "on"], &["set"]] {
+        let (code, why) = home.run(line).unwrap_err();
+        assert!(code == 2 && why.contains("status"), "{line:?}: {why}");
+    }
+    let (_, why) = home.run(&["set", "status", "off"]).unwrap_err();
+    assert!(why.contains("say which one with -t"), "typed outside of any window: {why}");
+}
+
 /// The name that `ps` shows for a process, to find its window.
 #[test]
 fn a_window_says_which_terminal_it_is() {

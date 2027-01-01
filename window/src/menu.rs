@@ -116,6 +116,7 @@ const MENUS: &[(&str, &[Row])] = &[
             ),
             Gap,
             Press("Show or Hide Tabs", Shortcut::Row),
+            Press("Show or Hide Status Line", Shortcut::Status),
             Press("Show or Hide Title Bar", Shortcut::Bar),
             Press("Full Screen", Shortcut::FullScreen),
         ],

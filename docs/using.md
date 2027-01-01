@@ -82,7 +82,7 @@ what it said: Enter runs it again, and `Ctrl+D` closes it. After a sleep it runs
 ## Sessions and windows
 
 A new tab is only a terminal, with nothing around it. Open a second window in it with `Ctrl+B` `c`, or name it, and it becomes a
-session. A row at the bottom then lists its windows, with the session's name at the right.
+session. The status line, at the bottom, then lists its windows, with the session's name at the right. `Option+Cmd+/` hides it, and shows it again.
 
 All of this comes from [tmux](https://github.com/tmux/tmux), names of the commands included. Press `Ctrl+B`, let go, and then the
 other key.
@@ -97,7 +97,8 @@ other key.
 | see all of them | `Cmd+P`, or `Ctrl+B` `s` | `sofya list-windows -a`, which also says how each one is, or `sofya ls` for the sessions |
 | leave the session, for the prompt where this tab began | `Ctrl+B` `d` | |
 | name the window, the session | `Ctrl+B` `,` and `$` | `sofya rename-window`, `rename-session` |
-| move the window along the row | `Ctrl+B` `<` `>`, or drag it | `sofya swap-window -s 4 -t 2` |
+| move the window along the status line | `Ctrl+B` `<` `>`, or drag it | `sofya swap-window -s 4 -t 2` |
+| hide the status line, show it | `Option+Cmd+/` | `sofya set status off`, `on` |
 | put the window to sleep | `Ctrl+B` `x` | `sofya sleep-window` |
 | end the window | `exit`, `Ctrl+B` `&` | `sofya kill-window` |
 | give it a new shell in the same place | | `sofya respawn-window` |
@@ -105,7 +106,8 @@ other key.
 **If your hands know tmux,** some things differ:
 
 - `Ctrl+B` `x` puts a window to sleep, where tmux kills the pane.
-- `Ctrl+B` `<` and `>` move the window along the row, where tmux opens a menu.
+- `Ctrl+B` `<` and `>` move the window along the status line, where tmux opens a menu.
+- `sofya set status off` is for the app window where you type it, with all its tabs, and `set -g` for all app windows. There's no other option to set.
 - There are no splits yet. `Cmd+N` opens an app window as large as this one, a little to the side, or a little smaller where the screen is full.
 - There's no copy mode: select with the mouse, or [search](#search-copy-paste-links).
 - The prefix is always `Ctrl+B`.
@@ -198,7 +200,7 @@ A window of [another machine](#other-machines) can't be ended from here: go ther
 
 ### The signs
 
-They say how a window is, the same in the panel, on a tab and in the row of windows. Of two, you see the one that's higher here:
+They say how a window is, the same in the panel, on a tab and in the status line. Of two, you see the one that's higher here:
 
 | | |
 | --- | --- |
@@ -208,6 +210,9 @@ They say how a window is, the same in the panel, on a tab and in the row of wind
 | a blue ring that turns | its agent works |
 | a cross | it printed something since you were there |
 | a moon | it sleeps. Only in the panel, and said once over all that sleep |
+
+With the status line hidden and a single tab, the three dots at the top of the app window go yellow when another window of the session needs you
+or rang.
 
 **Small, dim and still, they're of an agent that works for another one,** or for a script: it waits for an answer, it's done, or it works.
 Those never call you, and don't move the window up in the panel. `Cmd+J` doesn't go there, and when nobody needs you, it says whether one of
@@ -286,6 +291,7 @@ does, and `docs.rs/x` doesn't, since it looks like a file. A file is only shown 
 | full screen | `Cmd+Enter`, `Ctrl+Cmd+F` | `Ctrl+Enter`, `F11` |
 | show or hide the title bar; new windows open as the last one was, also the next time | `Shift+Cmd+D` | `Ctrl+Shift+Alt+D` |
 | show or hide the tabs | `Shift+Cmd+B` | `Ctrl+Shift+Alt+B` |
+| show or hide the status line; new windows open as the last one was, also the next time | `Option+Cmd+/` | `Ctrl+Shift+/` |
 | minimize | `Cmd+M` | `Ctrl+Shift+M` |
 | open [the settings](settings.md) | `Cmd+,` | `Ctrl+,` |
 | read them again | `Shift+Cmd+,` | `Ctrl+Shift+,` |
@@ -316,7 +322,7 @@ sofya a -t notes         # that session, a window (notes:2) or an id (%17)
 sofya new -s notes       # a new session
 ```
 
-The window fills that terminal, with no row of windows. `Ctrl+B` `d` leaves it, and what runs goes on. It goes on too if the network drops.
+The window fills that terminal, with no status line. `Ctrl+B` `d` leaves it, and what runs goes on. It goes on too if the network drops.
 
 | After `Ctrl+B` | |
 | --- | --- |

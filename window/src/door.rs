@@ -45,6 +45,8 @@ pub enum Ask {
     Visit(Vec<OsString>),
     /// Whether a tab here has this pane, and no other window shows it.
     Has(u32),
+    /// Shows or hides the status line in the window with this pane, or in all of them and those that open later.
+    Status { pane: Option<u32>, shows: bool },
 }
 
 /// None if all went well, or else why not.
@@ -256,6 +258,9 @@ mod tests {
         assert_eq!(bytes(&Ask::Show(300))[4..], [2, 0xac, 2]);
         assert_eq!(bytes(&Ask::Go { pane: 300, from: 5 })[4..], [3, 0xac, 2, 5]);
         assert_eq!(bytes(&Ask::Visit(vec!["box".into()]))[4..], *b"\x04\x01\0\x03box");
+        assert_eq!(bytes(&Ask::Has(300))[4..], [5, 0xac, 2]);
+        assert_eq!(bytes(&Ask::Status { pane: Some(5), shows: true })[4..], [6, 1, 5, 1]);
+        assert_eq!(bytes(&Ask::Status { pane: None, shows: false })[4..], [6, 0, 0]);
     }
 
     #[test]

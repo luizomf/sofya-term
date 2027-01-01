@@ -1,4 +1,4 @@
-//! The row with the panes of a session, in the last line of the terminal, or below it when that's a block: `notes:1 ¶
+//! The status line: the row with the panes of a session, in the last line of the terminal, or below it when that's a block: `notes:1 ¶
 //! code:2`, and the name of the session at the right.
 //!
 //! A single pane has the row too if it or its session has a name, since the two make the name for the commands, such as

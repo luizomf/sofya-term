@@ -177,6 +177,9 @@ pub struct SavedWindow {
     /// Whether it has a title bar is the opposite of the setting.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub other_bar: bool,
+    /// Its user doesn't want the status line.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub no_status: bool,
     /// The index of the tab in front.
     pub front: usize,
     pub tabs: Vec<SavedTab>,
@@ -204,6 +207,9 @@ pub struct Saved {
     /// Those with an answer that nobody has seen.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub answers: Vec<u32>,
+    /// How the last window was, while there's none: the next one is as that, also in the next app.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub last: Option<SavedWindow>,
 }
 
 impl Saved {
@@ -260,7 +266,7 @@ impl Saved {
             }
         }
         closed.reverse();
-        Self { windows, closed, marked: found.marked, answers: found.answers }
+        Self { windows, closed, marked: found.marked, answers: found.answers, last: found.last }
     }
 }
 
@@ -386,6 +392,7 @@ mod tests {
             closed: vec![closed(1, &[("b", 3)], &[1, 2]), closed(1, &[("c", 4)], &[1, 2])],
             marked: vec![3],
             answers: vec![4],
+            last: None,
         };
         let begun = Saved::begin(Some(saved.clone()), &panes(), |_| true);
         assert_eq!((shown(&begun.windows), begun.closed), (vec!["a%1 b%3 c%4 d%5 3".into()], vec![]));
@@ -497,6 +504,7 @@ mod tests {
         window.tabs[1].before = Some(Spot { session: "c".into(), pane: 4, plain: true, left: false });
         let saved = Saved {
             windows: vec![window.clone()],
+            last: Some(window.clone()),
             closed: vec![Closed { window, left: vec![1, 2] }],
             marked: vec![1],
             answers: vec![],
