@@ -3,12 +3,14 @@
 use std::time::Instant;
 
 use winit::{
-    event::{KeyEvent, WindowEvent},
+    event::{ElementState, KeyEvent, WindowEvent},
     keyboard::{Key, NamedKey},
 };
 
-use super::TerminalWindow;
-use crate::{app::Wish, keys, panel::Panel, prefix::is_modifier, recent::Recent, view::View, walk::Way};
+use super::{TerminalWindow, scale, teller};
+use crate::{
+    app::Wish, chrome::Touch, keys, prefix::is_modifier, recent::Recent, tab::AppEvent, view::View, walk::Way,
+};
 
 pub const NOWHERE: &str = "no other window is awake";
 
@@ -53,24 +55,26 @@ impl TerminalWindow {
         } else {
             self.recent = self.begin_recent(way);
         }
-        self.show_recent(self.panel.is_typing()); // an open panel doesn't come as a surprise
+        self.show_recent();
     }
 
     /// Without another one to go to, it says so.
     fn begin_recent(&mut self, way: Way) -> Option<Recent> {
         let panes = match self.list.read() {
-            Ok(panes) => {
-                self.list_in_panel(&panes); // or an open one would say what it knew before the last visits
-                panes
-            }
+            Ok(panes) => panes,
             Err(error) => {
-                eprintln!("the list can't be read: {error}");
-                vec![]
+                self.remark(format!("the list can't be read: {error}"));
+                return None;
             }
         };
-        let order = self.listed(panes, Panel::by_use);
-        let recent = Recent::begin(&order, self.view().pane.number, way, Instant::now(), |pane| self.is_awake(pane));
+        let tell = teller(&self.proxy);
+        let hear = move |id, news| tell(AppEvent::Link(id, news));
+        let here = self.view().pane.number;
+        let mut order = self.card.open(panes, (&self.tabs, here, &self.told), &self.list, hear);
+        order.retain(|pane| !self.panel.has_ended(*pane));
+        let recent = Recent::begin(&order, here, way, Instant::now(), |pane| self.is_awake(pane));
         if recent.is_none() {
+            self.card.close();
             self.remark(NOWHERE.into());
         }
         recent
@@ -78,40 +82,111 @@ impl TerminalWindow {
 
     /// What a tap does, for whoever chose it in a menu.
     pub(super) fn go_back(&mut self) -> Option<Wish> {
-        let recent = self.begin_recent(Way::Down)?;
-        Some(Wish::Go { pane: recent.lit(), new_tab: false })
+        let pane = self.begin_recent(Way::Down)?.lit();
+        self.card.close();
+        Some(Wish::Go { pane, new_tab: false })
     }
 
-    /// Lists them in the panel, `now` or when it's time.
-    pub(super) fn show_recent(&mut self, now: bool) {
-        let Some(mut recent) = self.recent.take() else { return };
-        if now || recent.is_time(Instant::now()) || recent.is_shown() {
-            recent.show();
-            if !self.panel.is_typing() {
-                self.toggle_panel();
+    /// Shows the card as it is now, or not before its time.
+    pub(super) fn show_recent(&mut self) {
+        let Some(recent) = &mut self.recent else { return };
+        if recent.shows(Instant::now()) {
+            if !self.card.is_shown() {
+                self.card.rest(self.chrome.mouse());
             }
-            self.panel.list_recent(recent.order(), recent.lit());
-            self.show_panel();
+            self.card.show(recent.order(), recent.lit(), self.layout.middle(), scale(&self.window));
+            self.show_panel(); // the card is in front of it
+            self.window.request_redraw();
         }
-        self.recent = Some(recent);
     }
 
+    /// Its user stays where they are, and so does all that was there before the card.
     pub(super) fn forget_recent(&mut self) {
-        if self.recent.take().is_some_and(|recent| recent.is_shown()) {
-            self.leave_panel();
+        if self.recent.take().is_some() {
+            self.card.close();
+            self.show_panel();
+            self.window.request_redraw();
         }
     }
 
     /// Goes to the one that is lit, if its user has let go of Control.
     pub fn finish_recent(&mut self) -> Option<Wish> {
-        let recent = self.recent.take_if(|recent| recent.is_let_go())?;
-        self.leave_panel();
-        let pane = recent.lit();
+        let pane = self.recent.as_ref().filter(|recent| recent.is_let_go())?.lit();
+        self.choose_recent(pane)
+    }
+
+    fn choose_recent(&mut self, pane: u32) -> Option<Wish> {
+        self.forget_recent();
         if !self.is_awake(pane) {
             self.remark("that window isn't awake anymore".into());
             return None;
         }
-        (pane != self.view().pane.number).then_some(Wish::Go { pane, new_tab: false })
+        if pane == self.view().pane.number {
+            return None;
+        }
+        self.leave_panel(); // as with any other key that goes to another window
+        Some(Wish::Go { pane, new_tab: false })
+    }
+
+    /// Whether the card takes this from the mouse. While it shows, nothing else does.
+    pub(super) const fn is_for_card(&self, event: &WindowEvent) -> bool {
+        let is_of_mouse = matches!(
+            event,
+            WindowEvent::CursorMoved { .. }
+                | WindowEvent::MouseWheel { .. }
+                | WindowEvent::MouseInput { state: ElementState::Pressed, .. }
+        );
+        is_of_mouse && self.card.is_shown()
+    }
+
+    /// `touch` is what the window makes of it. A click beside the card only takes the card away.
+    pub(super) fn touch_card(&mut self, event: &WindowEvent, touch: &Touch) -> Option<Wish> {
+        let (at, is_in_it) = (self.chrome.mouse(), *touch == Touch::Panel);
+        match event {
+            WindowEvent::MouseInput { .. } if is_in_it => {
+                return self.card.find(at?).and_then(|pane| self.choose_recent(pane));
+            }
+            WindowEvent::MouseInput { .. } => self.forget_recent(),
+            WindowEvent::MouseWheel { delta, .. } if is_in_it => {
+                self.card.scroll(-self.rows_down(*delta));
+                self.window.request_redraw();
+            }
+            WindowEvent::CursorMoved { .. } => self.point_in_card(at?),
+            _ => {}
+        }
+        None
+    }
+
+    /// Lights the row that the mouse moves over, as a tap would. Between two rows or beside the card the last one stays.
+    fn point_in_card(&mut self, at: [f64; 2]) {
+        let Some(pane) = self.card.point(at).filter(|pane| self.is_awake(*pane)) else { return };
+        if let Some(recent) = self.recent.as_mut().filter(|recent| recent.lit() != pane) {
+            recent.light(pane);
+            self.card.light(pane);
+            self.window.request_redraw();
+        }
+    }
+
+    /// Shows how the panes are in the card too: see `tell_panel`.
+    pub(super) fn tell_card(&mut self, now: bool) {
+        if self.recent.is_some() && self.card.follow(now, &self.tabs, self.view().pane.number, &self.told) {
+            self.show_recent();
+        }
+    }
+
+    /// When the card has something to show.
+    pub(super) fn card_due(&self) -> Option<Instant> {
+        self.recent.as_ref()?.due().into_iter().chain(self.card.due()).min()
+    }
+
+    /// Shows what waited for its time.
+    pub(super) fn catch_up_card(&mut self) {
+        if self.recent.as_ref().is_some_and(|recent| recent.due().is_some()) {
+            self.show_recent();
+        }
+        if self.card.due().is_some() {
+            self.tell_card(false);
+        }
     }
 
     /// A tab knows at once that a pane went to sleep.

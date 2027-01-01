@@ -1,6 +1,6 @@
 //! Back and forth between the windows that were used last, with Control and the key above Tab. A tap goes to the one
-//! from before. While Control stays down, the panel lists them by their last use, and each tap goes one down. Letting
-//! go of Control goes there. This knows no window and no clock.
+//! from before. While Control stays down, a card lists them by their last use, and each tap goes one down. Letting go
+//! of Control goes there. This knows no window and no clock.
 //!
 //! Until then nobody was in any of them: nothing is shown but the list, which doesn't change meanwhile.
 
@@ -8,8 +8,9 @@ use std::time::{Duration, Instant};
 
 use crate::walk::{Walk, Way};
 
-/// Whoever lets go before this only wants the one from before, and sees no list.
-const TAP: Duration = Duration::from_millis(150);
+/// Whoever lets go before this only wants the one from before, and sees no list. An easy tap takes some 150 ms until
+/// Control is up too, and a list that only flashes would be worse than one that comes a little late.
+const TAP: Duration = Duration::from_millis(200);
 
 #[derive(Debug)]
 pub struct Recent {
@@ -35,6 +36,11 @@ impl Recent {
         self.shows = self.shows.map(|_| now);
     }
 
+    /// The mouse chose this one. The next tap goes on from there.
+    pub const fn light(&mut self, pane: u32) {
+        self.lit = pane;
+    }
+
     pub const fn lit(&self) -> u32 {
         self.lit
     }
@@ -43,20 +49,14 @@ impl Recent {
         self.walk.order()
     }
 
-    pub const fn due(&self) -> Option<Instant> {
-        self.shows
+    /// When to ask again whether the list shows.
+    pub fn due(&self) -> Option<Instant> {
+        self.shows.filter(|_| !self.let_go)
     }
 
-    /// Whether it's time to show the list. It's true only once.
-    pub fn is_time(&mut self, now: Instant) -> bool {
-        self.shows.take_if(|shows| *shows <= now).is_some()
-    }
-
-    pub const fn show(&mut self) {
-        self.shows = None;
-    }
-
-    pub const fn is_shown(&self) -> bool {
+    /// Whether the list shows now. It doesn't begin to once Control is up.
+    pub fn shows(&mut self, now: Instant) -> bool {
+        self.shows = self.shows.filter(|shows| self.let_go || *shows > now);
         self.shows.is_none()
     }
 
@@ -91,6 +91,9 @@ mod tests {
         };
         assert_eq!([Way::Down, Way::Down, Way::Down, Way::Down].map(&mut go), [9, 1, 7, 3], "round, by where they are");
         assert_eq!([Way::Up, Way::Up].map(&mut go), [7, 1]);
+        recent.light(3);
+        recent.go_on(Way::Down, now, |_| true);
+        assert_eq!(recent.lit(), 9, "on from where the mouse was");
         assert_eq!(begin(Way::Down, now).lit(), 3);
         assert_eq!(begin(Way::Up, now).lit(), 1, "the one that was used longest ago");
     }
@@ -111,13 +114,23 @@ mod tests {
     fn the_list_shows_once_control_is_held_or_the_key_comes_again() {
         let now = Instant::now();
         let mut recent = begin(Way::Down, now);
-        assert!(!recent.is_time(now) && !recent.is_shown());
+        assert!(!recent.shows(now));
         assert_eq!(recent.due(), Some(now + TAP));
-        assert!(recent.is_time(now + TAP) && !recent.is_time(now + TAP) && recent.is_shown());
+        assert!(recent.shows(now + TAP));
+        assert_eq!(recent.due(), None, "it shows from now on");
         let mut recent = begin(Way::Down, now);
         recent.go_on(Way::Down, now, |_| true);
-        assert!(recent.is_time(now), "nobody taps twice to go back to one");
+        assert!(recent.shows(now), "nobody taps twice to go back to one");
         recent.go_on(Way::Down, now, |_| true);
-        assert!(!recent.is_time(now), "it shows already");
+        assert!(recent.shows(now));
+    }
+
+    #[test]
+    fn no_list_flashes_when_a_tap_is_over() {
+        let now = Instant::now();
+        let mut recent = begin(Way::Down, now);
+        recent.let_go();
+        assert!(!recent.shows(now + 2 * TAP), "the next event, which goes there, may come late");
+        assert_eq!(recent.due(), None, "or it would be asked again and again");
     }
 }

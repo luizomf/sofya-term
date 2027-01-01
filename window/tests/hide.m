@@ -7,9 +7,9 @@
 // - `prefix 7 x`: Control B, and then this key.
 // - `compose ´`: an accent that waits for its letter. `composing` writes to a file whether one still does.
 // - `hold control`: that one goes down by itself, and stays. `hold nothing`: whatever was down goes up, with no other key.
-// - `click 100 300`: that far from the left and from the top. With `command` after it, that key is held.
+// - `click 100 300`: that far from the left and from the top. With `command` or `control` after it, that key is held.
 // - `right-click 100 300`: the same with the other button.
-// - `point 100 18`: moves the mouse there, with Command held.
+// - `point 100 18`: moves the mouse there, with Command held, or with `control` after it.
 // - `wheel 700 200 -3`: turns the wheel there, three notches down.
 // - `copy ls`: puts this into the clipboard, with `\n` for a line break. The app has a clipboard of its own here.
 // - `copy-file /a b.png`: the same for a file, as the Finder does it. `copy-picture /a.png` takes only what is in it.
@@ -361,11 +361,15 @@ static BOOL type(NSString *line) {
         } else if ([words[0] isEqual:@"hold"]) {
             hold(view, [words[1] isEqual:@"control"] ? NSEventModifierFlagControl : 0);
         } else if ([words[0] isEqual:@"click"]) {
-            click(view, words[1].doubleValue, words[2].doubleValue, words.count > 3 ? NSEventModifierFlagCommand : 0, NO);
+            NSString *held = words.count > 3 ? words[3] : @"";
+            BOOL command = [held isEqual:@"command"], control = [held isEqual:@"control"];
+            NSEventModifierFlags flags = command ? NSEventModifierFlagCommand : control ? NSEventModifierFlagControl : 0;
+            click(view, words[1].doubleValue, words[2].doubleValue, flags, NO);
         } else if ([words[0] isEqual:@"right-click"]) {
             right_click(view, words[1].doubleValue, words[2].doubleValue);
         } else if ([words[0] isEqual:@"point"]) {
-            click(view, words[1].doubleValue, words[2].doubleValue, NSEventModifierFlagCommand, YES);
+            NSEventModifierFlags flags = words.count > 3 ? NSEventModifierFlagControl : NSEventModifierFlagCommand;
+            click(view, words[1].doubleValue, words[2].doubleValue, flags, YES);
         } else if ([words[0] isEqual:@"wheel"]) {
             turn(view, words[1].doubleValue, words[2].doubleValue, words[3].intValue);
         } else if ([words[0] isEqual:@"compose"]) {

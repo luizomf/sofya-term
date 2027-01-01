@@ -16,6 +16,7 @@ mod look;
 mod menu;
 #[cfg(test)]
 mod order;
+pub mod recent;
 mod rows;
 
 use std::{
@@ -255,7 +256,6 @@ impl Panel {
         open.menu = None;
         open.field = Search::default();
         open.composing.clear();
-        open.rows.end_recent();
         open.rows.look_for("");
         self.settle();
         self.catch_up();
@@ -403,20 +403,6 @@ impl Panel {
     /// The panes on top, in order, and the one of them where the user is.
     pub fn on_top(&self) -> Option<(Vec<u32>, Option<u32>)> {
         self.open.as_ref().map(|open| open.rows.top())
-    }
-
-    /// The panes that are awake, by their last use.
-    pub fn by_use(&self) -> Option<Vec<u32>> {
-        self.open.as_ref().map(|open| open.rows.by_use())
-    }
-
-    /// Lists only these, in this order, with the cursor on `lit`, until its user leaves the panel.
-    pub fn list_recent(&mut self, panes: &[u32], lit: u32) {
-        let Some(open) = &mut self.open else { return };
-        (open.field, open.menu, open.follows) = (Search::default(), None, true);
-        open.composing.clear();
-        open.rows.list_recent(panes, lit);
-        self.settle();
     }
 
     fn sort(&mut self) {
@@ -698,13 +684,13 @@ impl Panel {
         open.drawn = None;
     }
 
-    /// Turns the signs of agents that work, which are added to `turning`.
-    pub fn turn(&mut self, turning: &mut Vec<Mark>) {
+    /// Turns the signs of agents that work, which are added to `turning`. `above` goes over them.
+    pub fn turn(&mut self, above: &[Mark], turning: &mut Vec<Mark>) {
         self.marks();
         let Some(look) = &self.look else { return };
         let marks = self.open.as_mut().and_then(|open| open.drawn.as_mut());
         if let Some(marks) = marks {
-            look.signs.turn(marks, &[], turning);
+            look.signs.turn(marks, above, turning);
         }
     }
 

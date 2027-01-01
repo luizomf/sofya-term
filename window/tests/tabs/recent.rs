@@ -180,6 +180,172 @@ fn a_program_hears_nothing_of_the_keys_that_go_back() {
     assert!(!input().contains("96;"), "{:?}", input());
 }
 
+/// An agent works in `garden`, and its ring tells where the rows are. The user is in `barn`. Two more windows have no tab.
+fn open_garden(name: &str) -> App {
+    let mut app = App::open(name);
+    app.until("it opens", &[&sofya_panes::name_after(Some(&app.folder))], 1);
+    app.until_the_shell_answers();
+    app.say("focus");
+    app.type_in("new -s garden");
+    app.until("a session", &["garden"], 2);
+    app.until_the_shell_answers();
+    app.begin_agent();
+    app.say("text go gone");
+    app.open_tab();
+    app.until_in_list("another tab", 3);
+    app.until_the_shell_answers();
+    app.type_in("new -s barn");
+    app.until("another session", &["garden", "barn"], 4);
+    app.until_the_shell_answers();
+    let tab = app.until_turning("the agent works", 1)[0];
+    assert!(tab[1] < 40, "{tab:?}");
+    app
+}
+
+#[test]
+fn a_card_says_where_it_goes_and_the_panel_stays_as_it_is() {
+    let mut app = open_garden("carded");
+    for panel in ["closed", "pinned", "open"] {
+        let wide = match panel {
+            "pinned" => {
+                app.pin_panel();
+                592 // the rest is the panel
+            }
+            "open" => {
+                app.pin_panel();
+                app.call_panel();
+                app.say("keys gar");
+                960
+            }
+            _ => 960,
+        };
+        let count = if panel == "closed" { 1 } else { 2 };
+        let before = app.until_turning(panel, count);
+        assert!(before[0][1] < 40, "the tab: {before:?}");
+        app.recall();
+        let during = app.until_turning("the card has one more", count + 1);
+        assert_eq!(during[..count], before, "{panel}: nothing else moves");
+        let card = during[count];
+        let [left, high] = [(wide - 440) / 2, 640 / 2];
+        assert!((left..left + 30).contains(&card[0]) && card[1].abs_diff(high) < 120, "{panel}: {card:?}");
+        app.press("53 x", "control");
+        assert_eq!(app.until_turning("Esc takes the card away", count), before, "{panel}");
+        app.lift_control();
+        thread::sleep(LONG_ENOUGH);
+        assert_eq!((app.shown(), app.until_turning("and that's all", count)), (Some(4), before), "{panel}");
+    }
+    app.press("36 enter", "");
+    app.until("Enter goes where the search was", &["garden", "barn"], 2);
+}
+
+/// What is new waits until the mouse is out of the panel. Any other key takes it for gone.
+#[test]
+fn a_row_under_the_mouse_stays_there_while_a_card_shows() {
+    let mut app = open_garden("still-there");
+    app.pin_panel();
+    app.press("53 x", "");
+    app.say("point 750 400");
+    let before = app.until_turning("pinned", 2);
+    app.run(&["new", "-d", "-s", "acorn", "-c", app.folder.to_str().unwrap()]);
+    app.until_in_list("one that goes above", 5);
+    app.run(&["respawn-window", "-t", "%5"]);
+    until("it wakes", || app.list.process(5).unwrap().is_some(), String::new);
+    thread::sleep(LONG_ENOUGH);
+    assert_eq!(app.until_turning("the mouse is there", 2), before);
+    app.recall();
+    assert_eq!(app.until_turning("the card", 3)[..2], before);
+    app.press("53 x", "control");
+    app.lift_control();
+    assert_eq!(app.until_turning("without the card", 2), before);
+    app.say("keys x");
+    until("and then it moves", || app.turning()[1][1] > before[1][1], String::new);
+}
+
+#[test]
+fn a_click_on_the_card_goes_there_and_one_beside_it_stays() {
+    let mut app = open_garden("clicked");
+    let before = app.turning();
+    app.recall();
+    app.until_turning("the card", 2);
+    app.say("click 100 300 control");
+    assert_eq!(app.until_turning("the card goes", 1), before);
+    app.lift_control();
+    thread::sleep(LONG_ENOUGH);
+    assert_eq!(app.shown(), Some(4));
+    app.recall();
+    let card @ [x, y] = app.until_turning("the card", 2)[1];
+    app.say(&format!("click {} {y} control", x + 100));
+    app.until("a click", &["garden", "barn"], 2);
+    app.lift_control();
+    thread::sleep(LONG_ENOUGH);
+    assert!(app.shown() == Some(2) && !app.turning().contains(&card), "{:?}", app.turning());
+}
+
+#[test]
+fn a_mouse_that_moves_over_the_card_chooses_and_one_that_lies_there_does_not() {
+    let mut app = open_garden("moused");
+    app.recall();
+    let [x, y] = app.until_turning("the card", 2)[1];
+    app.press("53 x", "control");
+    app.lift_control();
+    app.say(&format!("point {} {y}", x + 100)); // over the third row
+    app.lift_control();
+    let own = format!("{}-2", sofya_panes::name_after(Some(&app.folder)));
+    app.recall();
+    app.until_turning("the card comes under it", 2);
+    app.say(&format!("point {} {y} control", x + 100));
+    app.lift_control();
+    app.until("the one from before", &["garden", &own], 3);
+    app.recall();
+    app.until_turning("once more", 2);
+    app.say(&format!("point {} {y} control", x + 101));
+    app.press("50 `", "shift+control");
+    app.lift_control();
+    app.until("a tap goes on from the row that the mouse lit", &["garden", "barn"], 4);
+    app.recall();
+    app.until_turning("once more", 2);
+    app.say(&format!("point {} {y} control", x + 102));
+    app.lift_control();
+    app.until("where the mouse was", &["garden", "barn"], 2);
+}
+
+/// On a busy machine a tap may take long enough for the card, but not every time.
+#[test]
+fn a_quick_tap_shows_no_card() {
+    let mut app = open_garden("quick");
+    for (key, pane) in [("18 1", 2), ("19 2", 4)] {
+        app.press(key, "command");
+        app.until("back and forth between the two that have tabs", &["garden", "barn"], pane);
+    }
+    let own = sofya_panes::name_after(Some(&app.folder)); // it has no tab, so only the card says its name
+    let drawn = |app: &App| fs::read_to_string(app.folder.join("labels")).unwrap().contains(&own);
+    let is_quiet = (0..10).any(|_| {
+        app.hear_labels();
+        app.tap();
+        thread::sleep(LONG_ENOUGH);
+        !drawn(&app)
+    });
+    assert!(is_quiet);
+    app.recall();
+    until("the card", || drawn(&app), String::new);
+    app.lift_control();
+}
+
+/// A Mac would show it over the card.
+#[test]
+fn a_ring_under_the_card_stands_still() {
+    let mut app = open_garden("covered");
+    app.say("size 700 400");
+    app.call_panel();
+    let before = app.until_turning("the panel has one", 2);
+    app.recall();
+    until("and then only the card", || app.turning().get(1).is_some_and(|ring| *ring != before[1]), String::new);
+    assert_eq!(app.turning().len(), 2);
+    app.press("53 x", "control");
+    app.lift_control();
+    until("and then the panel again", || app.turning() == before, String::new);
+}
+
 /// Four tabs, with the user in the last one.
 fn open_four(name: &str) -> (App, Vec<String>) {
     let mut app = App::open(name);

@@ -89,7 +89,7 @@ impl TerminalWindow {
     /// Gives the keyboard back to the terminal. A pinned panel stays. Only its user may do this: if another tab came to
     /// the front by itself, the rest of what they type would go to a shell.
     pub fn leave_panel(&mut self) {
-        self.recent = None;
+        self.forget_recent();
         if self.panel.is_typing() {
             self.stop_composing();
             self.let_go_of_ended();
@@ -106,7 +106,8 @@ impl TerminalWindow {
         let foot = layout::foot(self.layout.grid.cell[1], scale);
         let aside = self.panel.fit(panel::Place { size: self.size, top, scale, foot });
         self.light_up();
-        self.chrome.show_panel(self.panel.area().map(|area| (area, self.panel.floats())), aside);
+        let card = self.card.area().map(|area| (area, true));
+        self.chrome.show_panel(card.or_else(|| Some((self.panel.area()?, self.panel.floats()))), aside);
         if self.panel.is_stale() {
             self.window.request_redraw();
         }
@@ -134,8 +135,7 @@ impl TerminalWindow {
                 panel::Wish::Nothing
             }
             WindowEvent::MouseInput { button: MouseButton::Left, .. } => {
-                // Control is down for another reason while they go back.
-                let new_tab = keys::points(self.modifiers) && self.recent.is_none();
+                let new_tab = keys::points(self.modifiers);
                 self.press_in_panel(|panel| panel.click(new_tab))
             }
             WindowEvent::MouseInput { button: MouseButton::Right, .. } => self.press_in_panel(|panel| {
@@ -143,19 +143,23 @@ impl TerminalWindow {
                 panel::Wish::Nothing
             }),
             WindowEvent::MouseWheel { delta, .. } => {
-                let down = match delta {
-                    MouseScrollDelta::LineDelta(_, notches) => {
-                        whole_notches(*notches) * LINES_PER_NOTCH * f32::from(self.layout.grid.cell[1])
-                    }
-                    #[expect(clippy::cast_possible_truncation, reason = "a wheel moves a few hundred pixels at a time")]
-                    MouseScrollDelta::PixelDelta(PhysicalPosition { y, .. }) => *y as f32,
-                };
-                self.panel.scroll(-down);
+                self.panel.scroll(-self.rows_down(*delta));
                 panel::Wish::Nothing
             }
             _ => panel::Wish::Nothing,
         };
         self.grant(wish)
+    }
+
+    /// How far the wheel moves a list of rows, in pixels.
+    pub(super) fn rows_down(&self, delta: MouseScrollDelta) -> f32 {
+        match delta {
+            MouseScrollDelta::LineDelta(_, notches) => {
+                whole_notches(notches) * LINES_PER_NOTCH * f32::from(self.layout.grid.cell[1])
+            }
+            #[expect(clippy::cast_possible_truncation, reason = "a wheel moves a few hundred pixels at a time")]
+            MouseScrollDelta::PixelDelta(PhysicalPosition { y, .. }) => y as f32,
+        }
     }
 
     /// A click may give the keyboard to the panel.
@@ -235,15 +239,10 @@ impl TerminalWindow {
     /// The panes that are awake, as the panel lists them with nothing typed, and the one of them in front. A closed
     /// panel opens for a moment, out of sight, so that there's only one order.
     pub fn order(&self, panes: Vec<Pane>) -> (Vec<u32>, Option<u32>) {
-        self.listed(panes, panel::Panel::on_top)
-    }
-
-    /// What the panel says of its list.
-    pub(super) fn listed<T: Default>(&self, panes: Vec<Pane>, what: impl Fn(&panel::Panel) -> Option<T>) -> T {
-        what(&self.panel).unwrap_or_else(|| {
+        self.panel.on_top().unwrap_or_else(|| {
             let mut unseen = panel::Panel::default();
             unseen.open([false; 2], panes, (&self.tabs, self.view().pane.number, &self.told), &self.list, |_, _| ());
-            what(&unseen).unwrap_or_default()
+            unseen.on_top().unwrap_or_default()
         })
     }
 
@@ -261,6 +260,7 @@ impl TerminalWindow {
         {
             self.show_panel();
         }
+        self.tell_card(now);
     }
 
     /// When a time that the panel shows changes. None while nobody can see it, since it's painted again before it
@@ -277,8 +277,6 @@ impl TerminalWindow {
         if self.panel.due().is_some() {
             self.tell_panel(false);
         }
-        if self.recent.as_ref().is_some_and(|recent| recent.due().is_some()) {
-            self.show_recent(false);
-        }
+        self.catch_up_card();
     }
 }
