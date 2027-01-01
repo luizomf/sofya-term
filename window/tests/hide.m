@@ -25,9 +25,10 @@
 //   `offer-beside`, the window about the app has the keyboard, and not the one behind it.
 // - `hoard 3`: opens files until only three more can be opened. `hoard none` closes them all.
 // - `limit`: writes to a file how many files the app may open.
+// - `rested`: writes to a file once the app has done all that it had to do.
 //
-// `composing`, `copied` and `limit` write to a file of that name. Lines with ` then ` between them run at once, as in an
-// app that was busy meanwhile.
+// `composing`, `copied`, `limit` and `rested` write to a file of that name. Lines with ` then ` between them run at
+// once, as in an app that was busy meanwhile.
 //
 // What would reach the user goes to files, in the folder of the app's state:
 //
@@ -291,11 +292,24 @@ static void choose(NSWindow *window, NSString *path) {
     in_front = with_keys = nil;
 }
 
+// winit has the app do the rest of its work, such as to save its windows, right before the main thread would wait. So
+// what comes to that thread from there runs after all of it.
+static void tell_rest(void) {
+    NSString *file = [@(getenv("SOFYA_STATE_DIR")) stringByAppendingPathComponent:@"rested"];
+    void (^tell)(CFRunLoopObserverRef, CFRunLoopActivity) = ^(CFRunLoopObserverRef own, CFRunLoopActivity now) {
+        dispatch_async(dispatch_get_main_queue(), ^{ [@"" writeToFile:file atomically:YES encoding:NSUTF8StringEncoding error:NULL]; });
+    };
+    CFRunLoopObserverRef observer = CFRunLoopObserverCreateWithHandler(NULL, kCFRunLoopBeforeWaiting, false, 0, tell);
+    CFRunLoopAddObserver(CFRunLoopGetMain(), observer, kCFRunLoopCommonModes);
+    CFRelease(observer);
+}
+
 // False if there was no window for it.
 static BOOL type(NSString *line) {
     NSArray<NSString *> *words = [line componentsSeparatedByString:@" "];
     if ([words[0] isEqual:@"hoard"]) return hoard(words[1]), YES;
     if ([words[0] isEqual:@"limit"]) return tell_limit(), YES;
+    if ([words[0] isEqual:@"rested"]) return tell_rest(), YES;
     if ([words[0] isEqual:@"without-window"]) return press_without_window(words[1], words.lastObject);
     for (NSWindow *window in NSApp.windows) {
         NSView *view = window.contentView;
