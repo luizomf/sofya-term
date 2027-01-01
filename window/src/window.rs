@@ -994,6 +994,8 @@ impl TerminalWindow {
             Touch::Header(pane, button) => return self.press_header(pane, button),
             Touch::Line(between, share) => self.move_line(between, share),
             Touch::LineStays(between, share) => self.keep_line(between, share),
+            Touch::Carry(pane, at) => self.carry(pane, at),
+            Touch::Drop(pane, at) => self.put_pane(pane, at),
             Touch::Search => self.type_in_bar(true),
             Touch::Panel => {
                 self.point_out(None);
@@ -1102,6 +1104,11 @@ impl TerminalWindow {
             // meanwhile.
             if !self.panel.is_typing() && !prefix::is_modifier(&event.logical_key) {
                 self.leave_rows();
+            }
+            if event.logical_key == Key::Named(NamedKey::Escape) && self.chrome.give_up() {
+                self.spent = Some(event.physical_key);
+                self.catch_up(); // the line goes back too
+                return None;
             }
         }
         self.glide.stop();
@@ -1567,7 +1574,8 @@ impl TerminalWindow {
             .filter_map(|place| {
                 let view = group.views.iter().find(|view| view.pane.number == place.pane)?;
                 let frame = view.frame();
-                let faded = view.is_past().then(|| fade(&frame));
+                let is_dim = view.is_past() || self.chrome.carried() == Some(place.pane);
+                let faded = is_dim.then(|| fade(&frame));
                 Some((place, frame, faded))
             })
             .collect();
@@ -1578,8 +1586,7 @@ impl TerminalWindow {
         let background = of_front().filter(|_| !several).unwrap_or_else(of_theme);
         let of = |faded: &Option<Frame>, frame: &Frame| faded.as_ref().map_or(frame.background, |it| it.background);
         let differs = |(place, frame, faded): &(&Place, MutexGuard<'_, Frame>, Option<Frame>)| {
-            let own = of(faded, frame);
-            if own == background { vec![] } else { self.chrome.behind(place, own) }
+            self.chrome.behind(place, Some(of(faded, frame)).filter(|own| *own != background))
         };
         let behind: Vec<_> = shown.iter().map(differs).collect();
         let cards = shown.iter().zip(&behind).map(|((place, frame, faded), behind)| Card {

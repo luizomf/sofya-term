@@ -87,6 +87,11 @@ impl Look {
     }
 }
 
+pub fn solid([left, top, width, height]: [i32; 4], color: Rgb) -> Mark {
+    let at = [left, top].map(|at| i16::try_from(at).unwrap_or(i16::MAX));
+    Mark { at, size: [width, height].map(|length| u16::try_from(length).unwrap_or(0)), color, image: None }
+}
+
 fn ring(radius: u16, thick: u16) -> Image {
     let mut ring = disc(radius);
     let inner = disc(radius.saturating_sub(thick));

@@ -715,7 +715,11 @@ impl App {
                 return Ok(true);
             }
             // Nothing that it showed with is left, so it's a tab of its own.
-            closed.window.tabs.iter_mut().for_each(|tab| tab.folder = tab.folder.take().or_else(|| split.folder.clone()));
+            closed
+                .window
+                .tabs
+                .iter_mut()
+                .for_each(|tab| tab.folder = tab.folder.take().or_else(|| split.folder.clone()));
         }
         let mut listed = self.list.read()?;
         let taken = self.sessions();

@@ -10,7 +10,7 @@ use sofya_panes::{Side, agents::Agent};
 use sofya_wire::Rgb;
 
 use crate::{
-    block::border,
+    block::{self, BORDER, RADIUS, border},
     calls::Sign,
     figures::{PICTURE, Pictures, drawn},
     font::Image,
@@ -18,7 +18,7 @@ use crate::{
     layout::Place,
     painter::{Mark, Part},
     panel::ago,
-    row::{tint, whole},
+    row::{disc, rounded, tint, whole},
     settings,
 };
 
@@ -32,6 +32,14 @@ const BUTTON: f32 = 24.0;
 const DRAWING: f32 = 15.0;
 const APART: f32 = 6.0;
 const FONT_SIZE: f32 = 14.0;
+/// Of what goes with the mouse: how far from it, its height, and the space at both ends.
+const ASIDE: [f32; 2] = [16.0, 14.0];
+const HEIGHT: f32 = 32.0;
+const PADDING: f32 = 12.0;
+/// How much of the text's color that has behind the words, and in its border.
+const PLATE: f32 = 0.11;
+const EDGE: f32 = 0.24;
+const SWAPS: &str = "\u{2192} swap places";
 /// How much of the text's color the less important words have, and the buttons.
 const DIM: f32 = 0.62;
 
@@ -122,6 +130,8 @@ pub struct Look {
     drawings: [Arc<Image>; BUTTONS.len()],
     name: Labels,
     words: Labels,
+    /// Its quarters are the corners of what goes with the mouse, and of what is inside of its border.
+    discs: [Arc<Image>; 2],
 }
 
 impl Look {
@@ -132,6 +142,7 @@ impl Look {
             drawings: BUTTONS.map(|button| Arc::new(drawn(&lines(button), DRAWING, 0.6, scale))),
             name: Labels::cut(FONT_SIZE * scale, Cut::Medium),
             words: Labels::new(FONT_SIZE * scale),
+            discs: [RADIUS, RADIUS - BORDER].map(|radius| Arc::new(disc(whole(radius * scale).unsigned_abs()))),
         }
     }
 
@@ -176,11 +187,40 @@ impl Look {
         }
         marks
     }
+
+    /// What goes with the mouse in the place of a terminal that it carries, in a window with this much room.
+    pub fn carried(&mut self, mouse: [f64; 2], room: [u32; 2], said: &Said, swaps: bool) -> Vec<Mark> {
+        let long = |length: f32| i32::from(whole(length * self.scale));
+        let [padding, high, line] = [PADDING, HEIGHT, BORDER].map(long);
+        let after = if swaps { SWAPS } else { "" };
+        let name = self.name.width(&said.name).ceil();
+        let more = if swaps { self.words.width(after).ceil() + f64::from(long(BETWEEN)) } else { 0.0 };
+        #[expect(clippy::cast_possible_truncation, reason = "a few words are no wider than a screen")]
+        let wide = (name + more) as i32 + 2 * padding + long(PICTURE) + long(AFTER_PICTURE);
+        let corner = |axis: usize, size: i32| {
+            #[expect(clippy::cast_possible_truncation, reason = "a screen has a few thousand pixels")]
+            let at = mouse[axis].round() as i32 + long(ASIDE[axis]);
+            at.min(i32::try_from(room[axis]).unwrap_or(i32::MAX) - size).max(0)
+        };
+        let [left, top] = [corner(0, wide), corner(1, high)];
+        let mut marks = rounded([left, top], [wide, high], &self.discs[0], tint(EDGE));
+        let within = [wide - 2 * line, high - 2 * line];
+        marks.extend(rounded([left + line, top + line], within, &self.discs[1], tint(PLATE)));
+        let image = self.pictures.of(said.agent);
+        marks.push(picture(image, [left + padding, top + (high - i32::from(image.size[0])) / 2], tint(1.0)));
+        let from = f64::from(left + padding + long(PICTURE) + long(AFTER_PICTURE));
+        let end = f64::from(left + wide);
+        marks.extend(self.name.start(&said.name, [from, end], self.name.baseline(top, high), tint(1.0)));
+        if swaps {
+            let from = from + name + f64::from(long(BETWEEN));
+            marks.extend(self.words.start(after, [from, end], self.words.baseline(top, high), tint(DIM)));
+        }
+        marks
+    }
 }
 
-fn solid(at: [i32; 2], size: [i32; 2], color: Rgb) -> Mark {
-    let at = at.map(|at| i16::try_from(at).unwrap_or(i16::MAX));
-    Mark { at, size: size.map(|length| u16::try_from(length).unwrap_or(0)), color, image: None }
+fn solid([left, top]: [i32; 2], [width, height]: [i32; 2], color: Rgb) -> Mark {
+    block::solid([left, top, width, height], color)
 }
 
 fn picture(image: &Arc<Image>, at: [i32; 2], color: Rgb) -> Mark {

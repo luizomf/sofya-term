@@ -18,7 +18,7 @@ use crate::{
     line,
     painter::Mark,
     panel::changes_in,
-    row::{self, Look, Row, Wanted, rounded},
+    row::{self, Look, Row, Wanted, rounded, tint},
     search::{self, Shown},
     settings, signs,
     still::{Rows, Still, Target},
@@ -50,6 +50,8 @@ const TALL: f32 = 30.0;
 /// The height of a line in it, and the most lines.
 const STEP_DOWN: f32 = 18.0;
 const LINES: usize = 6;
+/// How much of the text's color there is where a terminal that is carried would land.
+const ZONE: f32 = 0.1;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Touch {
@@ -71,6 +73,10 @@ pub enum Touch {
     Line([u32; 2], f64),
     /// The button is up, and the line stays there.
     LineStays([u32; 2], f64),
+    /// This terminal goes with the mouse, which is here, in pixels.
+    Carry(u32, [f64; 2]),
+    /// The button is up there.
+    Drop(u32, [f64; 2]),
     /// A click on the search bar.
     Search,
     /// The panel has it.
@@ -101,7 +107,12 @@ enum Dragged {
     Window(u64, f64),
     /// The line between two terminals, and how much the first part has since it moved.
     Line([u32; 2], Option<f64>),
+    /// A terminal, by its header.
+    Pane(u32),
 }
+
+/// Where a terminal that is carried would land, in pixels, and whether the one that is there comes to its place.
+pub type Zone = ([i32; 4], bool);
 
 /// What is over a terminal.
 #[derive(Debug, Default)]
@@ -159,6 +170,7 @@ pub struct Chrome {
     /// Where a button went down on the handle, over a tab. It may still become a click on the tab.
     pressed: Option<LogicalPosition<f64>>,
     dragged: Option<Dragged>,
+    zone: Option<Zone>,
     /// The button that went down, and the terminal that it's of. It counts if it's still under the mouse when it's up.
     held: Option<(u32, Button)>,
     /// How many buttons went down on the terminal. It has the mouse until all are up.
@@ -205,6 +217,7 @@ impl Chrome {
             inside: false,
             pressed: None,
             dragged: None,
+            zone: None,
             held: None,
             lent: 0,
         }
@@ -253,7 +266,7 @@ impl Chrome {
             // A tab came or went, so the one that was dragged may not be in front.
             Dragged::Tab => shown.tabs.len() == before.tabs.len(),
             Dragged::Window(id, _) => shown.windows.iter().any(|window| window.id == *id),
-            Dragged::Line(..) => true, // the layout knows
+            Dragged::Line(..) | Dragged::Pane(_) => true, // the layout knows
         });
         self.drawn = None;
         self.window.request_redraw();
@@ -293,11 +306,50 @@ impl Chrome {
         {
             self.dragged = None; // one of them ended
         }
+        if let Some(carried) = self.carried() {
+            let is_there = self.layout.places().any(|place| place.pane == carried);
+            if !is_there || !self.has_several() {
+                self.put_down();
+            }
+            self.zone = None; // until the mouse moves
+        }
         if matches!(self.under, Under::Header(..) | Under::Line(_)) && self.dragged.is_none() {
             self.unsure = true;
             self.held = None;
             self.approach(self.inside.then_some(self.mouse));
         }
+    }
+
+    fn has_several(&self) -> bool {
+        self.layout.places().nth(1).is_some()
+    }
+
+    /// The terminal that goes with the mouse.
+    pub const fn carried(&self) -> Option<u32> {
+        if let Some(Dragged::Pane(pane)) = self.dragged { Some(pane) } else { None }
+    }
+
+    /// Takes where that one would land.
+    pub fn show_zone(&mut self, zone: Option<Zone>) {
+        self.zone = zone;
+        self.drawn = None;
+        self.window.request_redraw();
+    }
+
+    /// Ends what the mouse does with a terminal or a line, as its user gives up. False if it does none of that.
+    pub fn give_up(&mut self) -> bool {
+        let gives_up = matches!(self.dragged, Some(Dragged::Pane(_) | Dragged::Line(..)));
+        if gives_up {
+            self.put_down();
+        }
+        gives_up
+    }
+
+    fn put_down(&mut self) {
+        (self.dragged, self.zone, self.drawn) = (None, None, None);
+        self.window.set_cursor(cursor(self.under));
+        self.approach(self.inside.then_some(self.mouse));
+        self.window.request_redraw();
     }
 
     fn line(&self, between: [u32; 2]) -> Option<&Line> {
@@ -385,8 +437,21 @@ impl Chrome {
     }
 
     /// What is behind a terminal whose background isn't that of the window.
-    pub fn behind(&mut self, place: &Place, color: Rgb) -> Vec<Mark> {
-        place.block.map_or_default(|area| self.block_look().fill(area, color))
+    /// Above that, and still behind the letters, is where a terminal that is carried would land.
+    pub fn behind(&mut self, place: &Place, color: Option<Rgb>) -> Vec<Mark> {
+        let zone = self.zone.map(|(zone, _)| zone);
+        let is_first = place.pane == self.layout.front().pane;
+        let look = self.block_look();
+        let mut marks = place.block.zip(color).map_or_default(|(area, color)| look.fill(area, color));
+        if let Some(zone) = zone {
+            if is_first {
+                marks.extend(look.fill(zone, tint(ZONE))); // the whole of it, since this is painted before the others
+            } else if let Some(color) = color {
+                let lit = mix(color, settings::now().theme.colors.foreground, ZONE);
+                marks.extend(common(zone, place.inside).map(|area| block::solid(area, lit)));
+            }
+        }
+        marks
     }
 
     fn block_look(&mut self) -> &block::Look {
@@ -503,7 +568,14 @@ impl Chrome {
                 }
                 if self.pressed.is_some_and(|from| has_slipped(from, self.mouse)) {
                     self.pressed = None;
-                    self.drag();
+                    match self.under {
+                        Under::Header(pane, _) if self.has_several() => {
+                            self.dragged = Some(Dragged::Pane(pane));
+                            self.window.set_cursor(CursorIcon::Grabbing);
+                        }
+                        Under::Header(..) => {}
+                        _ => self.drag(),
+                    }
                 }
                 if let Some(dragged) = self.dragged {
                     if matches!(dragged, Dragged::Line(..)) && !is_moved {
@@ -521,11 +593,17 @@ impl Chrome {
             WindowEvent::MouseWheel { .. } if self.under == Under::Panel => Touch::Panel,
             WindowEvent::CursorLeft { .. } => {
                 self.inside = false;
-                self.approach(None);
+                if self.carried().is_none() {
+                    self.approach(None);
+                }
                 Touch::Through
             }
             WindowEvent::MouseInput { state: ElementState::Pressed, button, .. } => self.press(*button),
             WindowEvent::MouseInput { state: ElementState::Released, .. } => {
+                if let Some(pane) = self.carried() {
+                    self.put_down();
+                    return Touch::Drop(pane, self.at());
+                }
                 if let Some(Dragged::Line(between, share)) = self.dragged.take() {
                     self.drawn = None; // without how much each side has
                     self.window.request_redraw();
@@ -549,8 +627,11 @@ impl Chrome {
 
     /// Where something that is dragged goes, with the mouse where it is now.
     fn pull(&mut self, dragged: Dragged) -> Touch {
+        if let Dragged::Pane(pane) = dragged {
+            return Touch::Carry(pane, self.at());
+        }
         if let Dragged::Line(between, before) = dragged {
-            let at = self.mouse.to_physical::<f64>(self.window.scale_factor()).into();
+            let at = self.at();
             let share = self.line(between).and_then(|line| line.share(at));
             self.dragged = Some(Dragged::Line(between, share.or(before)));
             self.drawn = None; // what it says is beside the mouse
@@ -565,7 +646,7 @@ impl Chrome {
                 let index = windows.iter().position(|window| window.id == id).unwrap_or(0);
                 (windows, id, self.strip().place(index, x - held))
             }
-            Dragged::Line(..) => return Touch::Taken,
+            Dragged::Line(..) | Dragged::Pane(_) => return Touch::Taken,
         };
         if targets.get(place).is_none_or(|target| target.id == own) {
             return Touch::Taken; // it's there already
@@ -602,7 +683,10 @@ impl Chrome {
             }
             (Under::Header(..) | Under::Line(_), _) if button != MouseButton::Left => {}
             (Under::Header(pane, Some(button)), _) => self.held = Some((pane, button)),
-            (Under::Header(pane, None), _) => return Touch::Header(pane, None),
+            (Under::Header(pane, None), _) => {
+                self.pressed = Some(self.mouse); // it may still be to carry it
+                return Touch::Header(pane, None);
+            }
             (Under::Line(line), _) => {
                 let share = self.grip.is_double_click().then_some(0.5);
                 self.dragged = Some(Dragged::Line(line.between, share));
@@ -688,6 +772,7 @@ impl Chrome {
             }
             marks.extend(self.dots_of_terminals());
             marks.extend(self.line_marks());
+            marks.extend(self.carried_marks());
             // It takes a moment to make, and a plain terminal doesn't need it before the first Control B.
             if (self.has_strip() || self.waits) && self.font_size > 0.0 {
                 let look = self.strip_look.take();
@@ -723,7 +808,7 @@ impl Chrome {
         if self.dots.is_empty() {
             return vec![];
         }
-        let (scale, headed) = (self.scale(), self.headed());
+        let (scale, headed) = (self.scale(), self.headed().filter(|_| self.carried().is_none()));
         let look = self.dots_look.take().filter(|look| look.scale.total_cmp(&scale).is_eq());
         let look = self.dots_look.insert(look.unwrap_or_else(|| dots::Look::new(scale)));
         let dots = self.dots.iter().filter(|(pane, _)| Some(*pane) != headed); // the header is in their place
@@ -805,10 +890,33 @@ impl Chrome {
         })
     }
 
+    /// Where the mouse is, in pixels.
+    fn at(&self) -> [f64; 2] {
+        self.mouse.to_physical::<f64>(self.window.scale_factor()).into()
+    }
+
+    /// What goes with the mouse in the place of the terminal that it carries, and the border of where that would land.
+    fn carried_marks(&mut self) -> Vec<Mark> {
+        if self.carried().is_none() {
+            return vec![];
+        }
+        let (at, scale) = (self.at(), self.scale());
+        let mut marks = self.zone.map_or_default(|(zone, _)| self.block_look().border(zone, block::edge(true)));
+        let swaps = self.zone.is_some_and(|(_, swaps)| swaps);
+        let room = [self.width(), self.window.inner_size().height];
+        let look = self.header_look.take().filter(|look| look.scale.total_cmp(&scale).is_eq());
+        let look = self.header_look.insert(look.unwrap_or_else(|| header::Look::new(scale)));
+        marks.extend(look.carried(at, room, &self.header, swaps));
+        marks
+    }
+
     /// The header under the mouse.
     fn header_marks(&mut self) -> Vec<Mark> {
         self.changes = None;
         let Under::Header(pane, button) = self.under else { return vec![] };
+        if self.carried().is_some() {
+            return vec![];
+        }
         let scale = self.scale();
         let Some(area) = header::area(self.layout.place(pane), scale) else { return vec![] };
         let now = header::now();
@@ -867,6 +975,17 @@ const fn cursor(under: Under) -> CursorIcon {
         Under::Line(_) => CursorIcon::RowResize,
         _ => CursorIcon::Default,
     }
+}
+
+/// What two areas share.
+fn common(one: [i32; 4], other: [i32; 4]) -> Option<[i32; 4]> {
+    let along = |axis: usize| {
+        let from = one[axis].max(other[axis]);
+        let to = (one[axis] + one[2 + axis]).min(other[axis] + other[2 + axis]);
+        (from < to).then_some([from, to - from])
+    };
+    let ([left, width], [top, height]) = (along(0)?, along(1)?);
+    Some([left, top, width, height])
 }
 
 fn is_in(area: [i32; 4], [x, y]: [f64; 2]) -> bool {
@@ -946,11 +1065,11 @@ fn announce(text: &str, [left, top, room, high]: [i32; 4], scale: f32, look: &mu
     let starts: Vec<_> = (0..).step_by(usize::try_from(step).unwrap_or(1).max(1)).take(lines.len()).collect();
     let height = tall + starts.last().copied().unwrap_or(0);
     let [left, top] = [left + (room - width) / 2, i32::midpoint(top, top + high) - height / 2];
-    let mut marks = rounded([left, top], [width, height], &look.disc, row::tint(0.21));
+    let mut marks = rounded([left, top], [width, height], &look.disc, tint(0.21));
     let room = [left + padding, left + width - padding].map(f64::from);
     for (line, start) in lines.iter().zip(starts) {
         let baseline = look.labels.baseline(top + start, tall);
-        marks.extend(look.labels.center(line, room, baseline, row::tint(1.0)));
+        marks.extend(look.labels.center(line, room, baseline, tint(1.0)));
     }
     marks
 }

@@ -271,6 +271,14 @@ impl Shape {
         shape.add(number, spot).then_some(shape)
     }
 
+    /// This with two of its panes in the place of each other.
+    #[must_use]
+    pub fn exchanged(&self, one: u32, other: u32) -> Self {
+        let mut shape = self.clone();
+        shape.exchange(one, other);
+        shape
+    }
+
     /// Adds a pane. False if the one that it goes beside isn't here.
     fn add(&mut self, number: u32, spot: Spot) -> bool {
         if !self.has(spot.of) {

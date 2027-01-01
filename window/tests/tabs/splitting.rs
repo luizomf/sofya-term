@@ -31,6 +31,18 @@ fn until_drawn(list: &List, what: &str, wanted: &[&str]) {
 }
 
 impl App {
+    /// Takes the header that is here to another place, and lets it go.
+    fn carry(&mut self, from: [u32; 2], to: [u32; 2]) {
+        self.lift(from, to);
+        self.say(&format!("release {} {}", to[0], to[1]));
+    }
+
+    fn lift(&mut self, [x, y]: [u32; 2], to: [u32; 2]) {
+        self.say(&format!("hold {x} {y}"));
+        self.say(&format!("drag {} {}", x + 10, y + 10));
+        self.say(&format!("drag {} {}", to[0], to[1]));
+    }
+
     fn until_in(&self, what: &str, pane: u64) {
         until(what, || self.shown() == Some(pane), || format!("{:?}", self.shown()));
     }
@@ -123,6 +135,10 @@ fn a_key_opens_a_shell_beside_one_of_another_machine() {
     }
     let moved = || share(&there.list).is_some_and(|share| share > 0.7);
     until("the line goes with the mouse", moved, || format!("{:?}", share(&there.list)));
+    app.carry([800, 40], [300, 320]);
+    until_drawn(&there.list, "they change places", &["(2 | 1)"]);
+    app.carry([300, 40], [480, 628]);
+    until_drawn(&there.list, "one goes below", &["(1 - 2)"]);
     app.say("prefix 18 ! shift");
     until_drawn(&there.list, "a window of its own", &["1", "2"]);
     app.until_panes("which is still in front", &[1, far(1, 2)]);
@@ -217,4 +233,44 @@ fn the_line_between_two_goes_with_the_mouse_and_stays_where_it_is_left() {
     app.say("release 300 300");
     until("with all the room", || app.size()[1] > wide[1], String::new);
     until_drawn(&app.list, "and the list is as it was", &["2", "1"]);
+}
+
+/// As the area that lights up says: below another, in its place, or along a whole side of the window.
+#[test]
+fn a_shell_goes_by_its_header_to_where_it_is_let_go_and_nowhere_if_its_user_gives_up() {
+    let mut app = App::with_two("carried");
+    app.press(SPLIT_DOWN.0, SPLIT_DOWN.1);
+    until_drawn(&app.list, "below the left one", &["((2 - 4) | 3)", "1"]);
+    app.until_in("the new one", 4);
+    app.until_the_shell_answers();
+
+    app.lift([100, 320], [720, 540]);
+    thread::sleep(Duration::from_millis(200)); // for what must not come
+    until_drawn(&app.list, "nothing moves before it's let go", &["((2 - 4) | 3)", "1"]);
+    app.say("release 720 540");
+    until_drawn(&app.list, "below the other", &["(2 | (3 - 4))", "1"]);
+    app.until_in("with the keyboard", 4);
+
+    app.carry([700, 320], [240, 310]);
+    until_drawn(&app.list, "they change places", &["(4 | (3 - 2))", "1"]);
+    app.until_in("and the keyboard goes along", 4);
+
+    app.lift([100, 18], [720, 540]);
+    app.press("53 \u{1b}", "");
+    app.say("release 720 540");
+    assert!(app.size()[0] > 0, "the key is not for the program");
+    until_drawn(&app.list, "it stays", &["(4 | (3 - 2))", "1"]);
+    app.carry([100, 18], [300, 300]);
+    until_drawn(&app.list, "over itself it stays too", &["(4 | (3 - 2))", "1"]);
+
+    app.carry([100, 18], [480, 602]);
+    until_drawn(&app.list, "along the whole window", &["((3 - 2) - 4)", "1"]);
+
+    app.lift([100, 420], [480, 30]);
+    app.list.kill(4).unwrap();
+    until_drawn(&app.list, "it ends on the way", &["(3 - 2)", "1"]);
+    app.say("drag 300 30");
+    app.say("release 300 30");
+    thread::sleep(Duration::from_millis(200));
+    until_drawn(&app.list, "and the others stay", &["(3 - 2)", "1"]);
 }

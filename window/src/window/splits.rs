@@ -10,6 +10,7 @@ use super::{TerminalWindow, scale, teller};
 use crate::{
     app::Wish,
     calls::Told,
+    carry::{self, Target},
     far::machine_of,
     header::{self, Button},
     layout::{Given, Layout},
@@ -262,6 +263,40 @@ impl TerminalWindow {
     pub(super) fn keep_line(&mut self, between: [u32; 2], share: f64) {
         if let Err(error) = self.list.share(between, share) {
             eprintln!("the line between two shells goes back to where it was: {error}");
+        }
+        self.catch_up();
+    }
+
+    /// Where this pane would go from here, and how the window would be then. None if there's no room for it there.
+    fn target(&self, pane: u32, at: [f64; 2]) -> Option<(Target, Layout)> {
+        let target = carry::find(&self.layout, pane, at, self.window.scale_factor())?;
+        let shape = target.apply(self.tab().group().shape(), pane)?;
+        let layout = self.layout_of(&shape);
+        let has_room = match target {
+            Target::Beside(spot) => layout.has_room([pane, spot.of]),
+            Target::Swap(_) => true,
+        };
+        has_room.then_some((target, layout))
+    }
+
+    /// Shows where a pane that goes with the mouse would land.
+    pub(super) fn carry(&mut self, pane: u32, at: [f64; 2]) {
+        self.point_out(None);
+        let found = self.target(pane, at);
+        let zone =
+            found.and_then(|(target, after)| Some((after.place(pane).block?, matches!(target, Target::Swap(_)))));
+        self.chrome.show_zone(zone);
+    }
+
+    /// Puts it there, if that is a place for it.
+    pub(super) fn put_pane(&mut self, pane: u32, at: [f64; 2]) {
+        let moved = match self.target(pane, at) {
+            Some((Target::Beside(spot), _)) => self.list.join(pane, spot),
+            Some((Target::Swap(other), _)) => self.list.exchange(pane, other),
+            None => return,
+        };
+        if let Err(error) = moved {
+            eprintln!("%{pane} stays where it is: {error}");
         }
         self.catch_up();
     }

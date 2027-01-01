@@ -13,7 +13,7 @@ use std::{
 };
 
 use sofya_cli::{Hop, Order};
-use sofya_panes::{List, Pane, Splits, Start, Windows, check_session, free_session, name_after, without_damaged};
+use sofya_panes::{List, Pane, Splits, Spot, Start, Windows, check_session, free_session, name_after, without_damaged};
 use sofya_wire::{Status, VERSIONS};
 
 use crate::{
@@ -351,6 +351,18 @@ impl Shells {
     pub fn move_after(&self, pane: u32, left: &[u32]) -> io::Result<()> {
         let sent = self.order(pane, |pane| Order::MoveAfter(pane, left.iter().copied().map(far::number).collect()));
         sent.unwrap_or_else(|| self.here.move_after(pane, left).map(drop))
+    }
+
+    /// See `List::join`.
+    pub fn join(&self, pane: u32, spot: Spot) -> io::Result<()> {
+        let sent = self.order(pane, |pane| Order::Join(pane, Spot { of: far::number(spot.of), ..spot }));
+        sent.unwrap_or_else(|| self.here.join(pane, spot)?.map_err(io::Error::other))
+    }
+
+    /// See `List::exchange`.
+    pub fn exchange(&self, one: u32, other: u32) -> io::Result<()> {
+        let sent = self.order(one, |one| Order::Exchange(one, far::number(other)));
+        sent.unwrap_or_else(|| self.here.exchange(one, other)?.map_err(io::Error::other))
     }
 
     /// See `List::share`.
