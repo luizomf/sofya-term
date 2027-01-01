@@ -316,6 +316,7 @@ fn what_goes_wrong_after_the_yes_is_said_with_no_box() {
     let turn = sofya_kernel::alone();
     fs::write(app.folder.join("far/bin/sha256sum"), "#!/bin/sh\necho 'no room left'\n").unwrap();
     drop(turn);
+    let go = hold(&app, "sha256sum"); // or it may go wrong before they type
     for goes_on in [false, true] {
         app.says_yes(true);
         app.hear_labels();
@@ -324,9 +325,10 @@ fn what_goes_wrong_after_the_yes_is_said_with_no_box() {
         if goes_on {
             app.say("keys echo"); // in the middle of a line, they may look elsewhere
         }
+        app.until_it_says("Sofya is on its way to box");
+        fs::write(&go, "").unwrap();
         let told = || fs::read_to_string(app.folder.join("called")).unwrap_or_default();
         let boxes = || fs::read_to_string(app.folder.join("boxes")).unwrap_or_default();
-        app.until_it_says("Sofya is on its way to box");
         app.until_it_says("This tab stays where it is. box: Only a part of it arrived");
         if goes_on {
             until("it says so elsewhere too", || told().contains("What you asked for didn't come"), told);
@@ -336,6 +338,7 @@ fn what_goes_wrong_after_the_yes_is_said_with_no_box() {
         assert_eq!(told().contains("What you asked for didn't come"), goes_on, "{}", told());
         assert!(!told().contains("This tab"), "whoever reads it may be in another: {}", told());
         assert_eq!(app.panes(), [1]);
+        fs::remove_file(&go).unwrap();
     }
 }
 
