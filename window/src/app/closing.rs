@@ -25,10 +25,18 @@ impl App {
         let window = self.windows.iter().find(|window| window.id() == id);
         let Some((pane, closed)) = window.and_then(super::TerminalWindow::closed_split) else { return };
         self.keep_closed(closed);
-        let proxy = self.proxy.clone();
-        // If it fails the app is leaving, and nobody looks any more.
-        self.leftovers.close_split(&self.list, pane, move || drop(proxy.send_event(AppEvent::Listed)));
-        self.refresh(true);
+        if machine_of(pane).is_some() {
+            if let Err(error) = self.list.close_split_there(pane) {
+                eprintln!("a shell stays where it is, though it was closed: {error}");
+            }
+            self.refresh(true);
+        } else {
+            let leaving = self.leftovers.hide(&self.list, pane);
+            self.refresh(true);
+            let proxy = self.proxy.clone();
+            // If it fails the app is leaving, and nobody looks any more.
+            self.leftovers.close_split(&self.list, leaving, move || drop(proxy.send_event(AppEvent::Listed)));
+        }
         self.settle(events, Ok(()));
     }
 

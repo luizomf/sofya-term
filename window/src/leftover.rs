@@ -11,9 +11,15 @@ use std::{
     thread::{self, JoinHandle},
 };
 
-use sofya_panes::{Closings, List, Pane};
+use sofya_panes::{Closing, Closings, List, Pane};
 
-use crate::{far::machine_of, group::Group, saved::Saved, shells::Shells, tab::Tab};
+use crate::{
+    far::machine_of,
+    group::Group,
+    saved::Saved,
+    shells::{Shells, SplitOff},
+    tab::Tab,
+};
 
 #[derive(Default)]
 struct Had {
@@ -30,6 +36,13 @@ struct Ending {
     /// Tells it to give up soon.
     stops: Arc<AtomicBool>,
     thread: JoinHandle<()>,
+}
+
+/// A pane that is being closed out of a split window. Until this is dropped it shows nowhere.
+pub struct Leaving {
+    pane: u32,
+    hidden: SplitOff,
+    closing: Closing,
 }
 
 #[derive(Default)]
@@ -92,16 +105,16 @@ impl Leftovers {
         }
     }
 
+    /// Hides a pane of this machine that `close_split` is about to close. The tabs have to read the list in between: on a
+    /// busy machine it may be a window of its own before they do, and they would stay with it.
+    pub fn hide(&mut self, list: &Shells, pane: u32) -> Leaving {
+        Leaving { pane, hidden: list.split_off(pane), closing: self.closings.begin() }
+    }
+
     /// Closes one pane of a split window, and not the others. `done` is called once it ended, or is a window of its
     /// own. Until then it shows nowhere.
-    pub fn close_split(&mut self, list: &Shells, pane: u32, done: impl FnOnce() + Send + 'static) {
-        if machine_of(pane).is_some() {
-            if let Err(error) = list.close_split_there(pane) {
-                eprintln!("a shell stays where it is, though it was closed: {error}");
-            }
-            return;
-        }
-        let (hidden, closing) = (list.split_off(pane), self.closings.begin());
+    pub fn close_split(&mut self, list: &Shells, leaving: Leaving, done: impl FnOnce() + Send + 'static) {
+        let Leaving { pane, hidden, closing } = leaving;
         self.spawn(list, pane, move |list, stops| {
             let closed = list.machine().and_then(|app| list.close_split(pane, &app, || stops.load(Relaxed)));
             if let Err(error) = closed {
