@@ -201,9 +201,10 @@ impl App {
     pub(super) fn uncover(&mut self) {
         for view in self.windows.iter_mut().flat_map(TerminalWindow::tabs_mut).flat_map(Tab::views_mut) {
             if view.pane.covered {
-                view.pane.covered = false;
-                if let Err(error) = self.list.cover(view.pane.number, false) {
-                    eprintln!("%{} shows here, and in no list: {error}", view.pane.number);
+                // With no connection it stays so: its machine still refuses to have it beside others.
+                match self.list.cover(view.pane.number, false) {
+                    Ok(()) => view.pane.covered = false,
+                    Err(error) => eprintln!("%{} shows here, and in no list: {error}", view.pane.number),
                 }
             }
         }
