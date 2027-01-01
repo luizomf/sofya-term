@@ -10,6 +10,7 @@ mod leaving;
 mod machines;
 mod offer;
 mod short;
+mod splitting;
 
 use std::{
     collections::{HashMap, HashSet},
@@ -28,7 +29,7 @@ use rustix::process::{Pid, getppid};
 use short::{is_short, tell_damaged};
 use sofya_cli::Hop;
 use sofya_kernel::{Changes, Notices};
-use sofya_panes::{Damage, List, Pane, Windows};
+use sofya_panes::{Damage, List, Pane, Side, Windows};
 use winit::{
     application::ApplicationHandler,
     event::{StartCause, WindowEvent},
@@ -99,6 +100,10 @@ pub enum Wish {
     Open,
     OpenTab,
     Reopen,
+    /// Opens another shell at this side of the one with the keyboard.
+    Split(Side),
+    /// Makes the shell with the keyboard a window of its own.
+    BreakOff,
     /// One shell of a split window, or the tab if it's alone.
     Close,
     CloseTab,
@@ -1126,6 +1131,8 @@ impl ApplicationHandler<AppEvent> for App {
                 let opened = self.open_beside(events, Some(id));
                 self.settle(events, opened);
             }
+            Some(Wish::Split(side)) => self.split(events, id, side),
+            Some(Wish::BreakOff) => self.break_off(events, id),
             Some(Wish::Reload) => self.reload(),
             Some(Wish::Quit) => self.quit(events),
             Some(Wish::Reopen) => {

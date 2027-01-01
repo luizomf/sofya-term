@@ -104,7 +104,7 @@ other key.
 
 - `Ctrl+B` `x` puts a window to sleep, where tmux kills the pane.
 - `Ctrl+B` `<` and `>` move the window along the row, where tmux opens a menu.
-- There are no splits yet. `Cmd+N` opens an app window as large as this one, a little to the side, or a little smaller where the screen is full.
+- `Ctrl+B` `o`, `q` and `Space` do nothing among [shells side by side](#side-by-side), which are only numbered from 1, as windows are.
 - There's no copy mode: select with the mouse, or [search](#search-copy-paste-links).
 - The prefix is always `Ctrl+B`.
 - `sofya new-session -d` starts no shell until somebody uses the window, and `sofya ls` says `1 window, 0 awake`.
@@ -130,6 +130,31 @@ twice to send one.
 
 A sign after a window's name says how it is, and a tab has the one of its windows that asks most of you. [The signs](#the-signs) are the
 same everywhere. A dim name sleeps.
+
+### Side by side
+
+A window can show several shells. `Cmd+D` opens one at the right of where you are, and `Shift+Cmd+D` one below, in the same folder and each
+with half of the room. On Linux they are `Ctrl+Shift+D` and `Ctrl+Shift+Alt+D`. The keys of tmux do it too:
+
+| To | Key | Command |
+| --- | --- | --- |
+| open a shell at the right, below | `Cmd+D`, `Shift+Cmd+D`, or `Ctrl+B` `%` and `"` | `sofya split-window -h`, `sofya split-window` |
+| go to the one at a side | `Option+Cmd` and an arrow, `Ctrl+B` and an arrow, or click it | `sofya select-pane -L`, `-R`, `-U`, `-D` |
+| give it all the room, and back | `Shift+Cmd+Enter`, or `Ctrl+B` `z` | |
+| close it | `Cmd+W` | |
+| make it a window of its own | `Ctrl+B` `!` | `sofya break-pane` |
+| bring a window of this session beside this shell | | `sofya join-pane -h -s notes:3` |
+| give it more of the room, or less | | `sofya resize-pane -R 10`, `-x 30%` |
+
+They are still one window: one name in the row, one place in the panel, and `Ctrl+B` `n` goes past all of them at once. Going to the window leads
+to the shell where you were. Each has a number in it, from 1, so `notes:2.1` is the first shell of that window for any command.
+
+Each sleeps, wakes and ends by itself. `Ctrl+B` `x` puts only the one with the keyboard to sleep, and its place waits for it. `Ctrl+B` `&` ends the
+window, with all of them. The commands that do that, `sleep-window` and `kill-window`, are for one shell: `-t notes:2` says which ones there are, and
+does nothing. A file that you drop goes to the shell under it.
+
+The keys open nothing where a shell would have too little room to be of use. For two windows side by side `Cmd+N` opens an app window as large as
+this one, a little to the side, or a little smaller where the screen is full.
 
 ## The panel
 
@@ -246,6 +271,10 @@ does, and `docs.rs/x` doesn't, since it looks like a file. A file is only shown 
 | go to tab 1 to 8, to the last | `Cmd+1` to `8`, `Cmd+9` | `Alt+1` to `8`, `Alt+9` |
 | next tab | `Ctrl+Tab`, `Shift+Cmd+]`, `Shift+Cmd+L` | `Ctrl+Tab`, `Ctrl+Shift+→` |
 | previous tab | `Ctrl+Shift+Tab`, `Shift+Cmd+[`, `Shift+Cmd+H` | `Ctrl+Shift+Tab`, `Ctrl+Shift+←` |
+| **Shells side by side** | | |
+| one more at the right, below | `Cmd+D`, `Shift+Cmd+D` | `Ctrl+Shift+D`, `Ctrl+Shift+Alt+D` |
+| to the one at a side; the program's when there's only one | `Option+Cmd` and an arrow | `Ctrl+Alt` and an arrow |
+| all the room for this one, and back; the program's when there's only one | `Shift+Cmd+Enter` | `Ctrl+Shift+Alt+Enter` |
 | **Get around** | | |
 | the panel | `Cmd+P` | `Ctrl+Shift+P` |
 | the panel, pinned | `Shift+Cmd+S`, `Shift+Cmd+P` | `Ctrl+Shift+Alt+S`, `Ctrl+Shift+Alt+P` |
@@ -271,7 +300,7 @@ does, and `docs.rs/x` doesn't, since it looks like a file. A file is only shown 
 | **The app** | | |
 | larger letters, smaller, normal | `Cmd++`, `Cmd+-`, `Cmd+0` | `Ctrl++`, `Ctrl+-`, `Ctrl+0` |
 | full screen | `Cmd+Enter`, `Ctrl+Cmd+F` | `Ctrl+Enter`, `F11` |
-| show or hide the title bar; new windows open as the last one was, also the next time | `Shift+Cmd+D` | `Ctrl+Shift+Alt+D` |
+| show or hide the title bar; new windows open as the last one was, also the next time | `Option+Cmd+T` | `Ctrl+Shift+F11` |
 | show or hide the tabs | `Shift+Cmd+B` | `Ctrl+Shift+Alt+B` |
 | minimize | `Cmd+M` | `Ctrl+Shift+M` |
 | read [the settings](settings.md) again | `Shift+Cmd+,` | `Ctrl+Shift+,` |
@@ -302,7 +331,7 @@ sofya a -t notes         # that session, a window (notes:2) or an id (%17)
 sofya new -s notes       # a new session
 ```
 
-The window fills that terminal, with no row of windows. `Ctrl+B` `d` leaves it, and what runs goes on. It goes on too if the network drops.
+The window fills that terminal, with no row of windows. Of [several shells side by side](#side-by-side) it shows one at a time, and says which in the corner. `Ctrl+B` `d` leaves it, and what runs goes on. It goes on too if the network drops.
 
 | After `Ctrl+B` | |
 | --- | --- |
@@ -311,6 +340,9 @@ The window fills that terminal, with no row of windows. `Ctrl+B` `d` leaves it, 
 | `w`, `s` | list the windows of this session, or all the sessions. A window whose agent `works`, `answered` or `needs you` says so |
 | `L` | the last awake session |
 | `<`, `>` | move the window along its session |
+| `%`, `"` | a shell beside this one, or below it, and go there |
+| an arrow | the next shell of this window, or the one before |
+| `!` | make this shell a window of its own |
 | `x`, `&` | put it to sleep, end it. `y` says yes |
 | `X` | leave, and close it as a tab: it ends if it only waits at a prompt, unless it has a name or a command used it before |
 | `PageUp` | look at what scrolled away. `q`, `Esc` or typing goes back to the end |

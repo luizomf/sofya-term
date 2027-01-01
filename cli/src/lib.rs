@@ -19,6 +19,7 @@ mod orders;
 mod owed;
 mod relay;
 mod respawn;
+mod split;
 mod talk;
 
 use std::{
@@ -133,12 +134,18 @@ type Done = Result<Option<u32>, Failure>;
 type Command = fn(&List, &[OsString]) -> Done;
 
 /// Each command with its long name, and its short one or an empty string.
-const COMMANDS: [(&str, &str, Command); 25] = [
+const COMMANDS: [(&str, &str, Command); 31] = [
     ("list-sessions", "ls", list_sessions),
     ("list-windows", "lsw", list_windows),
     ("list-panes", "lsp", list_panes),
     ("new-session", "new", new_session),
     ("new-window", "neww", new_window),
+    ("split-window", "splitw", split::split_window),
+    ("join-pane", "joinp", split::join_pane),
+    ("move-pane", "movep", split::join_pane),
+    ("break-pane", "breakp", split::break_pane),
+    ("resize-pane", "resizep", split::resize_pane),
+    ("select-pane", "selectp", split::select_pane),
     ("rename-session", "rename", rename_session),
     ("rename-window", "renamew", rename_window),
     ("swap-window", "swapw", swap_window),
@@ -162,15 +169,12 @@ const COMMANDS: [(&str, &str, Command); 25] = [
 ];
 
 /// What tmux has and Sofya doesn't, with what to use instead.
-const OTHERS: [(&[&str], &str); 12] = [
+const OTHERS: [(&[&str], &str); 11] = [
     (&["wait-for"], "wait-window waits until a window is done, and says how that went"),
-    (&["split-window", "splitw"], "there are no splits, and new-window opens another window"),
     (
         &[
             "select-window",
             "selectw",
-            "select-pane",
-            "selectp",
             "next-window",
             "next",
             "previous-window",
@@ -194,7 +198,7 @@ const OTHERS: [(&[&str], &str); 12] = [
     ),
     (&["kill-server"], "each window has a server of its own, and kill-window or kill-session ends it"),
     (&["start-server", "start"], "each window has a server of its own, which begins with it"),
-    (&["resize-pane", "resizep", "resize-window", "resizew"], "a window has the size of the tab that shows it"),
+    (&["resize-window", "resizew"], "a window has the size of the tab that shows it"),
     (&["detach-client", "detach"], "Control B d leaves a window that shows in another terminal"),
     (&["list-clients", "lsc"], "list-sessions says which sessions somebody sees"),
     (&["set-environment", "setenv"], "new-window -e NAME=VALUE gives one to a window"),
@@ -202,10 +206,10 @@ const OTHERS: [(&[&str], &str); 12] = [
 
 /// The other commands of tmux, so that typing one says that it isn't here instead of calling it a typo.
 const MISSING: &str = "
-bind-key bind break-pane breakp choose-buffer choose-client clear-history clearhist clear-prompt-history clearphist
+bind-key bind choose-buffer choose-client clear-history clearhist clear-prompt-history clearphist
 clock-mode command-prompt confirm-before confirm copy-mode customize-mode delete-buffer deleteb display-menu menu
-display-panes displayp display-popup popup if-shell if join-pane joinp last-pane lastp link-window linkw list-buffers
-lsb list-commands lscm lock-client lockc lock-server lock lock-session locks move-pane movep next-layout nextl
+display-panes displayp display-popup popup if-shell if last-pane lastp link-window linkw list-buffers
+lsb list-commands lscm lock-client lockc lock-server lock lock-session locks next-layout nextl
 previous-layout prevl refresh-client refresh rotate-window rotatew run-shell run save-buffer saveb select-layout selectl
 send-prefix server-access set-hook set-option set set-window-option setw show-buffer showb show-environment showenv
 show-hooks show-messages showmsgs show-options show show-prompt-history showphist show-window-options showw source-file
@@ -296,11 +300,12 @@ pub fn run(words: &[OsString]) -> Outcome {
     let (mut is_beside, mut is_of_keys, mut help) = (false, false, String::from("sofya --help"));
     let here = |(whole, short, command): &(&str, &str, Command)| {
         help = format!("sofya {whole} --help");
-        if arguments.first().is_some_and(|first| help::asks(first)) {
+        if arguments.first().is_some_and(|first| help::asks(whole, first)) {
             io::stdout().write_all(help::about(whole).as_bytes())?;
             return Ok(None);
         }
-        (is_beside, is_of_keys) = (*whole == "new-window", *whole == "list-keys");
+        let is_of_windows = ["new-window", "split-window", "join-pane", "move-pane", "break-pane", "select-pane"];
+        (is_beside, is_of_keys) = (is_of_windows.contains(whole), *whole == "list-keys");
         check_beginning(name, [whole, short], arguments)?;
         let list = List::open()?;
         // Only a person changes what a tab shows. A script has no terminal as its input.
@@ -565,10 +570,10 @@ fn window<'b, 'a>(
     Ok(windows.find(target, own.ok().and_then(|own| own.pane))?)
 }
 
-/// The one shell that `-t` names, for a command that does something to it. In a split window a person goes from one to
+/// The one shell that this option names, for a command that does something to it. In a split window a person goes from one to
 /// another all the time, so this never takes the one where they are.
-fn pane<'a>(list: &List, windows: &Windows<'a>, given: &Given) -> Result<&'a Pane, Failure> {
-    let found = window(list, windows, given, 't')?;
+fn pane<'a>(list: &List, windows: &Windows<'a>, given: &Given, option: char) -> Result<&'a Pane, Failure> {
+    let found = window(list, windows, given, option)?;
     let address = windows.address(found.window);
     found.pane.ok_or_else(|| {
         if let Some(why) = windows.doubt_in(found.window, &address) {
@@ -790,46 +795,82 @@ fn new_window(list: &List, arguments: &[OsString]) -> Done {
     })
 }
 
-/// Adds a window to the session that `choose` names. It starts now if it's shown, or has something to run.
+/// A window that comes to the front takes the next keys of whoever is there. So it comes only for a person: one who types
+/// in a terminal, or a launcher on this machine, which has no terminal but isn't in a window either. A person who came by
+/// ssh may have a window at the other end: see `come.rs`.
+fn is_person() -> bool {
+    io::stdin().is_terminal() || !is_from_afar() && env::var_os("SOFYA_PANE").is_none()
+}
+
+/// What `new-session`, `new-window` and `split-window` have in common.
+struct New<'a> {
+    format: Option<Format<'a>>,
+    folder: PathBuf,
+    command: Vec<OsString>,
+    environment: Vec<(OsString, OsString)>,
+    /// It starts now. Any other sleeps until somebody goes there.
+    starts: bool,
+    /// Its user goes there.
+    comes: bool,
+}
+
+impl<'a> New<'a> {
+    fn read(given: &'a Given) -> Result<Self, Failure> {
+        let format = format(given)?;
+        if format.is_some() && !given.has('P') {
+            return Err(Failure::Usage("-F says what -P prints".into()));
+        }
+        let folder = folder(given.all('c').last())?;
+        let command = command_line(&given.rest);
+        let environment = environment(given)?;
+        let shows = !given.has('d');
+        if command.is_empty() && !shows && given.has('e') {
+            return Err(Failure::Usage(
+                "-e is for what starts now, and this window will sleep: give it a command".into(),
+            ));
+        }
+        let starts = shows || !command.is_empty();
+        Ok(Self { format, folder, command, environment, starts, comes: shows && is_person() })
+    }
+
+    fn pane(&self, size: [u16; 2]) -> Pane {
+        let (folder, command, size) = (Some(self.folder.clone()), self.command.clone(), Some(size));
+        Pane { kept: !self.comes, folder, command, size, ..Pane::default() }
+    }
+
+    /// Starts the one that was added to the list, and says which it is if that was asked.
+    fn begin(&self, list: &List, given: &Given, pane: &Pane) -> Done {
+        if self.starts {
+            let (command, environment) = (&self.command, Some(self.environment.as_slice()));
+            list.start(pane, Start { command, environment, size: pane.size, from_afar: is_from_afar() })?;
+        }
+        if given.has('P') {
+            print(list, pane, self.format.as_ref())?;
+        }
+        Ok(self.comes.then_some(pane.number))
+    }
+}
+
+/// Adds a window to the session that `choose` names.
 fn make(list: &List, given: &Given, choose: impl FnOnce(&[Pane], &Path) -> Result<String, Failure>) -> Done {
-    let format = format(given)?;
-    if format.is_some() && !given.has('P') {
-        return Err(Failure::Usage("-F says what -P prints".into()));
-    }
-    let folder = folder(given.all('c').last())?;
-    let command = command_line(&given.rest);
-    let environment = environment(given)?;
-    let shows = !given.has('d');
-    if command.is_empty() && !shows && given.has('e') {
-        return Err(Failure::Usage("-e is for what starts now, and this window will sleep: give it a command".into()));
-    }
-    // A window that comes to the front takes the next keys of whoever is there. So it comes only for a person: one who
-    // types in a terminal, or a launcher on this machine, which has no terminal but isn't in a window either. A person
-    // who came by ssh may have a window at the other end: see `come.rs`.
-    let is_person = io::stdin().is_terminal() || !is_from_afar() && env::var_os("SOFYA_PANE").is_none();
-    let comes = shows && is_person;
+    let new = New::read(given)?;
     let name = given.text('n').map_err(Failure::Usage)?.unwrap_or_default().to_owned();
-    let mut size = SIZE;
     let pane = list.add(|panes| {
-        let session = choose(panes, &folder)?;
-        size = current(panes, &session).and_then(|pane| pane.size).unwrap_or(SIZE);
-        let (folder, command, size) = (Some(folder.clone()), command.clone(), Some(size));
-        Ok::<_, Failure>(Pane { session, kept: !comes, name, folder, command, size, ..Pane::default() })
+        let session = choose(panes, &new.folder)?;
+        let size = current(panes, &session).and_then(|pane| pane.size).unwrap_or(SIZE);
+        Ok::<_, Failure>(Pane { session, name, ..new.pane(size) })
     })?;
-    if shows || !command.is_empty() {
-        let how =
-            Start { command: &command, environment: Some(&environment), size: Some(size), from_afar: is_from_afar() };
-        list.start(&pane, how)?;
-    }
-    if given.has('P') {
-        // The address to use with `-t`. It has the number when the session's name alone wouldn't be enough.
-        let (panes, splits) = list.read_windows()?;
-        let windows = Windows::of(&panes, &splits);
-        let address = windows.address_of(&pane).filter(|address| !address.ends_with('-'));
-        let short = || address.unwrap_or_else(|| format!("%{}", pane.number));
-        say([format.map_or_else(|| Ok(short()), |format| format.say(list, &windows, &pane))?])?;
-    }
-    Ok(comes.then_some(pane.number))
+    new.begin(list, given, &pane)
+}
+
+/// Says which one it is: by this format, or else with the address to use with `-t`. That has the number when the name of
+/// the session alone wouldn't be enough.
+fn print(list: &List, pane: &Pane, format: Option<&Format<'_>>) -> Done {
+    let (panes, splits) = list.read_windows()?;
+    let windows = Windows::of(&panes, &splits);
+    let address = windows.address_of(pane).filter(|address| !address.ends_with('-'));
+    let short = || address.unwrap_or_else(|| format!("%{}", pane.number));
+    say([format.map_or_else(|| Ok(short()), |format| format.say(list, &windows, pane))?])
 }
 
 fn folder(given: Option<&OsStr>) -> Result<PathBuf, Failure> {
@@ -912,7 +953,7 @@ fn kill_window(list: &List, arguments: &[OsString]) -> Done {
     let given = parse_alone("kill-window", arguments, "", "t")?;
     let (panes, splits) = list.read_windows()?;
     let windows = Windows::of(&panes, &splits);
-    let pane = pane(list, &windows, &given)?.number;
+    let pane = pane(list, &windows, &given, 't')?.number;
     settle(list, &windows, pane);
     list.kill(pane)?;
     Ok(None)
@@ -946,7 +987,7 @@ fn sleep_window(list: &List, arguments: &[OsString]) -> Done {
     let given = parse_alone("sleep-window", arguments, "", "t")?;
     let (panes, splits) = list.read_windows()?;
     let windows = Windows::of(&panes, &splits);
-    let pane = pane(list, &windows, &given)?.number;
+    let pane = pane(list, &windows, &given, 't')?.number;
     settle(list, &windows, pane);
     list.sleep(pane)?;
     Ok(None)
@@ -1026,7 +1067,7 @@ fn display_message(list: &List, arguments: &[OsString]) -> Done {
     let format = Format::parse(wanted).map_err(Failure::Usage)?;
     let (panes, splits) = list.read_windows()?;
     let windows = Windows::of(&panes, &splits);
-    say([format.say(list, &windows, pane(list, &windows, &given)?)?])
+    say([format.say(list, &windows, pane(list, &windows, &given, 't')?)?])
 }
 
 #[cfg(test)]
@@ -1122,7 +1163,7 @@ mod tests {
             let has = |name: &&&str| COMMANDS.iter().any(|(long, short, _)| [long, short].contains(name));
             assert_eq!(names.iter().find(has), None, "it's here");
             let ours = COMMANDS.iter().any(|(long, ..)| why.contains(long)) || why.contains("attach -t");
-            assert!(ours || ["resize-pane", "start-server", "detach-client"].contains(&names[0]), "{names:?}: {why}");
+            assert!(ours || ["resize-window", "start-server", "detach-client"].contains(&names[0]), "{names:?}: {why}");
         }
         assert!(elsewhere("movew".as_ref()).unwrap().contains("swap-window"));
     }

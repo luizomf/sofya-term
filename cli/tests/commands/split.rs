@@ -1,7 +1,7 @@
 //! Windows with several shells side by side: a command does something to one shell, or says which ones there are.
 
 use sofya_cli::{News, hear};
-use sofya_panes::{Side, Spot};
+use sofya_panes::{Shape, Side, Spot, Windows};
 
 use super::*;
 
@@ -125,7 +125,7 @@ fn another_machine_hears_which_windows_are_one_each_time_that_it_changes() {
     let mut said = relay.stdout.take().unwrap();
     let mut next = || loop {
         if let Some(splits) = hear::<News>(&mut said).unwrap().splits {
-            return splits.shapes().map(sofya_panes::Shape::panes).collect::<Vec<_>>();
+            return splits.shapes().map(Shape::panes).collect::<Vec<_>>();
         }
     };
     assert_eq!(next(), [numbers.to_vec()], "from the first line");
@@ -152,4 +152,131 @@ fn while_nobody_can_tell_which_windows_are_split_only_a_number_says_which_shell(
     home.run(&["kill-window", "-t", &one]).unwrap();
     assert_eq!(home.panes().len(), 4);
     assert_eq!(home.file("panes/splits"), "{\"win", "and the file stays for who can read it");
+}
+
+/// The shells of a window as text, with how much of the room each half has.
+fn drawn(home: &Home, pane: &str) -> String {
+    fn draw(shape: &Shape) -> String {
+        match shape {
+            Shape::One(number) => format!("%{number}"),
+            Shape::Two(two) => {
+                let (first, second) = (draw(&two.first), draw(&two.second));
+                format!("({first} {:.2}{} {second})", two.share, if two.down { "-" } else { "|" })
+            }
+        }
+    }
+    let (panes, splits) = home.list.read_windows().unwrap();
+    let windows = Windows::of(&panes, &splits);
+    let number = pane.trim_start_matches('%').parse().unwrap();
+    draw(&windows.of_pane(number).unwrap().shape)
+}
+
+fn open(home: &Home, line: &[&str]) -> String {
+    home.run(&[line, &["-dP", "-F", "#{pane_id}", "cat"]].concat()).unwrap()
+}
+
+#[test]
+fn split_window_puts_a_shell_where_tmux_does() {
+    let home = Home::new("split-window");
+    let one = open(&home, &["new-session", "-s", "notes"]);
+    assert_eq!(open(&home, &["split-window", "-t", "notes"]), "%2");
+    assert_eq!(drawn(&home, &one), "(%1 0.50- %2)", "below, unless it says otherwise");
+    assert_eq!(open(&home, &["splitw", "-h", "-l", "30%", "-t", "%1"]), "%3");
+    assert_eq!(open(&home, &["split-window", "-hb", "-l", "20", "-t", "%2"]), "%4");
+    assert_eq!(drawn(&home, &one), "((%1 0.70| %3) 0.50- (%4 0.25| %2))");
+    assert_eq!(open(&home, &["split-window", "-hf", "-p", "20", "-t", "%3"]), "%5");
+    assert_eq!(drawn(&home, &one), "(((%1 0.70| %3) 0.50- (%4 0.25| %2)) 0.80| %5)", "beside all of them");
+    let size = |pane: &str| home.panes().into_iter().find(|one| format!("%{}", one.number) == pane).unwrap().size;
+    assert_eq!(
+        [size("%1"), size("%2"), size("%3"), size("%4")].map(Option::unwrap),
+        [[80, 24], [80, 12], [24, 24], [20, 12]]
+    );
+
+    // One that only waits for its user sleeps until they come, and is beside the one where this was typed.
+    let typed = home.run_in(Some(2), &["split-window", "-d", "-P"]).unwrap();
+    assert_eq!(typed, "notes:1.5");
+    assert!(!home.list.is_awake(6), "{}", drawn(&home, &one));
+    assert!(home.panes().iter().all(|pane| pane.kept), "a command made them, so closing a tab ends none");
+
+    for (line, why) in [
+        (&["-t", "notes:1", "-h", "-v"][..], "only one of them"),
+        (&["-t", "%3", "-h", "-l", "300"], "there's no room for that beside %3: it has 24 columns"),
+        (&["-t", "%3", "-h", "-l", "20"], "there's no room for that beside %3: it has 24 columns"),
+        (&["-t", "%3", "-l", "many"], "a size is a number, or as 30%, and not many"),
+        (&["-t", "notes:7"], "there's no window 7"),
+    ] {
+        let (_, said) = home.run(&[&["split-window", "-d"][..], line].concat()).unwrap_err();
+        assert!(said.contains(why), "{line:?}: {said}");
+    }
+    assert_eq!(home.panes().len(), 6, "and nothing began");
+}
+
+#[test]
+fn a_shell_leaves_its_window_and_goes_beside_another() {
+    let (home, [one, two, three]) = three("split-moves");
+    assert_eq!(home.run(&["break-pane", "-dP", "-s", &two, "-n", "apart"]), Ok("notes:4".into()));
+    assert_eq!((drawn(&home, &one), drawn(&home, &two)), (format!("({one} 0.50| {three})"), two.clone()));
+    assert_eq!(home.run(&["display", "-p", "-t", &two, "#W"]), Ok("apart".into()));
+    home.run(&["join-pane", "-d", "-h", "-b", "-l", "40%", "-s", &two, "-t", &three]).unwrap();
+    assert_eq!(drawn(&home, &one), format!("({one} 0.50| ({two} 0.40| {three}))"));
+    home.run(&["move-pane", "-d", "-f", "-s", &one, "-t", &one]).unwrap_err();
+    home.run(&["move-pane", "-d", "-f", "-s", &one, "-t", &two]).unwrap();
+    assert_eq!(drawn(&home, &one), format!("(({two} 0.40| {three}) 0.50- {one})"), "inside of its window too");
+    assert_eq!(home.run(&["list-windows", "-t", "notes", "-F", "#{window_panes}"]), Ok("1\n3\n1".into()));
+
+    let (code, why) = home.run(&["break-pane", "-d", "-s", "notes:1"]).unwrap_err();
+    assert!(code == 1 && why.contains("alone in its window"), "{why}");
+    home.run(&["new-session", "-d", "-s", "other", "cat"]).unwrap();
+    let (code, why) = home.run(&["join-pane", "-d", "-s", "other", "-t", &one]).unwrap_err();
+    assert!(code == 1 && why.contains("in the session other"), "{why}");
+}
+
+#[test]
+fn resize_pane_moves_the_line_that_tmux_would() {
+    let (home, [one, two, three]) = three("split-resize");
+    // As an app shows them, in a window of 100 columns and 40 rows.
+    let show = || {
+        let (panes, splits) = home.list.read_windows().unwrap();
+        let windows = Windows::of(&panes, &splits);
+        for (number, [(_, wide), (_, high)]) in windows.of_pane(2).unwrap().shape.places() {
+            let size = [100.0 * wide, 40.0 * high].map(|size| format!("{size:.0}").parse().unwrap());
+            home.list.edit(number, |pane| pane.size = Some(size)).unwrap();
+        }
+    };
+    let all = |across: &str, down: &str| format!("({one} {across}| ({two} {down}- {three}))");
+    let resize = |line: &[&str]| {
+        show();
+        home.run(&[&["resize-pane"][..], line].concat())
+    };
+    resize(&["-t", &one, "-R", "10"]).unwrap();
+    assert_eq!(drawn(&home, &one), all("0.60", "0.50"));
+    resize(&["-t", &three, "-L", "20"]).unwrap();
+    assert_eq!(drawn(&home, &one), all("0.40", "0.50"), "the line before the last one goes to the left too");
+    resize(&["-t", &three, "-y", "10"]).unwrap();
+    assert_eq!(drawn(&home, &one), all("0.40", "0.75"));
+    resize(&["-t", &two, "-U"]).unwrap();
+    assert_eq!(drawn(&home, &one), all("0.40", "0.72"));
+    resize(&["-t", &one, "-x", "30%"]).unwrap();
+    assert_eq!(drawn(&home, &one), all("0.30", "0.72"));
+    resize(&["-t", &one, "-L", "500"]).unwrap();
+    assert_eq!(drawn(&home, &one), all("0.10", "0.72"), "and never to nothing");
+    for (line, why) in [
+        (&["-t", "notes:1", "-L"][..], "nothing is beside"),
+        (&["-t", &one, "-D"], "nothing is above or below"),
+        (&["-t", &one, "-Z"], "only a person"),
+        (&["-t", &one], "wants a side"),
+        (&["-t", &one, "-L", "far"], "and not far"),
+        (&["-t", "notes:2", "-L"], "is 3 shells"),
+    ] {
+        let (_, said) = resize(line).unwrap_err();
+        assert!(said.contains(why), "{line:?}: {said}");
+    }
+}
+
+/// Nobody typed this, and the keyboard is where its user is.
+#[test]
+fn select_pane_moves_nobody_for_a_script() {
+    let (home, [one, ..]) = three("split-select");
+    let (code, why) = home.run(&["select-pane", "-t", &one]).unwrap_err();
+    assert!(code == 1 && why.contains("the keyboard of a person"), "{why}");
 }

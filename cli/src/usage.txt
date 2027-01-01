@@ -34,6 +34,14 @@ Windows
   respawn-window        give a window a new shell
   kill-window           end a window's shell, and take it off the list
 
+Shells side by side, in one window
+  split-window          open a shell beside another, or with -d without going
+  join-pane             take a shell to a place beside another
+  break-pane            make a shell a window of its own
+  resize-pane           give a shell more of the room, or less
+  select-pane           go to another shell of the window
+  list-panes            list the shells of a window, or with -a of all
+
 Sessions
   list-sessions         list the sessions, and how many windows are awake
   new-session           begin a session, with a window
@@ -48,7 +56,7 @@ Other machines
 
 And also
   list-keys             print the keys of the app, those after Control B too
-  list-panes            the same as list-windows, as a window has one pane
+  move-pane             the same as join-pane
   kill-pane             the same as kill-window
   respawn-pane          the same as respawn-window
   switch-client         the same as attach-session
@@ -60,10 +68,12 @@ WINDOW, for -t
   SESSION:2             the second in its row
   SESSION:NAME          the one with this name
   2, :NAME              the same, in the session where you type this
+  SESSION:2.1           the first shell of a window that has several. Whatever
+                        is done to one shell wants this, or its %17
 
 Without -t it's the window where you type this, but type, send-keys and
-wait-window want a -t. Names are exact. A .0 after a window, as tmux has for a
-pane, changes nothing.
+wait-window want a -t. Names are exact. A .0 after a window with one shell, as
+tmux has for a pane, changes nothing.
 
 Exit codes
   0                     it went well

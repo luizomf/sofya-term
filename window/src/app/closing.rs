@@ -18,7 +18,7 @@ use crate::{
 };
 
 /// For one that comes back to a window where what was beside it is gone.
-const HALF: f64 = 0.5;
+pub(super) const HALF: f64 = 0.5;
 
 impl App {
     /// Closes the shell with the keyboard out of its window, and the others stay. If it only waits it ends, and any

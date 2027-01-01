@@ -40,7 +40,7 @@ DISPLAY, LIST, OVER, INPUT = 1, 2, 3, 4
 HEAD = 8
 # The codes of the kernel.
 LEFT, MIDDLE = 0x110, 0x112
-ESCAPE, TAB, ENTER, CONTROL, SHIFT, ALT, F11, LEFTWARDS, DOWN = 1, 15, 28, 29, 42, 56, 87, 105, 108
+ESCAPE, TAB, ENTER, CONTROL, SHIFT, ALT, F11, UP, LEFTWARDS, DOWN = 1, 15, 28, 29, 42, 56, 87, 103, 105, 108
 KEYS = dict(zip("1234567890-=", range(2, 14), strict=True)) | {" ": 57, "\n": ENTER, ",": 51, ".": 52, "/": 53}
 for row, first in (("qwertyuiop", 16), ("asdfghjkl", 30), ("zxcvbnm", 44)):
     KEYS |= {letter: first + index for index, letter in enumerate(row)}
@@ -329,6 +329,30 @@ def shape_window(desk: Desk) -> None:
     desk.until("F11 has the whole screen", lambda: desk.window()["fullscreen"])
     hands.press(F11)
     desk.until("and gives it back", lambda: not desk.window()["fullscreen"])
+
+
+def split_it(desk: Desk) -> None:
+    """Shells side by side, by the keys and with a real keyboard."""
+    hands, rows, panes = desk.hands, desk.rows(), desk.panes("pane_id")
+    hands.shortcut("d")
+    desk.until("another shell at its right", lambda: desk.panes("window_panes") == ["2", "2"])
+    right = desk.panes("pane_id")[1]
+    desk.until("with a prompt", lambda: "$" in desk.screen(right))
+    hands.type("echo right\n")
+    desk.until("has the keyboard", lambda: "\nright" in desk.screen(right))
+    hands.press(CONTROL, ALT, LEFTWARDS)
+    time.sleep(0.3)
+    hands.shortcut("d", ALT)
+    desk.until("and one below the first", lambda: desk.rows() < rows / 2)
+    below = desk.panes("pane_id")[1]
+    desk.until("with its prompt", lambda: "$" in desk.screen(below))
+    hands.press(CONTROL, ALT, UP)
+    time.sleep(0.3)
+    hands.type("echo first\n")
+    desk.until("an arrow goes back", lambda: "\nfirst" in desk.screen(panes[0]))
+    for pane in (right, below):
+        desk.sofya("kill-pane", "-t", pane)
+    desk.until("it's alone again", lambda: desk.panes("pane_id") == panes and desk.rows() == rows)
 
 
 def hide_flood(desk: Desk) -> None:
@@ -705,7 +729,7 @@ def put_there(desk: Desk) -> None:
 def lose_bar(desk: Desk) -> None:
     hands, rows = desk.hands, desk.rows()
     hands.press(ALT, KEYS["1"])
-    hands.shortcut("d", ALT)
+    hands.press(CONTROL, SHIFT, F11)
     desk.until("with no bar the terminal has its room", lambda: desk.rows() > rows)
     time.sleep(0.3)
     window = desk.window()
@@ -715,7 +739,7 @@ def lose_bar(desk: Desk) -> None:
     window = desk.window()
     hands.drag((window["x"] + window["width"] / 2, window["y"] + 8), (-120, 60))
     desk.until("and the handle moves it", lambda: desk.window()["x"] < window["x"] - 90)
-    hands.shortcut("d", ALT)
+    hands.press(CONTROL, SHIFT, F11)
     desk.until("it takes its bar again", lambda: desk.rows() < rows)
     time.sleep(0.5)  # and then its place, a moment later
 
@@ -739,7 +763,7 @@ def quit_and_return(desk: Desk) -> None:
     desk.until("each tab is where it was", lambda: tabs() == before)
     desk.until("with what runs there", lambda: "$ cat" in desk.screen(desk.panes("pane_id")[0]))
     rows = desk.rows()
-    hands.shortcut("d", ALT)
+    hands.press(CONTROL, SHIFT, F11)
     desk.until("it has no bar", lambda: desk.rows() > rows)
     # The part of KDE that knows of a logout. It can't reach anything outside of here.
     ends = desk.run("ksmserver", DBUS_SYSTEM_BUS_ADDRESS="unix:path=/no/such/bus")
@@ -755,7 +779,7 @@ def quit_and_return(desk: Desk) -> None:
     app, first = desk.running, desk.panes("pane_id")[0]
     desk.until("and what ran goes on", lambda: "$ cat" in desk.screen(first))
     desk.until("still with no bar", lambda: desk.rows() > rows)
-    hands.shortcut("d", ALT)
+    hands.press(CONTROL, SHIFT, F11)
     desk.until("until it's asked for", lambda: desk.rows() == rows)
     hands.shortcut("q")
     desk.until("it asks once more", lambda: desk.windows("kdialog"))
@@ -792,6 +816,7 @@ def walk(desk: Desk) -> None:
         start_again,
         send_there,
         put_there,
+        split_it,
         lose_bar,
         quit_and_return,
     ):

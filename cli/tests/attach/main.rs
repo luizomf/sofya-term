@@ -24,7 +24,7 @@ use rustix::{
     process::{Pid, Signal, kill_process},
     termios::{Termios, tcgetattr},
 };
-use sofya_panes::{List, Pane, Side, Spot, Start};
+use sofya_panes::{List, Pane, Shape, Side, Spot, Start};
 use sofya_wire::{Colors, Frame, Inbox, Reply, Request, Rgb, Size, pack};
 
 mod candle;

@@ -3,12 +3,12 @@
 
 use std::{cmp::Reverse, iter, time::Instant};
 
-use sofya_panes::Shape;
+use sofya_panes::{Shape, Side, Spot};
 use sofya_wire::{Request, Size};
 
 use super::{TerminalWindow, scale, teller};
 use crate::{
-    layout::{Given, Layout, Side},
+    layout::{Given, Layout},
     tab::AppEvent,
     view::SILENCE,
 };
@@ -29,7 +29,11 @@ impl TerminalWindow {
 
     /// Where these would be.
     pub(super) fn layout_of(&self, shape: &Shape) -> Layout {
-        Layout::new(&Given {
+        Layout::new(&self.given(shape))
+    }
+
+    fn given<'a>(&self, shape: &'a Shape) -> Given<'a> {
+        Given {
             shape,
             front: self.view().pane.number,
             is_split: self.tab().group().is_split(),
@@ -40,7 +44,7 @@ impl TerminalWindow {
             cell: self.layout.cell,
             capital: self.painter.metrics().capital(),
             has_strip: self.chrome.has_strip(),
-        })
+        }
     }
 
     /// Shows a pane where the layout has it. One that sleeps, or that another window shows, only if `wakes`.
@@ -165,16 +169,23 @@ impl TerminalWindow {
 
     /// Goes to the pane at this side. If there are several, to the one where its user was last. At the edge it stays.
     pub(super) fn move_toward(&mut self, side: Side) {
-        let group = self.tab().group();
         // Also from one that has all the room: the others are where they were.
-        let all = if group.is_zoomed() { self.layout_of(group.shape()) } else { self.layout.clone() };
+        let group = self.tab().group();
         let visited = |pane: &u32| {
             let view = group.views.iter().position(|view| view.pane.number == *pane)?;
             Some((group.views[view].pane.visited, Reverse(view)))
         };
-        if let Some(pane) = all.toward(side).into_iter().max_by_key(visited) {
+        if let Some(pane) = group.shape().toward(group.front(), side).into_iter().max_by_key(visited) {
             self.move_to(pane, false);
         }
+    }
+
+    /// Whether another one at this place would leave room for both.
+    pub fn has_room(&self, spot: Spot) -> bool {
+        const NEW: u32 = 0; // no pane has this number
+        let shape = self.tab().group().shape().with(NEW, spot);
+        let layout = shape.map(|shape| Layout::new(&Given { is_split: true, ..self.given(&shape) }));
+        layout.is_some_and(|layout| layout.has_room([NEW, spot.of]))
     }
 
     /// Gives all the room to the pane in front, or back to the others of its window.

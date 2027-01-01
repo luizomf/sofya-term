@@ -1,11 +1,12 @@
 //! Control B and the key after it, for the panes of a session. The keys are those of tmux.
 
+use sofya_panes::Side;
 use winit::{
     event::ElementState,
     keyboard::{Key, ModifiersState, NamedKey, NativeKeyCode, PhysicalKey},
 };
 
-use crate::layout::Side;
+use crate::keys::toward;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Command {
@@ -29,6 +30,10 @@ pub enum Command {
     End,
     /// Closes the tab, with all its panes.
     CloseTab,
+    /// Opens another shell at this side of the pane in front.
+    Split(Side),
+    /// Makes the pane in front a window of its own.
+    BreakOff,
     /// Goes to the pane at this side.
     Toward(Side),
     /// Gives all the room to the pane in front, or back to the others.
@@ -42,8 +47,6 @@ pub enum Step {
     Taken,
     /// It means nothing after Control B.
     Unknown,
-    /// It would split a pane in tmux, which doesn't exist here yet.
-    Split,
     Do(Command),
 }
 
@@ -108,7 +111,6 @@ impl Prefix {
         let gives_up = matches!(key, Key::Named(NamedKey::Escape)) || modifiers.control_key();
         let nothing = match press.text {
             _ if gives_up => Step::Taken,
-            Some("%" | "\"") => Step::Split,
             _ => Step::Unknown,
         };
         find(press).map_or(nothing, Step::Do)
@@ -157,13 +159,7 @@ fn find(Press { key, text, modifiers, .. }: Press<'_>) -> Option<Command> {
     if let Key::Named(named) = key
         && modifiers.is_empty()
     {
-        return Some(Command::Toward(match named {
-            NamedKey::ArrowLeft => Side::Left,
-            NamedKey::ArrowRight => Side::Right,
-            NamedKey::ArrowUp => Side::Up,
-            NamedKey::ArrowDown => Side::Down,
-            _ => return None,
-        }));
+        return toward(*named).map(Command::Toward);
     }
     // A capital is another key, unless Caps Lock made it.
     let plain = if let Key::Character(plain) = key { Some(plain.as_str()) } else { None };
@@ -181,6 +177,9 @@ fn find(Press { key, text, modifiers, .. }: Press<'_>) -> Option<Command> {
         "s" | "w" => Command::Panel,
         "x" => Command::Sleep,
         "X" => Command::CloseTab,
+        "%" => Command::Split(Side::Right),
+        "\"" => Command::Split(Side::Down),
+        "!" => Command::BreakOff,
         "&" => Command::End,
         "z" => Command::Zoom,
         digit => Command::Go(digit.parse().ok().filter(|digit| (1..=9).contains(digit))?),
@@ -236,6 +235,9 @@ mod tests {
             (KeyCode::KeyX, "x", "X", ModifiersState::SHIFT, Command::CloseTab),
             (KeyCode::KeyZ, "z", "z", NONE, Command::Zoom),
             (KeyCode::Digit7, "7", "&", ModifiersState::SHIFT, Command::End),
+            (KeyCode::Digit5, "5", "%", ModifiersState::SHIFT, Command::Split(Side::Right)),
+            (KeyCode::Quote, "'", "\"", ModifiersState::SHIFT, Command::Split(Side::Down)),
+            (KeyCode::Digit1, "1", "!", ModifiersState::SHIFT, Command::BreakOff),
         ] {
             assert_eq!(after_prefix(code, key, text, modifiers), Step::Do(wanted), "{text}");
         }
@@ -262,8 +264,6 @@ mod tests {
             (KeyCode::KeyQ, "q", "q", NONE, Step::Unknown),
             (KeyCode::Digit0, "0", "0", NONE, Step::Unknown),
             (KeyCode::KeyC, "c", "C", ModifiersState::SHIFT, Step::Unknown),
-            (KeyCode::Digit5, "5", "%", ModifiersState::SHIFT, Step::Split),
-            (KeyCode::Quote, "'", "\"", ModifiersState::SHIFT, Step::Split),
             (KeyCode::Digit5, "5", "5", CONTROL, Step::Taken),
             (KeyCode::KeyC, "c", "\u{3}", CONTROL, Step::Taken), // it ends the wait, and there's nothing to say
             (KeyCode::KeyN, "n", "\u{e}", CONTROL, Step::Taken),

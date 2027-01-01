@@ -127,8 +127,8 @@ of its history isn't typed there, and the command says what to do: single quotes
 
 ## For the agent
 
-`sofya` controls the windows of this terminal, with tmux's names for the commands. A window is one shell, and it has no panes. If
-`$SOFYA_PANE` is set, you're in one, and that's its id. `sofya --help` lists the commands, and `sofya COMMAND --help` the options of each.
+`sofya` controls the windows of this terminal, with tmux's names for the commands. A window is one shell, or [several side by
+side](#work-beside-the-person). If `$SOFYA_PANE` is set, you're in one, and that's the id of its shell. `sofya --help` lists the commands, and `sofya COMMAND --help` the options of each.
 
 If the shell doesn't find `sofya`, it's in `/Applications/Sofya.app/Contents/MacOS` on a Mac and in `~/.local/bin` or `/usr/bin` on Linux.
 
@@ -150,6 +150,21 @@ sofya kill-window -t $pane                       # when you're done with it
   outside of Sofya's windows, give it the `-t` of a session that's there, or use `new-session`, with the same `-dP -F`.
 - `sofya attach` shows a window to a person, and nothing to you. Every other command takes `-t`, with no need to go there.
 - `sofya --host studio COMMAND` does any of these on [another machine](using.md#commands-on-another-machine).
+
+### Work beside the person
+
+`new-window -d` is out of their sight. With `split-window` they see it work beside you, and the keyboard stays where it was:
+
+```sh
+pane=$(sofya split-window -hdP -F '#{pane_id}')  # at your right, and below without the -h
+sofya type -t $pane --enter 'just test'
+sofya kill-pane -t $pane                         # their window is as it was before
+```
+
+- Write to a shell by its `%17`, or by `notes:2.1`, the first of that window. With several there `-t notes:2` is refused by whatever is done to one
+  shell, as `type` is, and says what to write.
+- No command ends more than one shell, except `kill-session`. `kill-window` and `kill-pane` are the same here.
+- `join-pane`, `break-pane`, `resize-pane` and `select-pane` are in `sofya --help`. They change what somebody looks at, so leave alone what you didn't open.
 
 ### Wait for it
 
@@ -256,7 +271,8 @@ can come from a file, too: `sofya type -t %17 < notes.txt`. Typing in a window t
 
 - `sofya capture-pane -S - > FILE` saves the whole scrollback. `-e` keeps the colors, and `-J` joins the lines that were wrapped.
 - `sofya display -p -t %17 '#{pane_status}'` prints `working`, or one of the words above.
-- `sofya list-windows -a` lists every window: where it is, its id, whether it's awake, its program and its folder. `-F '…'` takes tmux's names:
+- `sofya list-panes -a` lists every shell: where it is, its id, whether it's awake, its program and its folder, and `list-windows -a` one line for
+  each window. `-F '…'` takes tmux's names:
   `session_name`, `session_windows`, `session_attached`, `window_id`, `window_index`,
   `window_name`, `window_active`, `window_activity`, `window_panes`, `pane_id`, `pane_index`, `pane_active`, `pane_pid`, `pane_tty`, `pane_current_command`,
   `pane_current_path`, `pane_title`, and four of ours, `pane_status`, `pane_asleep`, `pane_activity` and `window_asleep`. `#S`, `#I`, `#W`, `#T`, `#D` and `#P` work too, and

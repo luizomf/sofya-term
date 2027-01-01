@@ -214,7 +214,7 @@ fn other(list: &List, given: &Given, command: &str) -> Result<(Pane, Option<u32>
     if !given.has('t') {
         return Err(unsaid(&windows, &format!("{command} needs to know which window: -t %17")));
     }
-    Ok((crate::pane(list, &windows, given)?.clone(), own_number(list, &windows)))
+    Ok((crate::pane(list, &windows, given, 't')?.clone(), own_number(list, &windows)))
 }
 
 /// Keeps the window in the list even if its tab is closed, since somebody will want to know how it ended.
@@ -379,7 +379,7 @@ pub fn capture_pane(list: &List, arguments: &[OsString]) -> Done {
     let rows = [row('S', Some(0))?, row('E', None)?];
     let part = if given.has_word("output") { Part::Output } else { Part::Rows(rows) };
     let (panes, splits) = list.read_windows()?;
-    let pane = crate::pane(list, &Windows::of(&panes, &splits), &given)?.number;
+    let pane = crate::pane(list, &Windows::of(&panes, &splits), &given, 't')?.number;
     let mut talk = Talk::to(list, pane)?.ok_or_else(|| format!("%{pane} is asleep, with nothing on its screen"))?;
     let joined = given.has('J') || part == Part::Output;
     match talk.answer(Request::Capture(Capture { part, joined, colored: given.has('e') }))? {

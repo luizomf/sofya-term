@@ -44,6 +44,8 @@ pub enum Order {
     Split(Spot, #[serde(with = "text::path")] Option<PathBuf>),
     /// Takes a window, or a shell of one, to a place beside another of its session. The answer has its number.
     Join(u32, Spot),
+    /// Makes a shell of a split window a window of its own, the last of its session. The answer has its number.
+    Break(u32),
     /// What showed together with the second of these, which ended, begins again beside the first: see `List::regrow`.
     Regrow(u32, u32, Former),
     /// All the windows here that have a tab in that app: see `List::note_tabs`. It comes before those to close.
@@ -175,6 +177,10 @@ fn follow(list: &List, order: Order) -> io::Result<Option<u32>> {
             list.join(number, spot)?.map_err(io::Error::other)?;
             return Ok(Some(number));
         }
+        Order::Break(number) => {
+            list.break_off(number)?.map_err(io::Error::other)?;
+            return Ok(Some(number));
+        }
         Order::Regrow(number, old, former) => drop(regrow(list, number, old, &former)?),
         Order::Have { app, windows } => list.note_tabs(&app, &windows)?,
         Order::Begin(beginning) => return begin(list, &beginning).map(Some),
@@ -302,6 +308,7 @@ mod tests {
                 Order::Join(2, Spot { of: 1, whole: true, side: Side::Up, share: 0.25 }),
                 r#"{"Join":[2,{"of":1,"whole":true,"side":"Up","share":0.25}]}"#,
             ),
+            (Order::Break(1), r#"{"Break":1}"#),
             (
                 Order::Regrow(3, 1, former),
                 r#"{"Regrow":[3,1,{"shape":{"down":0.5,"first":1,"second":2},"folders":{"1":"/a"}}]}"#,

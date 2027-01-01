@@ -325,6 +325,27 @@ fn an_arrow_goes_to_the_next_shell_of_a_window_and_the_other_keys_take_it_as_one
 }
 
 #[test]
+fn a_key_opens_a_shell_beside_this_one_or_below_and_another_makes_it_a_window() {
+    let home = Home::new("splits");
+    let [_, two, _] = three(&home);
+    let mut outer = home.attach(&format!("%{two}"), SIZE);
+    outer.see("this is two");
+    outer.say(b"\x02!");
+    outer.see(&format!("%{two} is alone in its window"));
+    for (keys, wanted) in [(b"\x02%", "[notes:2.2, 2 of 2]"), (b"\x02\"", "[notes:2.3, 3 of 3]")] {
+        outer.say(keys);
+        outer.until("a shell", |outer| outer.words().contains(wanted) && outer.words().contains('$'));
+    }
+    let (_, splits) = home.list.read_windows().unwrap();
+    let Some(Shape::Two(whole)) = splits.shapes().next() else { panic!("{splits:?}") };
+    assert!(!whole.down && matches!(&whole.second, Shape::Two(part) if part.down), "{whole:?}");
+    outer.say(b"\x02!");
+    outer.see("it's a window of its own now");
+    outer.say(b"\x02w");
+    outer.until("the list", |outer| outer.text().contains("4* "));
+}
+
+#[test]
 fn the_end_of_one_shell_leads_to_the_other_and_the_end_of_a_window_says_all_that_ends() {
     let home = Home::new("split-end");
     let [one, two, three] = three(&home);

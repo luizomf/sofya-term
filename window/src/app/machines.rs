@@ -90,8 +90,12 @@ impl App {
 
     /// The same, for a session that may have a name.
     pub(super) fn begin_there_as(&mut self, like: u32, beginning: Beginning, then: Then) -> Outcome<()> {
-        let begin = |like| Order::Begin(Beginning { like: Some(like), ..beginning });
-        let id = self.list.ask(like, begin)?;
+        self.ask_there(like, |like| Order::Begin(Beginning { like: Some(like), ..beginning }), then)
+    }
+
+    /// Asks the machine of this pane for a pane to go to. What its user types until then is for that one.
+    pub(super) fn ask_there(&mut self, like: u32, order: impl FnOnce(u32) -> Order, then: Then) -> Outcome<()> {
+        let id = self.list.ask(like, order)?;
         self.waiting.insert(id, Wait { machine: machine_of(like), then, caller: None, asked: Some(self.asked()) });
         if let Some(window) = self.windows.iter_mut().find(|window| window.view().pane.number == like) {
             window.expect_window(id);

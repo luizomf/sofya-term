@@ -76,6 +76,22 @@ pub struct Two {
     rest: Map<String, Value>,
 }
 
+/// Where something begins, and how much room it has.
+type Span = (f64, f64);
+
+/// A line between two parts of a window.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Line {
+    /// A pane at each side, which tell it from the others: see `List::share`.
+    pub between: [u32; 2],
+    /// How much of the room is before it.
+    pub share: f64,
+    /// How much of the whole window its two parts have together.
+    pub room: f64,
+    /// Whether it comes after the pane that was asked about.
+    pub is_after: bool,
+}
+
 impl TryFrom<Value> for Shape {
     type Error = String;
 
@@ -136,6 +152,72 @@ impl Shape {
         }
     }
 
+    /// Where each pane is in a window that is 1 wide and 1 high: where it begins from the left and its width, and the
+    /// same from the top with its height.
+    #[must_use]
+    pub fn places(&self) -> Vec<(u32, [Span; 2])> {
+        let mut places = vec![];
+        self.place([(0.0, 1.0), (0.0, 1.0)], &mut places);
+        places
+    }
+
+    fn place(&self, [across, down]: [Span; 2], places: &mut Vec<(u32, [Span; 2])>) {
+        match self {
+            Self::One(number) => places.push((*number, [across, down])),
+            Self::Two(two) => {
+                let cut = |(begins, room): Span| {
+                    let first = room * two.share;
+                    [(begins, first), (begins + first, room - first)]
+                };
+                let parts =
+                    if two.down { cut(down).map(|down| [across, down]) } else { cut(across).map(|it| [it, down]) };
+                for (part, place) in [&two.first, &two.second].into_iter().zip(parts) {
+                    part.place(place, places);
+                }
+            }
+        }
+    }
+
+    /// The panes at this side of one, that have a part of their edge in common with it.
+    #[must_use]
+    pub fn toward(&self, number: u32, side: Side) -> Vec<u32> {
+        // Less than a cell. Lines that look like one may have been cut a little apart.
+        const NEAR: f64 = 0.004;
+        // The way that the side goes comes first.
+        let turn = |[across, down]: [Span; 2]| {
+            if matches!(side, Side::Left | Side::Right) { [across, down] } else { [down, across] }
+        };
+        let places: Vec<_> = self.places().into_iter().map(|(one, place)| (one, turn(place))).collect();
+        let Some((_, [own, edge])) = places.iter().find(|(one, _)| *one == number) else { return vec![] };
+        let is_beside = |[place, other]: &[Span; 2]| {
+            let (before, after) = if matches!(side, Side::Left | Side::Up) { (place, own) } else { (own, place) };
+            let touches = (before.0 + before.1 - after.0).abs() < NEAR;
+            touches && (other.0 + other.1).min(edge.0 + edge.1) - other.0.max(edge.0) > NEAR
+        };
+        places.iter().filter(|(_, place)| is_beside(place)).map(|(one, _)| *one).collect()
+    }
+
+    /// The line that gives this pane more room or less: the one after it if it has one, and else the one before it, in a
+    /// window cut `down` or across. None if its window isn't cut like that around it.
+    #[must_use]
+    pub fn line_of(&self, number: u32, down: bool) -> Option<Line> {
+        self.lines(number, down, 1.0).into_iter().max_by_key(|line| line.is_after)
+    }
+
+    /// All of them, from the outer ones to the closest.
+    fn lines(&self, number: u32, down: bool, room: f64) -> Vec<Line> {
+        let Self::Two(two) = self else { return vec![] };
+        if !self.has(number) {
+            return vec![];
+        }
+        let is_first = two.first.has(number);
+        let (part, share) = if is_first { (&two.first, two.share) } else { (&two.second, 1.0 - two.share) };
+        let is_along = two.down == down;
+        let between = [&two.first, &two.second].map(|part| part.nearest(Side::Left));
+        let own = is_along.then_some(Line { between, share: two.share, room, is_after: is_first });
+        own.into_iter().chain(part.lines(number, down, if is_along { room * share } else { room })).collect()
+    }
+
     /// How this grows out of one of its panes: each of the others, and its place beside one that is there by then.
     fn growth(&self, of: u32) -> Vec<(u32, Spot)> {
         let Self::Two(two) = self else { return vec![] };
@@ -180,6 +262,13 @@ impl Shape {
                 }
             }
         }
+    }
+
+    /// This with one more pane. None if the one that it goes beside isn't here.
+    #[must_use]
+    pub fn with(&self, number: u32, spot: Spot) -> Option<Self> {
+        let mut shape = self.clone();
+        shape.add(number, spot).then_some(shape)
     }
 
     /// Adds a pane. False if the one that it goes beside isn't here.
@@ -540,6 +629,26 @@ mod tests {
         let inner = shape(r#"{"down":0.3,"first":{"across":0.5,"first":1,"second":2},"second":3}"#);
         assert_eq!(inner.spot_of(3), Some(Spot { of: 1, whole: true, side: Side::Down, share: 0.7 }));
         assert_eq!((inner.spot_of(4), Shape::One(1).spot_of(1)), (None, None));
+    }
+
+    #[test]
+    fn a_pane_knows_what_is_around_it() {
+        let text = r#"{"across":0.5,"first":{"down":0.25,"first":1,"second":2},
+            "second":{"down":0.5,"first":3,"second":{"across":0.5,"first":4,"second":5}}}"#;
+        let shape = shape(text);
+        let around = |of| [Side::Left, Side::Right, Side::Up, Side::Down].map(|side| shape.toward(of, side));
+        assert_eq!(around(1), [vec![], vec![3], vec![], vec![2]]);
+        assert_eq!(around(2), [vec![], vec![3, 4], vec![1], vec![]]);
+        assert_eq!(around(4), [vec![2], vec![5], vec![3], vec![]]);
+        assert!(around(9).iter().all(Vec::is_empty));
+
+        let line = |of, down| shape.line_of(of, down).map(|line| (line.between, line.share, line.room, line.is_after));
+        assert_eq!(line(1, false), Some(([1, 3], 0.5, 1.0, true)));
+        assert_eq!(line(1, true), Some(([1, 2], 0.25, 1.0, true)));
+        assert_eq!(line(2, true), Some(([1, 2], 0.25, 1.0, false)), "nothing is below it");
+        assert_eq!(line(4, false), Some(([4, 5], 0.5, 0.5, true)));
+        assert_eq!(line(5, false), Some(([4, 5], 0.5, 0.5, false)), "the closest of two before it");
+        assert_eq!((line(9, false), Shape::One(1).line_of(1, true)), (None, None));
     }
 
     #[test]

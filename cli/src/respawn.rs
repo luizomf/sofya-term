@@ -28,7 +28,7 @@ pub fn respawn_window(list: &List, arguments: &[OsString]) -> Done {
     check_alone("respawn-window", &given)?;
     let (panes, splits) = list.read_windows()?;
     let windows = Windows::of(&panes, &splits);
-    let pane = pane(list, &windows, &given)?;
+    let pane = pane(list, &windows, &given, 't')?;
     check_read(pane)?;
     if let Some(own) = given.word("apart").map_err(Failure::Usage)? {
         setsid().map_err(io::Error::from)?;

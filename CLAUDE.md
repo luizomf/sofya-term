@@ -88,7 +88,8 @@ The app outlives its windows: `app.rs` has them all, and grants the `Wish` that 
 reason to call the user, with no window and no clock.
 
 What a feature does to the window around it goes in `window/<feature>.rs`, and to the app in `app/<feature>.rs`, each in an `impl` of
-its own. `window.rs` and `app.rs` keep what all the features share.
+its own. Shells that come beside others are in `app/splitting.rs`, and those that leave in `app/closing.rs`. What a window is, and how its
+shells share the room, is in `panes/src/splits.rs`, and every change of it in `panes/src/moves.rs`; the commands for it are in `cli/src/split.rs`. `window.rs` and `app.rs` keep what all the features share.
 
 The split is held by the compiler: the server can't draw, and the window can't parse. When
 something seems to need both, it's usually a new message in `wire`.

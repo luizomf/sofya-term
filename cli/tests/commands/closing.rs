@@ -88,7 +88,8 @@ fn a_split_that_is_closed_ends_only_if_nothing_speaks_against_it_and_else_is_a_w
         ("off", |garden, [_, two]| garden.change(two, |pane| pane.ended = Some(999_999))),
         ("busy", |garden, [_, two]| garden.run_in(two, "sleep 100")),
         ("behind", |garden, [_, two]| garden.run_in(two, "sleep 100 &")),
-        ("marked", |garden, [_, two]| garden.run_in(two, r"printf '\033]133;C\007'")),
+        // A newer bash marks by itself that it's done, unless it still waits for something.
+        ("marked", |garden, [_, two]| garden.run_in(two, r"printf '\033]133;C\007'; read -r line")),
         ("asleep", |garden, [_, two]| assert!(garden.home.list.sleep(two).unwrap())),
         // That app was away when the window was split, so it only knows of the other one.
         ("elsewhere", |garden, [one, _]| garden.home.list.note_tabs("b2", &[one].into()).unwrap()),

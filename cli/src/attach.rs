@@ -29,7 +29,7 @@ use rustix::{
     io::Errno,
 };
 use sofya_kernel::{Signal, Signals};
-use sofya_panes::{List, Pane, Shape, Window, Windows, back, readable, without_damaged};
+use sofya_panes::{List, Pane, Shape, Side, Spot, Window, Windows, back, readable, without_damaged};
 use sofya_wire::{
     Act, Activity, Button, Frame, Inbox, Key, Pointer, Reply, Request, SCROLLED, Scroll, Scrolled, Size, Stop, pack,
 };
@@ -39,7 +39,7 @@ use crate::{
     come::receive,
     drive::start,
     in_sight, is_inside,
-    orders::{Beginning, begin},
+    orders::{Beginning, begin, split},
 };
 pub use candle::light;
 use draw::Painter;
@@ -75,6 +75,9 @@ n p l next, before, last
 w s windows, sessions
 L the session before
 < > move the window
+% \" a shell beside, below
+arrows to those
+! take it out of there
 x & sleep, end
 PageUp look back
 d X leave, and close it too";
@@ -112,7 +115,6 @@ fn hint(letter: &str) -> Option<&'static str> {
     Some(match letter {
         "," => "sofya rename-window NAME",
         "$" => "sofya rename-session NAME",
-        "%" | "\"" => "there are no splits here: Control B c opens another window",
         "[" => "Control B PageUp looks back, and so does the wheel",
         _ => return None,
     })
@@ -869,6 +871,17 @@ impl Client<'_> {
         Ok(None)
     }
 
+    /// Opens a shell at this side. This terminal shows one at a time, and an app shows both.
+    fn split(&self, side: Side) -> io::Result<u32> {
+        split(self.list, Spot { of: self.link.pane.number, whole: false, side, share: 0.5 }, None)
+    }
+
+    fn break_off(&mut self) -> io::Result<Option<u32>> {
+        let wrong = self.list.break_off(self.link.pane.number)?.err();
+        self.said = Some(wrong.unwrap_or_else(|| "it's a window of its own now".into()));
+        Ok(None)
+    }
+
     /// The key after Control B. These are the keys of the app, without those that need more than one screen.
     fn command(&mut self, key: &Key) -> Result<Option<End>, Failure> {
         (self.question, self.said, self.stale) = (None, None, true);
@@ -911,6 +924,9 @@ impl Client<'_> {
         let is_awake = |pane: u32| self.list.is_awake(pane);
         let next = match letter {
             "c" => Some(begin(self.list, &Beginning { like: Some(number), beside: true, ..Beginning::default() })?),
+            "%" => Some(self.split(Side::Right)?),
+            "\"" => Some(self.split(Side::Down)?),
+            "!" => self.break_off()?,
             "n" => beside(1),
             "p" => beside(all.len().saturating_sub(1)),
             _ if ["ArrowRight", "ArrowDown"].contains(&key.code.as_str()) => part(1),
@@ -963,12 +979,22 @@ impl Client<'_> {
         if let Some(next) = next {
             self.go_to(next);
         }
-        if key.code.starts_with("Arrow") && parts.len() > 1 {
-            let number = self.link.pane.number;
-            let at = parts.iter().position(|pane| pane.number == number).unwrap_or(0) + 1;
-            self.arrived = Some(format!("[{}, {at} of {}]", self.link.name, parts.len()));
+        if key.code.starts_with("Arrow") || ["%", "\""].contains(&letter) {
+            self.say_which()?;
         }
         Ok(None)
+    }
+
+    /// Says in the corner which pane of its window this is, if it isn't the only one. One may have just begun.
+    fn say_which(&mut self) -> io::Result<()> {
+        let (panes, splits) = self.list.read_windows()?;
+        let windows = Windows::of(&panes, &splits);
+        let parts: Vec<_> = windows.of_pane(self.link.pane.number).map_or_default(|window| window.panes().collect());
+        if let Some(at) = parts.iter().position(|pane| pane.number == self.link.pane.number).filter(|_| parts.len() > 1)
+        {
+            self.arrived = Some(format!("[{}, {} of {}]", self.link.name, at + 1, parts.len()));
+        }
+        Ok(())
     }
 
     /// What the list says of a window: a name, how its agent is, and which of its panes this shows.

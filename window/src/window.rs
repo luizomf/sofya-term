@@ -82,6 +82,7 @@ pub const SIZE: LogicalSize<f64> = LogicalSize::new(960.0, 640.0);
 /// The size of the letters in logical pixels, when the settings have none.
 pub const FONT_SIZE: f32 = 13.0;
 pub const FONT_SIZES: RangeInclusive<f32> = 4.0..=100.0;
+const ALONE: &str = "this shell is alone in its window: Control B % puts another beside it, and Control B \" below it";
 const NO_KEY: &str = "Control B has nothing on that key: sofya list-keys says what there is";
 const MARGIN: f32 = 8.0;
 /// How far a new window is from the last one, in logical pixels.
@@ -1118,13 +1119,6 @@ impl TerminalWindow {
                     self.remark(NO_KEY.into());
                     return None;
                 }
-                Step::Split => {
-                    let key = if keys::MAC { "Command N" } else { "Control Shift N" };
-                    self.remark(format!(
-                        "No splits yet: {key} opens another window of the app, to put beside this one"
-                    ));
-                    return None;
-                }
                 // The other commands are for the pane in front, and the user might mean the one that the panel shows.
                 Step::Do(command) if in_panel && command != Command::Panel => return None,
                 Step::Do(command) => return self.command(command),
@@ -1143,8 +1137,9 @@ impl TerminalWindow {
         }
         // Shortcuts that type something are for a shell.
         let shortcut = shortcut.filter(|one| !(self.is_in_bar() && matches!(one, Shortcut::Type(_))));
-        // And this key is the program's while there's nothing to give room to.
-        let shortcut = shortcut.filter(|one| *one != Shortcut::Zoom || self.tab().group().is_split());
+        // And these keys are the program's while a shell is alone.
+        let shortcut =
+            shortcut.filter(|one| !matches!(one, Shortcut::Zoom | Shortcut::Go(_)) || self.tab().group().is_split());
         if let Some(shortcut) = shortcut {
             // A key held a little too long would send the same file again and again.
             let is_again = event.repeat && shortcut == Shortcut::Paste && self.view().host().is_some();
@@ -1211,7 +1206,11 @@ impl TerminalWindow {
             Command::NameWindow => self.begin_naming(false),
             Command::NameSession => self.begin_naming(true),
             Command::Panel => self.toggle_panel(),
-            Command::Toward(_) | Command::Zoom if !self.tab().group().is_split() => self.remark(NO_KEY.into()),
+            Command::Split(side) => return Some(Wish::Split(side)),
+            Command::BreakOff | Command::Toward(_) | Command::Zoom if !self.tab().group().is_split() => {
+                self.remark(ALONE.into());
+            }
+            Command::BreakOff => return Some(Wish::BreakOff),
             Command::Toward(side) => self.move_toward(side),
             Command::Zoom => self.zoom(),
         }
@@ -1274,6 +1273,8 @@ impl TerminalWindow {
                 self.chrome.toggle_row();
                 self.fit();
             }
+            Shortcut::Split(side) => return Some(Wish::Split(side)),
+            Shortcut::Go(side) => self.move_toward(side),
             Shortcut::Zoom => self.zoom(),
             Shortcut::Panel => self.toggle_panel(),
             Shortcut::Pin => self.toggle_pin(),

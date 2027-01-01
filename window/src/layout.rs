@@ -43,14 +43,6 @@ pub struct Given<'a> {
     pub has_strip: bool,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Side {
-    Left,
-    Right,
-    Up,
-    Down,
-}
-
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Layout {
     /// The size of a cell of all of them.
@@ -128,31 +120,10 @@ impl Layout {
         self.places().find(is_in).map(|place| place.pane)
     }
 
-    /// The panes at this side of the one in front: of those that have a part of their edge in common with it, the
-    /// nearest.
-    pub fn toward(&self, side: Side) -> Vec<u32> {
-        let Some(own) = self.front.block else { return vec![] };
-        let (axis, is_after) = match side {
-            Side::Left => (0, false),
-            Side::Right => (0, true),
-            Side::Up => (1, false),
-            Side::Down => (1, true),
-        };
-        let other = 1 - axis;
-        let far = |block: [i32; 4]| {
-            let [first, second] = if is_after { [own, block] } else { [block, own] };
-            second[axis] - (first[axis] + first[2 + axis])
-        };
-        let beside = self.beside.iter().filter_map(|place| Some((place.pane, place.block?)));
-        let beside: Vec<_> = beside
-            .filter(|(_, block)| {
-                let shares = block[other] < own[other] + own[2 + other] && own[other] < block[other] + block[2 + other];
-                shares && far(*block) >= 0
-            })
-            .map(|(pane, block)| (pane, far(block)))
-            .collect();
-        let least = beside.iter().map(|(_, far)| *far).min();
-        beside.into_iter().filter(|(_, far)| Some(*far) == least).map(|(pane, _)| pane).collect()
+    /// Whether these panes have the least that a terminal can be used with.
+    pub fn has_room(&self, panes: [u32; 2]) -> bool {
+        let mut places = self.places().filter(|place| panes.contains(&place.pane));
+        places.all(|Place { grid, .. }| i32::from(grid.cols) >= LEAST[0] && i32::from(grid.rows) >= LEAST[1])
     }
 
     /// The area that a box over a terminal is centered in, without a row of panes on its last line.
@@ -523,16 +494,20 @@ mod tests {
     }
 
     #[test]
-    fn a_side_leads_to_what_is_beside_it_and_the_mouse_to_what_is_under_it() {
+    fn a_window_can_be_too_small_for_all_that_shows() {
+        let three = three([0.5, 0.5]);
+        let has_room = |size, panes| {
+            Layout::new(&Given { size, shape: &three, is_split: true, ..given(13.0, 2.0) }).has_room(panes)
+        };
+        assert!(has_room(SIZE, [1, 2]) && has_room(SIZE, [2, 3]));
+        assert!(!has_room([300, SIZE[1]], [1, 2]) && !has_room([SIZE[0], 330], [2, 3]));
+        assert!(has_room([SIZE[0], 330], [1, 1]), "the first one has all the height");
+    }
+
+    #[test]
+    fn the_mouse_is_over_what_is_under_it() {
         let shape = three([0.5, 0.5]);
         let of = |front| Layout::new(&Given { shape: &shape, front, is_split: true, aside: 0, ..given(13.0, 2.0) });
-        let toward = |front, side| of(front).toward(side);
-        assert_eq!(toward(1, Side::Right), [2, 3], "both are beside it");
-        assert_eq!((toward(2, Side::Left), toward(3, Side::Left)), (vec![1], vec![1]));
-        assert_eq!((toward(2, Side::Down), toward(3, Side::Up)), (vec![3], vec![2]));
-        for (front, side) in [(1, Side::Left), (1, Side::Up), (1, Side::Down), (2, Side::Up), (3, Side::Right)] {
-            assert!(toward(front, side).is_empty(), "{front} {side:?}");
-        }
         let layout = of(1);
         for place in layout.places() {
             let [left, top, width, height] = place.block.unwrap().map(f64::from);

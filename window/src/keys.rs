@@ -1,5 +1,6 @@
 //! Turns a key into a shortcut of the window, or into a request for the server.
 
+use sofya_panes::Side as Toward;
 use sofya_wire::{Action, Key, Request, Scroll, Seek};
 use winit::{
     event::{ElementState, KeyEvent, Modifiers},
@@ -45,7 +46,11 @@ pub enum Shortcut {
     Minimize,
     Open,
     OpenTab,
-    /// Gives all the room to one of the splits, or back to the others.
+    /// Opens another shell at this side.
+    Split(Toward),
+    /// Goes to the shell at this side.
+    Go(Toward),
+    /// Gives all the room to one of several shells, or back to the others.
     Zoom,
     /// Counted from 0. One that doesn't exist means the last.
     Tab(usize),
@@ -90,6 +95,7 @@ const fn may_repeat(shortcut: Shortcut) -> bool {
             | Shortcut::Pin
             | Shortcut::NextCall
             | Shortcut::CopyOutput
+            | Shortcut::Split(_)
             | Shortcut::Zoom
     )
 }
@@ -108,7 +114,12 @@ fn find_shortcut(key: &Logical, modifiers: ModifiersState) -> Option<Shortcut> {
         Logical::Character("f") if command && modifiers.control_key() => Shortcut::FullScreen,
         Logical::Named(NamedKey::Space) if command && modifiers.control_key() => Shortcut::Emoji,
         Logical::Character("=" | "+") if command => Shortcut::Bigger,
-        Logical::Character("d") if command && modifiers.shift_key() => Shortcut::Bar,
+        Logical::Character("d") if modifiers == ModifiersState::SUPER => Shortcut::Split(Toward::Right),
+        Logical::Character("d") if modifiers == ModifiersState::SUPER | ModifiersState::SHIFT => {
+            Shortcut::Split(Toward::Down)
+        }
+        // T as in toolbar, which other apps hide with it.
+        Logical::Character("t") if modifiers == ModifiersState::SUPER | ModifiersState::ALT => Shortcut::Bar,
         Logical::Character("b") if command && modifiers.shift_key() => Shortcut::Row,
         Logical::Character("t") if command && modifiers.shift_key() => Shortcut::Reopen,
         // S as in sidebar.
@@ -128,6 +139,9 @@ fn find_shortcut(key: &Logical, modifiers: ModifiersState) -> Option<Shortcut> {
         Logical::Named(NamedKey::Tab) if modifiers == ModifiersState::CONTROL => Shortcut::NextTab,
         Logical::Named(NamedKey::Tab) if modifiers == ModifiersState::CONTROL | ModifiersState::SHIFT => {
             Shortcut::PreviousTab
+        }
+        Logical::Named(arrow) if modifiers == ModifiersState::SUPER | ModifiersState::ALT => {
+            Shortcut::Go(toward(arrow)?)
         }
         _ if more || command == option => return None,
         Logical::Named(NamedKey::ArrowLeft) => Shortcut::Type(if command { "\x01" } else { "\x1bb" }),
@@ -165,6 +179,17 @@ fn find_shortcut(key: &Logical, modifiers: ModifiersState) -> Option<Shortcut> {
     })
 }
 
+/// The side of an arrow.
+pub const fn toward(key: NamedKey) -> Option<Toward> {
+    Some(match key {
+        NamedKey::ArrowLeft => Toward::Left,
+        NamedKey::ArrowRight => Toward::Right,
+        NamedKey::ArrowUp => Toward::Up,
+        NamedKey::ArrowDown => Toward::Down,
+        _ => return None,
+    })
+}
+
 /// The modifiers that would be down on a Mac.
 pub fn as_on_a_mac(modifiers: ModifiersState) -> ModifiersState {
     if MAC { modifiers } else { with_command(modifiers) }
@@ -195,6 +220,9 @@ fn find_elsewhere(key: &Logical, modifiers: ModifiersState) -> Option<Shortcut> 
         (Logical::Named(NamedKey::Tab), CONTROL) | (Logical::Named(NamedKey::ArrowRight), BOTH) => Shortcut::NextTab,
         (Logical::Named(NamedKey::Tab | NamedKey::ArrowLeft), BOTH) => Shortcut::PreviousTab,
         (Logical::Named(NamedKey::F11), NONE) | (Logical::Named(NamedKey::Enter), CONTROL) => Shortcut::FullScreen,
+        // Control, Shift and Alt with its letter bring back a tab.
+        (Logical::Named(NamedKey::F11), BOTH) => Shortcut::Bar,
+        (Logical::Named(arrow), modifiers) if modifiers == CONTROL | ALT => Shortcut::Go(toward(arrow)?),
         (Logical::Named(NamedKey::Insert), CONTROL) => Shortcut::Copy,
         (Logical::Named(NamedKey::Insert), SHIFT) => Shortcut::Paste,
         (Logical::Named(NamedKey::PageUp), SHIFT) => Shortcut::Scroll(Scroll::PageUp),
@@ -409,8 +437,10 @@ mod tests {
         assert_eq!(find("c", ModifiersState::ALT), None);
         assert_eq!(find("=", command | ModifiersState::SHIFT), Some(Shortcut::Bigger), "typed as a +");
         assert_eq!(find("f", command | ModifiersState::CONTROL), Some(Shortcut::FullScreen));
-        assert_eq!(find("d", command | ModifiersState::SHIFT), Some(Shortcut::Bar));
-        assert_eq!(find("d", command), None);
+        assert_eq!(find("t", command | ModifiersState::ALT), Some(Shortcut::Bar));
+        assert_eq!(find("d", command | ModifiersState::SHIFT), Some(Shortcut::Split(Toward::Down)));
+        assert_eq!(find("d", command), Some(Shortcut::Split(Toward::Right)));
+        assert_eq!(find("d", ModifiersState::CONTROL), None, "which ends a shell");
         assert_eq!(find(",", command | ModifiersState::SHIFT), Some(Shortcut::Reload));
         let space = |modifiers| find_shortcut(&Logical::Named(NamedKey::Space), modifiers);
         assert_eq!(space(command | ModifiersState::CONTROL), Some(Shortcut::Emoji));
@@ -419,6 +449,7 @@ mod tests {
         assert_eq!(find("t", command), Some(Shortcut::OpenTab));
         let left = |modifiers| find_shortcut(&Logical::Named(NamedKey::ArrowLeft), modifiers);
         assert_eq!(left(ModifiersState::ALT), Some(Shortcut::Type("\x1bb")), "a word back");
+        assert_eq!(left(command | ModifiersState::ALT), Some(Shortcut::Go(Toward::Left)));
         assert_eq!(left(command), Some(Shortcut::Type("\x01")), "to the start of the line");
         assert_eq!(left(ModifiersState::empty()), None);
         assert_eq!((find("a", command), find("k", command)), (Some(Shortcut::SelectAll), Some(Shortcut::Clear)));
@@ -460,7 +491,7 @@ mod tests {
         for (key, shortcut) in [
             ("w", Shortcut::End),
             ("t", Shortcut::Reopen),
-            ("d", Shortcut::Bar),
+            ("d", Shortcut::Split(Toward::Down)),
             ("c", Shortcut::CopyOutput),
             ("h", Shortcut::PreviousTab),
         ] {
@@ -474,6 +505,8 @@ mod tests {
             }
         }
         let named = |key, modifiers| find_elsewhere(&Logical::Named(key), modifiers);
+        assert_eq!(named(NamedKey::ArrowUp, CONTROL | ALT), Some(Shortcut::Go(Toward::Up)));
+        assert_eq!(named(NamedKey::F11, BOTH), Some(Shortcut::Bar));
         assert_eq!(named(NamedKey::PageUp, SHIFT), Some(Shortcut::Scroll(Scroll::PageUp)));
         for key in [NamedKey::ArrowLeft, NamedKey::Home, NamedKey::PageUp, NamedKey::Enter, NamedKey::Tab] {
             assert_eq!((named(key, ModifiersState::empty()), named(key, ALT)), (None, None), "{key:?}");

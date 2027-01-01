@@ -31,7 +31,9 @@ Claude Code, which Sofya does look at, so that a command never types over your d
 **Messages between the two programs never change.** A new one goes after the others, and both sides take the newest version that both
 know. The price is code that stays for old servers.
 
-**No splits yet.** A tab shows one window. For two side by side there's a second app window, and the tiling of your desktop.
+**Splits are only a shape.** Each shell has a server of its own, and none knows that it shows beside another. One file says which ones show
+together and how they share the room. So a build that doesn't know it still shows each shell, as a window. The price: what is done to a window, such as
+to end it, is done to each of its shells, and can stop halfway.
 
 ## The crates
 
@@ -54,13 +56,14 @@ The compiler keeps them apart: the server can't draw and the window can't parse.
 
 ## The list of windows
 
-In the code a **pane** is a shell with its server, which people call a window: `%17`, a number that is never used again. A
-**session** is only a name that panes share. Everything is in `~/.local/state/sofya`, which only its user can enter:
+In the code a **pane** is a shell with its server: `%17`, a number that is never used again. A **window** is one pane, or several that show
+together, and a **session** is only a name that panes share. Everything is in `~/.local/state/sofya`, which only its user can enter:
 
 | | |
 | --- | --- |
 | `panes/17.json` | what's known of a pane: session, name, order, folder, command. It's in the list while this file exists |
 | `panes/17.sock`, `.lock`, `.log` | its server's: the socket, a lock that keeps a second one from starting, and what went wrong |
+| `panes/splits` | which panes show together, and how they share the room. It isn't there when each one is alone |
 | `panes/renaming` | a session that is getting another name, until all its panes have it |
 | `list.lock` | held by the program that changes the list, one at a time |
 | `next` | the number for the next pane |

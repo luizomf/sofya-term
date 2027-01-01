@@ -279,7 +279,7 @@ fn a_command_ends_there_as_it_would_here() {
     let pane = far.run("bash", &["new", "-dP", "-s", "codes-late", "-F", "#{pane_id}", "sleep 60"]).unwrap();
     assert_eq!(code(&["wait-window", "-t", &pane, "--timeout", "0.2"]).0, 124);
     // These are refused here, without an ssh.
-    for line in [&["split-window"][..], &["lss"], &["-e", "ls"], &["--host", "bash", "ls"]] {
+    for line in [&["swap-pane"][..], &["lss"], &["-e", "ls"], &["--host", "bash", "ls"]] {
         let (code, why) = far.run("nowhere", line).unwrap_err();
         assert!(code == 2 && !why.is_empty(), "{line:?}: {code} {why}");
     }

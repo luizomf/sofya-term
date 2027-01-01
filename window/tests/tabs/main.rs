@@ -34,6 +34,7 @@ mod respawn;
 mod said;
 mod sizes;
 mod split;
+mod splitting;
 mod trust;
 mod unread;
 mod waits;
@@ -1509,7 +1510,7 @@ fn a_window_opens_with_the_title_bar_that_its_user_asked_for_in_the_last_one() {
     let mut app = App::open_with("bar", |folder| fs::write(folder.join("stays"), "").unwrap());
     app.until_the_shell_answers();
     let lines = app.size()[0];
-    app.press("2 d", "shift+command");
+    app.press("17 t", "option+command");
     let end = Instant::now() + PATIENCE;
     let fewer = loop {
         let now = app.size()[0];
@@ -1528,7 +1529,7 @@ fn a_window_opens_with_the_title_bar_that_its_user_asked_for_in_the_last_one() {
         app.until_the_shell_answers();
         app.until_lines(what, fewer);
     }
-    app.press("2 d", "shift+command");
+    app.press("17 t", "option+command");
     app.until_lines("it goes", lines);
     app.open_again();
     app.until_the_shell_answers();

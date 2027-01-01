@@ -109,22 +109,88 @@ also lsw
 Without -F it prints where it is, its id, how it is, the program, the folder,
 and its name if it has one: notes:2 %17 awake vim ~/notes (draft)
 
-To see whether each one works, is done or asks something:
-
-  $ sofya list-windows -a -F '#{pane_id} #{pane_status}, #{window_name}'
-  %17 working, tests
+A window of several shells is one line, with how many it has. To see whether
+each one works, is done or asks something, there is list-panes.
 
 <formats>
 ---
 sofya list-panes [-as] [-t WINDOW] [-F FORMAT]
 also lsp
 
-  -t WINDOW             which window; it has one pane
+  -t WINDOW             which window; without it, the one where you type this
   -s                    those of its whole session
   -a                    those of all the sessions
   -F FORMAT             what to print of each
 
+To see whether each one works, is done or asks something:
+
+  $ sofya list-panes -a -F '#{pane_id} #{pane_status}, #{window_name}'
+  %17 working, tests
+
 <formats>
+---
+sofya split-window [OPTIONS] [COMMAND...]
+also splitw
+
+  -h                    at its right, and not below it
+  -v                    below it, as without any of these
+  -b                    at its left, or above it
+  -f                    beside all the shells of the window, and not only one
+  -l SIZE               the columns or the rows of the new one, or as in 30%;
+                        without it, a half
+  -t WINDOW             which shell it goes beside; without it, the one where
+                        you type this. Of a window with several, the last used
+  -d                    open it without going there
+  -P                    print which one it is, as notes:2.2
+  -F FORMAT             what -P prints, such as '#{pane_id}' for its %17
+  -c FOLDER             where it begins; without it, this folder
+  -e NAME=VALUE         a variable for it. It may come more than once
+  COMMAND               what to run there instead of your shell. A single word
+                        goes to your shell as it is: 'make && ls'
+
+The keyboard goes there only if a person types this. To work in one beside you:
+
+  $ sofya split-window -hdP -F '#{pane_id}'
+  %18
+  $ sofya type -t %18 --enter 'just test'
+  ended 0
+
+<begins>
+---
+sofya join-pane [OPTIONS]
+also joinp, move-pane, movep
+
+  -s WINDOW             which shell; without it, the one where you type this
+  -t WINDOW             beside which one, of the same session
+  -h -v -b -f -l SIZE   at which side and how large, as in split-window
+  -d                    without going there
+---
+sofya break-pane [OPTIONS]
+also breakp
+
+  -s WINDOW             which shell; without it, the one where you type this
+  -n NAME               a name for its window, which comes last in the session
+  -d                    without going there
+  -P                    print which one it is, as notes:4
+  -F FORMAT             what -P prints, such as '#{window_index}'
+---
+sofya resize-pane [-t WINDOW] [OPTIONS] [NUMBER]
+also resizep
+
+  -t WINDOW             which shell; without it, the one where you type this
+  -L -R -U -D           move the line beside it left, right, up or down, by this
+                        NUMBER of columns or rows, or by one
+  -x SIZE               make it this many columns wide, or as in 30%
+  -y SIZE               make it this many rows high
+---
+sofya select-pane [-t WINDOW] [-L | -R | -U | -D]
+also selectp
+
+  -t WINDOW             which shell; without it, the one where you type this
+  -L -R -U -D           not that one, but the next at its left, at its right,
+                        above it or below it
+
+It's for a person: an agent that types it moves nobody.
 ---
 sofya new-window [OPTIONS] [COMMAND...]
 also neww
@@ -201,7 +267,8 @@ also killw, kill-pane, killp
 
   -t WINDOW             which one
 
-What runs there ends, and it doesn't ask first.
+What runs there ends, and it doesn't ask first. Of a window with several shells
+it ends one, by its %17 or as notes:2.1, and the others stay.
 ---
 sofya list-sessions [-F FORMAT]
 also ls

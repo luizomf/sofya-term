@@ -39,8 +39,9 @@ stays, to be read.
 A program in a window here that has no terminal to type in shows the new one to
 nobody, even without -d. Few variables go with it: -e adds one.";
 
-pub fn asks(argument: &OsStr) -> bool {
-    argument == "--help" || argument == "-h"
+/// Whether this asks for the page of a command. Where tmux has a `-h` of its own, it isn't that.
+pub fn asks(command: &str, argument: &OsStr) -> bool {
+    argument == "--help" || argument == "-h" && !["split-window", "join-pane", "move-pane"].contains(&command)
 }
 
 pub fn about(command: &str) -> String {
