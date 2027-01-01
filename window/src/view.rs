@@ -522,6 +522,12 @@ impl View {
         self.taken || self.grid.is_none() && self.status.as_ref().is_some_and(|status| status.shown)
     }
 
+    /// Whether it runs and shows nowhere, though it has a place here: somebody else woke it after this asked to show it.
+    pub fn is_left_out(&self) -> bool {
+        let is_troubled = self.cut.is_some() || self.trouble.is_some() || self.is_unreached || self.is_owed();
+        self.grid.is_none() && self.is_awake() && !self.is_elsewhere() && !is_troubled
+    }
+
     pub fn note(&mut self, status: Status) {
         if self.grid.is_none() {
             (self.printed, self.rang) = (status.printed, self.rang || status.rang);

@@ -489,3 +489,19 @@ fn a_shell_that_ends_on_its_way_to_another_tab_leaves_all_as_it_is() {
     until_drawn(&app.list, "nothing else moved", &["2", "1", "4"]);
     app.until_awake("and these run", &[1, 2, 4]);
 }
+
+/// A command puts the shell in the list first, and only then starts it. An app that looks between the two finds it asleep.
+#[test]
+fn a_shell_beside_that_somebody_else_wakes_shows_at_once() {
+    let mut app = App::with_two("wakes-beside");
+    let [_, half] = app.size();
+    app.split(2, Side::Right);
+    until("it has a place", || app.size()[1] < half, String::new);
+    thread::sleep(Duration::from_millis(300)); // the app knows that it sleeps, and shows nothing else
+    app.run(&["type", "-t", "%4", "--enter", "--no-wait", "true"]);
+    app.until_awake("a command wakes it", &[1, 2, 3, 4]);
+    let shows = |pane| app.list.status(pane).unwrap().is_some_and(|status| status.shown);
+    until("it shows", || shows(4), String::new);
+    assert!(shows(2) && shows(3));
+    assert_eq!(app.shown(), Some(2), "and the keyboard stays");
+}
