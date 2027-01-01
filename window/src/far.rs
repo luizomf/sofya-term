@@ -955,6 +955,9 @@ impl Machine {
     /// Keeps a pane that is valid, together with what isn't saved.
     fn store(&mut self, mut window: Window) {
         window.pane.name = readable(&window.pane.name);
+        // What this build doesn't know of a pane is of no use here, and the machine chose it: nested deep enough, it
+        // would be read from its line and not from the file, and the next app would know no machine at all.
+        window.pane.rest.clear();
         let (reports, doing, past) = (window.reports.take(), window.doing.take(), window.past.take());
         // A question of a number above its own would be of a window of another machine.
         let mut asked = mem::take(&mut window.asked);
@@ -1488,5 +1491,33 @@ mod tests {
                 });
             }
         });
+    }
+
+    /// What one machine says must not cost the tabs of the others at the next start.
+    #[test]
+    fn what_a_machine_says_is_read_again_at_the_next_start_with_all_the_others() {
+        let folder = Folder::new();
+        let list = List::at(&folder).unwrap();
+        let far = Far::new(&list, |_| ()).unwrap();
+        let mut honest = Machine { slot: 1, id: "honest".into(), way: way("honest"), ..Machine::default() };
+        honest.hear(&news(&[window(1, 0, "/")], &[]), true);
+        far.machines().push(honest);
+        // The deepest value that a line of news may have, in a field that this build doesn't know.
+        let deep = |depth: usize| {
+            let later = format!(r#""session":"a","later":{}1{}"#, "[".repeat(depth), "]".repeat(depth));
+            window(2, 0, "/").replace(r#""session":"a""#, &later)
+        };
+        let line = |depth| format!(r#"{{"machine":"c","windows":[{}],"gone":[]}}"#, deep(depth));
+        let depth = (1..200).rev().find(|depth| serde_json::from_str::<News>(&line(*depth)).is_ok()).unwrap();
+        let heard: News = serde_json::from_str(&line(depth)).unwrap();
+        let mut other = Machine { slot: 2, id: "other".into(), way: way("other"), ..Machine::default() };
+        other.hear(&heard, true);
+        assert!(other.windows.contains_key(&2), "it's taken, {depth} deep");
+        far.machines().push(other);
+        far.save(true);
+        let next = Far::new(&list, |_| ()).unwrap();
+        let known: Vec<_> = next.machines().iter().map(|machine| machine.id.clone()).collect();
+        assert!(known.contains(&"honest".to_owned()), "{depth} deep, and the next app knows {known:?}");
+        assert!(next.went(&way("honest")), "and a tab went there before");
     }
 }
