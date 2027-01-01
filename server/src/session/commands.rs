@@ -19,7 +19,7 @@ use sofya_panes::{
     SHELLS,
     agents::{Agent, Input},
 };
-use sofya_wire::{COMING, Capture, Details, Doing, How, Key, Part, Past, Reply, Step, Stop, Typing, Until};
+use sofya_wire::{COMING, Capture, Details, Doing, How, Key, Part, Past, QUIET, Reply, Step, Stop, Typing, Until};
 
 use super::{Effects, Giver, Line, Session, Told};
 use crate::{
@@ -52,6 +52,9 @@ const SHOWING: Duration = Duration::from_millis(150);
 const LOOK: Duration = Duration::from_millis(4);
 /// Between two searches for a text in what was printed, and between two `Details`.
 const PACE: Duration = Duration::from_millis(100);
+/// After this long without output, a program that says nothing of how it is counts as quiet. While they work, agents draw
+/// something at least once a second, also if the model or a tool is silent.
+const STILL: Duration = Duration::from_secs(5);
 /// How long after the last key a program may take to show it. Somebody who stops to think with nothing written has the
 /// same time.
 const SETTLED: Duration = Duration::from_secs(1);
@@ -78,6 +81,9 @@ const ASKS: &str = "the program there asks something, and an Enter would answer:
 
 const BUSY: &str = "a command still runs there, and would get this: wait-window waits for it, and --text is for one that reads \
                     what you type, as Python does";
+const READS: &str = "the program there reads what you type and doesn't say when it's done. If this is for it, type it with \
+                     --enter --no-wait: wait-window then ends with quiet once it prints nothing for a while. Or use --text \
+                     with something that it will print";
 const OPEN: &str = "the shell there waits for the rest of a line, as after a quote that nothing closes: send-keys C-c \
                     lets go of it, and type --anyway goes on with it";
 const NOTHING_RAN: &str = "the shell doesn't say that it ran anything for that: capture-pane shows what became of it, \
@@ -93,6 +99,14 @@ const LEFT: &str = "the agent that was there has left, and a shell would run thi
 /// At the beginning of a line, this has zsh take each `!` of it as it is, and disappears by itself (`zshexpn`, History
 /// Expansion).
 const UNCHANGED: &str = "!\"";
+
+/// What a program that draws what's typed by itself showed when it got its last Enter.
+#[derive(Debug)]
+pub(super) struct Drawn {
+    before: words::Before,
+    /// The first turn that such a program got. Whoever waits for one before that waits for a command of the shell.
+    since: u64,
+}
 
 enum Progress {
     Done(Reply),
@@ -259,6 +273,13 @@ impl Session<'_> {
         match given {
             Given::Enter { has_text, by_hand } => {
                 self.hands.enter(by_hand, &self.turn, now);
+                // With what was typed already there, which the program showed before the Enter was sent
+                self.drawn = if self.turn.edits() || self.gives_lines() {
+                    None
+                } else {
+                    let since = self.drawn.as_ref().map_or(self.turn.number + 1, |drawn| drawn.since);
+                    Some(Drawn { before: words::Before::new(&self.terminal)?, since })
+                };
                 self.given = words::mark(&self.terminal)?;
                 self.turn.enter(has_text, now);
             }
@@ -432,7 +453,7 @@ impl Session<'_> {
         let mut next = self.turn.next_look(now);
         for index in 0..self.clients.len() {
             let Some(client) = self.clients.get_mut(index) else { break };
-            let id = client.id;
+            let (id, quiets) = (client.id, client.speaks(QUIET));
             let Some(errand) = client.errand.take() else { continue };
             let progress = match errand {
                 Errand::Type(typing, reader, since) => self.try_to_type(typing, reader, since, id, now)?,
@@ -442,7 +463,7 @@ impl Session<'_> {
                 Errand::Typing(_) => Progress::Going(errand, None),
                 Errand::Wait(until, next) => {
                     let asked = *client.asked.get_or_insert(self.turn.number);
-                    let progress = self.look_for(until, next, asked, now)?;
+                    let progress = self.look_for(until, next, asked, quiets, now)?;
                     if let Some(client) = self.clients.get_mut(index).filter(|_| matches!(progress, Progress::Done(_)))
                     {
                         client.asked = None;
@@ -502,6 +523,7 @@ impl Session<'_> {
             () if !typing.anyway && self.turn.is_open() => Some(OPEN.to_owned()),
             () if !typing.anyway && self.turn.is_over() => Some(OVER.into()),
             () if !typing.anyway && self.turn.is_blocked() => Some(ASKS.into()),
+            () if typing.awaited && self.reads_untold()? => Some(READS.into()),
             () if typing.awaited && self.turn.is_running() => Some(BUSY.into()),
             () if typing.awaited && !self.turn.will_tell() => Some(self.why_silent(SILENT).to_owned()),
             () => None,
@@ -542,6 +564,25 @@ impl Session<'_> {
         self.outgoing.told_by = None;
         typed?;
         Ok(Progress::Going(Errand::Typing(reader), None))
+    }
+
+    /// Whether a program in front waits for what's typed, and won't say when it's done with it. Shells, Python and others
+    /// ask for pastes to be marked only while they wait for a line, and so does a shell at the other end of an ssh. An
+    /// agent asks for that all the time, and so do tmux and editors.
+    fn reads_untold(&self) -> Outcome<bool> {
+        let is_program = self.who_reports().is_some() && !self.turn.is_over();
+        Ok(is_program && !self.turn.will_tell() && !self.gives_lines() && self.terminal.mode(Mode::BRACKETED_PASTE)?)
+    }
+
+    /// How long until it's fair to say that the program which got the last Enter is quiet, if nothing new comes. None if
+    /// there's no such program, or what the wait is for went to a shell.
+    fn until_quiet(&self, asked: u64, now: Instant) -> Outcome<Option<Duration>> {
+        if self.drawn.as_ref().is_none_or(|drawn| asked < drawn.since) || !self.reads_untold()? {
+            return Ok(None);
+        }
+        let has_moved = self.printed > self.turn.entered;
+        let still = if has_moved { now.saturating_duration_since(self.printed) } else { Duration::ZERO };
+        Ok(Some(STILL.saturating_sub(still)))
     }
 
     fn type_all(&mut self, steps: Vec<Step>, mut expands: bool, who: Giver) -> Outcome<()> {
@@ -684,7 +725,8 @@ impl Session<'_> {
     }
 
     /// `next` is when to look for the text again: a long output isn't searched once for each of its lines.
-    fn look_for(&self, until: Until, next: Instant, asked: u64, now: Instant) -> Outcome<Progress> {
+    /// `quiets` tells whether the client knows `How::Quiet`.
+    fn look_for(&self, until: Until, next: Instant, asked: u64, quiets: bool, now: Instant) -> Outcome<Progress> {
         let (turn, mixed) = (self.turn.number, self.turn.number != asked);
         let done = |how| Ok(Progress::Done(Reply::Waited { turn, how, mixed }));
         let verdict = self.turn.verdict(self.printed, now);
@@ -694,7 +736,12 @@ impl Session<'_> {
         match until {
             Until::Text(ref text) => {
                 let is_due = next <= now || matches!(verdict, Verdict::Stopped(_));
-                if is_due && words::has(&self.terminal, text, self.given.as_ref())? {
+                let drawn = self.drawn.as_ref().filter(|_| is_due);
+                let has = match drawn.map(|drawn| drawn.before.has_more(&self.terminal, text)).transpose()?.flatten() {
+                    Some(has) => has,
+                    None => is_due && words::has(&self.terminal, text, self.given.as_ref())?,
+                };
+                if has {
                     return done(How::Appeared);
                 }
                 let next = if is_due { now + PACE } else { next };
@@ -706,14 +753,18 @@ impl Session<'_> {
                 };
                 Ok(Progress::Going(Errand::Wait(until, next), look.into_iter().chain(left).min()))
             }
-            Until::Stop => match verdict {
-                Verdict::Stopped(_) if !mixed && self.turn.ran_nothing() => {
+            Until::Stop => match (verdict, if quiets { self.until_quiet(asked, now)? } else { None }) {
+                (Verdict::Later(_) | Verdict::Untold, Some(Duration::ZERO)) => done(How::Quiet),
+                (Verdict::Stopped(_), _) if !mixed && self.turn.ran_nothing() => {
                     Ok(Progress::Done(Reply::Failed(NOTHING_RAN.into())))
                 }
-                Verdict::Stopped(stop) => done(How::Stopped(stop)),
-                Verdict::Later(left) => Ok(Progress::Going(Errand::Wait(until, next), left)),
-                Verdict::Open => Ok(Progress::Going(Errand::Wait(until, next), None)),
-                Verdict::Untold => {
+                (Verdict::Stopped(stop), _) => done(How::Stopped(stop)),
+                (Verdict::Later(left), quiet) => {
+                    Ok(Progress::Going(Errand::Wait(until, next), left.into_iter().chain(quiet).min()))
+                }
+                (Verdict::Open, _) => Ok(Progress::Going(Errand::Wait(until, next), None)),
+                (Verdict::Untold, quiet @ Some(_)) => Ok(Progress::Going(Errand::Wait(until, next), quiet)),
+                (Verdict::Untold, None) => {
                     let why = if self.turn.reports().is_empty() { self.why_silent(SILENT) } else { UNHEARD };
                     Ok(Progress::Done(Reply::Failed(why.into())))
                 }

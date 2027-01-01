@@ -19,7 +19,11 @@ How a wait ends, as it prints it
                         do: look, and answer with send-keys. One that only
                         reads, such as read, less or an editor, is a command
                         that still runs
-  found                 the WORDS of --text came";
+  found                 the WORDS of --text came
+  quiet                 only from wait-window, after a type --enter --no-wait to
+                        a program that never says how it is: it has printed
+                        nothing for 5 seconds. It may be done, ask something
+                        or hang: look. This exits with 1";
 
 const FORMATS: &str = "\
 A FORMAT has these names of tmux, as in '#{pane_id} #{pane_title}':
@@ -125,6 +129,7 @@ mod tests {
                 "error WHY",
                 "blocked WHY",
                 crate::drive::FOUND,
+                crate::drive::QUIET,
                 "0",
                 "1",
                 "2",

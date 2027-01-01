@@ -28,6 +28,7 @@ use crate::{
 /// so it only makes this shorter: whoever left that line may be asleep.
 const PATIENCE: Duration = Duration::from_secs(10);
 pub const FOUND: &str = "found";
+pub const QUIET: &str = "quiet";
 /// The long options of `type`. `--host` adds `bytes`, the size of the input, so that the other side knows whether all
 /// of it came.
 const WORDS: [&str; 9] = ["enter", "no-wait", "anyway", "shell", "untagged", "timeout=", "text=", "quiet=", "bytes="];
@@ -81,7 +82,8 @@ pub fn type_in(list: &List, arguments: &[OsString]) -> Done {
     let is_for_a_stop = wants_to_wait && until.is_none();
     let waiting = if is_for_a_stop { pair.wait() } else { None };
     let is_round = is_for_a_stop && waiting.is_none();
-    let waits = wants_to_wait && !is_round;
+    let is_answer = is_for_a_stop && !is_round && is_message && pair.is_answer();
+    let waits = wants_to_wait && !is_round && !is_answer;
     // Even if it won't wait: a shell with a command that runs gets nothing from who meant to.
     let typing = Typing { steps, patience, anyway, awaited: is_for_a_stop };
     let then = waits.then(|| until.clone().unwrap_or(Until::Stop));
@@ -91,6 +93,12 @@ pub fn type_in(list: &List, arguments: &[OsString]) -> Done {
     }
     if enter {
         let sends = pair.send() || is_message;
+        if sends && given.has_word("no-wait") && agent == Some(Activity::Working) {
+            eprintln!(
+                "sofya: the agent in %{} has that, and was at work: it may take it up only later, and nothing tells when",
+                pane.number
+            );
+        }
         account(&pair, agent.filter(|_| sends).as_ref());
     } else if is_message {
         pair.begin();
@@ -101,6 +109,9 @@ pub fn type_in(list: &List, arguments: &[OsString]) -> Done {
     }
     if is_round {
         return Err(format!("that was typed, so don't type it again. {}", round(pane.number)).into());
+    }
+    if is_answer {
+        return Err(answered(pane.number).into());
     }
     if !waits {
         return Ok(None);
@@ -138,6 +149,15 @@ fn round(pane: u32) -> String {
         "This didn't wait: %{pane} is waiting until this window is done, itself or by way of others, and both would \
          wait for good\n\
          End your turn here, and %{pane} goes on. Two that talk with each other write with type --enter --no-wait"
+    )
+}
+
+/// The same for an answer to another agent, which goes on with it. Its end is no news for whoever wrote this.
+fn answered(pane: u32) -> String {
+    format!(
+        "that was typed, so don't type it again. This didn't wait: %{pane} had written to you, so this is your answer, and \
+         what it says to that comes as your next message\n\
+         End your turn here, or wait-window -t %{pane} waits until it's done. An answer goes with type --enter --no-wait"
     )
 }
 
@@ -193,7 +213,8 @@ fn text(given: &Given, enter: bool) -> Result<String, Failure> {
 fn until(given: &Given) -> Result<Option<Until>, Failure> {
     let text = given.word("text").map_err(Failure::Usage)?;
     if given.has_word("quiet") {
-        let why = "there's no --quiet, since silence may be a pause: --text waits for something that it prints";
+        let why = "there's no --quiet: a wait ends like that by itself if the program there doesn't say how it is. --text waits \
+                   for something that it prints";
         return Err(Failure::Usage(why.into()));
     }
     if text == Some("") {
@@ -257,8 +278,18 @@ fn finish(
         Some(_) => return Err("its server answered something else".to_owned().into()),
         None => How::Stopped(list.end_of(pane)?.map_or(Stop::Gone, Stop::Ended)),
     };
-    let How::Stopped(stop) = how else {
-        return crate::say([FOUND.into()]).map(|_| None);
+    let stop = match how {
+        How::Stopped(stop) => stop,
+        How::Appeared => return crate::say([FOUND.into()]).map(|_| None),
+        How::Quiet => {
+            crate::say([QUIET.into()])?;
+            let other = if is_mixed { ". Somebody else gave it something to do meanwhile" } else { "" };
+            return Err(format!(
+                "%{pane} has printed nothing for a while and doesn't say whether it's done: capture-pane -t %{pane} shows \
+                 how it is{other}"
+            )
+            .into());
+        }
     };
     pair.settle();
     if stop == Stop::Gone {
@@ -272,7 +303,7 @@ fn finish(
         return Err("somebody else gave it something to do meanwhile, and this may be how that went".to_owned().into());
     }
     if let Some(Until::Text(text)) = until {
-        return Err(format!("it stopped, and there's no {text:?} in what it printed").into());
+        return Err(format!("it stopped, and no new {text:?} was seen there").into());
     }
     told.map(|_| Some(stop))
 }

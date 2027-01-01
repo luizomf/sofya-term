@@ -2,7 +2,9 @@ sofya type -t WINDOW [--enter [--text WORDS]] [OPTIONS] [TEXT...]
 
   -t WINDOW             where to type; one that sleeps wakes for it
   --enter               press Enter after the text, and wait until it's done
-  --no-wait             don't wait, for what doesn't end, such as a server
+  --no-wait             don't wait, for what doesn't end, such as a server, or
+                        for an agent that you talk with. If that one is at work
+                        and may read it only later, this says so
   --text WORDS          wait until the window prints WORDS, for a program that
                         doesn't say when it's done, such as Python or an ssh
   --timeout SECONDS     wait no longer than this. Without it, a wait lasts as

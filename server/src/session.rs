@@ -642,6 +642,8 @@ struct Session<'a> {
     /// by this one.
     printed_at: SystemTime,
     given: Option<TrackedGridRef<'static>>,
+    /// The same for a program that draws what's typed by itself. What others print begins at `given`.
+    drawn: Option<commands::Drawn>,
     output: Printed,
     /// The same for the command before that one.
     before: Printed,
@@ -770,6 +772,7 @@ impl<'a> Session<'a> {
             printed: now,
             printed_at: SystemTime::now(),
             given: None,
+            drawn: None,
             output: Printed::default(),
             before: Printed::default(),
             line: Line::None,

@@ -113,11 +113,48 @@ pub fn has(terminal: &Terminal<'_>, text: &str, from: Option<&TrackedGridRef<'st
     let screen = Capture { part: Part::Rows([Some(0), None]), joined: true, colored: false };
     let is_whole = terminal.active_screen()? == Screen::Alternate;
     let printed = if let Some(from) = from.filter(|from| !is_whole && from.has_value()) {
-        since(terminal, from, None)?.map(|part| read(terminal, part, &screen)).transpose()?
+        // To the end, since a program may leave the cursor above what it printed last, as in a box where one types.
+        Some(read(terminal, [begin(terminal, from, cursor(terminal)?)?, end(terminal)?], &screen)?)
     } else {
         capture(terminal, &screen, &Printed::default())?.map(|(text, _)| text)
     };
     Ok(printed.is_some_and(|printed| printed.contains(text)))
+}
+
+/// What a program that draws its own screen showed when it got an Enter. It may draw its answer above the cursor, and draw
+/// what it said before once more. So nothing tells where the answer begins, and its words only count once they are there
+/// more often than before.
+#[derive(Debug)]
+pub struct Before {
+    /// Where that screen began. None in the alternate one, where nothing is kept.
+    top: Option<TrackedGridRef<'static>>,
+    shown: String,
+}
+
+impl Before {
+    pub fn new(terminal: &Terminal<'static>) -> Result<Self> {
+        let is_kept = terminal.active_screen()? != Screen::Alternate;
+        let top = is_kept.then(|| terminal.track_grid_ref(Point::Active(Coordinate { x: 0, y: 0 }))).transpose()?;
+        Ok(Self { shown: below(terminal, top.as_ref())?, top })
+    }
+
+    /// Whether the program has printed this text since. None if it went to another screen or came back from one, where
+    /// nothing can be compared.
+    pub fn has_more(&self, terminal: &Terminal<'_>, text: &str) -> Result<Option<bool>> {
+        if (terminal.active_screen()? == Screen::Alternate) != self.top.is_none() {
+            return Ok(None);
+        }
+        let now = below(terminal, self.top.as_ref())?;
+        Ok(Some(now.matches(text).count() > self.shown.matches(text).count()))
+    }
+}
+
+/// All the text from this row on, or that of the screen if the row is gone.
+fn below(terminal: &Terminal<'_>, top: Option<&TrackedGridRef<'static>>) -> Result<String> {
+    let first = top.map(|top| top.point(Space::Screen)).transpose()?.flatten();
+    let first = first.map_or_else(|| first_row(terminal), |first| Ok(first.y))?;
+    let how = Capture { part: Part::Rows([None, None]), joined: true, colored: false };
+    read(terminal, [Coordinate { x: 0, y: first }, end(terminal)?], &how)
 }
 
 /// The first and the last cell of the output, up to the cursor if it hasn't ended. None if it's empty.
@@ -126,13 +163,26 @@ fn since(
     from: &TrackedGridRef<'static>,
     to: Option<&TrackedGridRef<'static>>,
 ) -> Result<Option<[Coordinate; 2]>> {
+    let end = match to {
+        Some(to) => to.point(Space::Screen)?.unwrap_or(Coordinate { x: 0, y: 0 }),
+        None => cursor(terminal)?,
+    };
+    up_to(terminal, begin(terminal, from, end)?, end)
+}
+
+/// The first cell of what was printed since `from`, with the cursor at `to` now.
+fn begin(terminal: &Terminal<'_>, from: &TrackedGridRef<'static>, to: Coordinate) -> Result<Coordinate> {
     // A reference to a line that is gone leads to the first row.
     let start = from.point(Space::Screen)?.unwrap_or(Coordinate { x: 0, y: 0 });
-    let end = if let Some(to) = to { to.point(Space::Screen)?.unwrap_or(start) } else { cursor(terminal)? };
     // A program may go above the reference and write there, without erasing the screen first. Everything on the screen
     // may be its own.
-    let start = if end.y < start.y { Coordinate { x: 0, y: end.y.min(first_row(terminal)?) } } else { start };
-    up_to(terminal, start, end)
+    Ok(if to.y < start.y { Coordinate { x: 0, y: to.y.min(first_row(terminal)?) } } else { start })
+}
+
+/// The last cell of the screen.
+fn end(terminal: &Terminal<'_>) -> Result<Coordinate> {
+    let rows = u32::try_from(terminal.total_rows()?).unwrap_or(u32::MAX);
+    Ok(Coordinate { x: terminal.cols()?.saturating_sub(1), y: rows.saturating_sub(1) })
 }
 
 fn up_to(terminal: &Terminal<'_>, start: Coordinate, end: Coordinate) -> Result<Option<[Coordinate; 2]>> {
