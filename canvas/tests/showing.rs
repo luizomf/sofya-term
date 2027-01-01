@@ -187,7 +187,7 @@ fn corner(layer: &CALayer) -> [f64; 4] {
 fn angle(turn: &CAAnimation) -> f64 {
     let turn = turn.downcast_ref::<CABasicAnimation>().expect("from one angle to another");
     assert!(turn.repeatCount().is_infinite() && turn.beginTime() > 0.0, "for hours, and all of them together");
-    assert!(turn.preferredFrameRateRange().maximum <= 30.0, "each step costs");
+    assert!(turn.preferredFrameRateRange().maximum <= 20.0, "each step costs");
     turn.toValue().expect("an angle").downcast_ref::<NSNumber>().expect("a number").as_f64()
 }
 

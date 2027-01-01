@@ -13,9 +13,9 @@ use objc2_core_graphics::{
 use objc2_foundation::{NSNumber, ns_string};
 use objc2_quartz_core::{CABasicAnimation, CAFrameRateRange, CALayer, CAMediaTiming};
 
-/// How many steps a second. Each costs the compositor the same, and in one the edge of a sign moves about a pixel.
-/// Screens with 60 and with 120 frames a second can keep to this.
-const RATE: f32 = 30.0;
+/// How many steps a second, as a wish: the system may take more. At 30 the compositor works about half as much again, and
+/// 24 wouldn't fit evenly into a screen's 60 frames.
+const RATE: f32 = 20.0;
 
 /// A picture in one color, as wide as it's high, that turns around its middle.
 #[derive(Clone, Debug, PartialEq, Eq)]
