@@ -251,15 +251,17 @@ impl Place {
     fn block(pane: u32, area: [i32; 4], cell: [u16; 2], scale: f32) -> Self {
         let [left, top, width, height] = area;
         let (line, padding) = (border(scale), i32::from(whole(PADDING * scale)));
+        // In one that has hardly room for a cell, the space around that is what gets less.
+        let padding = [0, 1].map(|axis| padding.min((area[2 + axis] - i32::from(cell[axis])) / 2).max(0));
         let fit = |axis: usize| {
-            let room = (area[2 + axis] - 2 * padding).max(0);
+            let room = (area[2 + axis] - 2 * padding[axis]).max(0);
             u16::try_from(room / i32::from(cell[axis])).unwrap_or(u16::MAX).max(1)
         };
         Self {
             pane,
             block: Some(area),
             inside: [left + line, top + line, (width - 2 * line).max(0), (height - 2 * line).max(0)],
-            origin: [left, top].map(|at| i16::try_from(at + padding).unwrap_or(i16::MAX)),
+            origin: [left + padding[0], top + padding[1]].map(|at| i16::try_from(at).unwrap_or(i16::MAX)),
             grid: Size { cols: fit(0), rows: fit(1), cell },
         }
     }
@@ -286,8 +288,11 @@ impl Cut {
         #[expect(clippy::cast_possible_truncation, reason = "a screen has a few thousand pixels")]
         let wanted = (f64::from(room) * share).round() as i32;
         let [least, other] = [first, second].map(|part| self.least(part, axis));
-        // With no room for both, each has its share of what there is.
-        let long = if least + other <= room { wanted.clamp(least, room - other) } else { wanted.clamp(0, room) };
+        // With no room for both, each has as much of it as it needs of all. By their shares those that were halved most
+        // often would have nothing.
+        let (both, part) = (i64::from(least + other), i64::from(room) * i64::from(least));
+        let cramped = || i32::try_from(part / both.max(1)).unwrap_or(0);
+        let long = if least + other <= room { wanted.clamp(least, room - other) } else { cramped() };
         let (mut one, mut next) = (area, area);
         one[2 + axis] = long;
         next[axis] += long + self.gap;
@@ -343,7 +348,7 @@ fn near(length: u32) -> i32 {
 mod tests {
     use super::*;
     use crate::font::Font;
-    use sofya_panes::Splits;
+    use sofya_panes::{Side, Splits, Spot};
 
     const SIZE: [u32; 2] = [3396, 2106];
     const ASIDE: u32 = 736;
@@ -594,6 +599,41 @@ mod tests {
         assert!(has_room(SIZE, [1, 2]) && has_room(SIZE, [2, 3]));
         assert!(!has_room([300, SIZE[1]], [1, 2]) && !has_room([SIZE[0], 330], [2, 3]));
         assert!(has_room([SIZE[0], 330], [1, 1]), "the first one has all the height");
+    }
+
+    /// Each new one halves the last, so those would get the least, and with less room than all need even nothing.
+    #[test]
+    fn with_too_little_room_all_get_less_and_none_is_over_another_or_out_of_its_border() {
+        let beside = |of, side| Spot { of, whole: false, side, share: 0.5 };
+        let mut shape = three([0.4, 0.4]);
+        for (of, side) in [(3, Side::Right), (4, Side::Right), (5, Side::Right), (6, Side::Right)] {
+            shape = shape.with(of + 1, beside(of, side)).unwrap();
+        }
+        for of in 7..11 {
+            shape = shape.with(of + 1, beside(of, Side::Down)).unwrap();
+        }
+        for (width, aside) in [(1920, 0), (1920, 720), (1920, 1200), (900, 0)] {
+            let size = [width, 1280];
+            let given = Given { shape: &shape, is_split: true, size, aside, tabs: 1, ..given(13.0, 2.0) };
+            let layout = Layout::new(&given);
+            let areas: Vec<_> = layout.places().map(|place| (place, place.block.unwrap())).collect();
+            assert_eq!(areas.len(), 11);
+            let narrow: Vec<_> = (4..=7).map(|pane| layout.place(pane).grid.cols).collect();
+            assert!(narrow.iter().max().unwrap() - narrow.iter().min().unwrap() <= 1, "{size:?} {aside}: {narrow:?}");
+            for (place, [left, top, width, height]) in &areas {
+                let [across, down] = place.origin.map(i32::from);
+                let Size { cols, rows, cell } = place.grid;
+                let end = [across + i32::from(cols * cell[0]), down + i32::from(rows * cell[1])];
+                assert!(across >= *left && down >= *top, "{size:?} {aside}: {place:?}");
+                assert!(end[0] <= left + width && end[1] <= top + height, "{size:?} {aside}: {place:?}");
+                assert!(left + width <= near(size[0] - aside) && top + height <= near(size[1]), "{place:?}");
+                let others = areas.iter().filter(|(other, _)| other.pane != place.pane);
+                for (_, [x, y, wide, high]) in others {
+                    let is_apart = x + wide <= *left || left + width <= *x || y + high <= *top || top + height <= *y;
+                    assert!(is_apart, "{size:?} {aside}: {place:?}");
+                }
+            }
+        }
     }
 
     #[test]
