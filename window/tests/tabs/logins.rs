@@ -61,3 +61,26 @@ fn enter_while_a_slow_machine_answers_does_not_keep_it_from_coming_back() {
         thread::sleep(Duration::from_secs(1));
     }
 }
+
+/// A machine whose Sofya says its first line and leaves let the ssh in for nothing, as one that has none.
+#[test]
+fn a_machine_that_answers_and_leaves_at_once_gets_a_few_logins_and_not_one_each_second() {
+    let (mut app, machines) = App::with_machines("brief", &["box"]);
+    let there = &machines[0];
+    let here = sofya_panes::name_after(Some(&app.folder));
+    app.until("it opens", &[&here], 1);
+    app.until_the_shell_answers();
+    app.type_in("--host box");
+    app.until_tabs("a tab there", &[&here, &App::there(1, "home")]);
+
+    let logins = app.folder.join("logins");
+    let count = || fs::read(&logins).map_or(0, |all| all.len());
+    let brief = "case \"$*\" in *--orders*) echo >> {}; $REAL \"$@\" < /dev/null; exit 0;; esac; exit 127";
+    there.take_over(&brief.replace("{}", &logins.display().to_string()));
+    there.cut();
+    thread::sleep(Duration::from_millis(300));
+    there.mend();
+    thread::sleep(Duration::from_secs(32));
+    let few = count();
+    assert!((2..=6).contains(&few), "a few times, and not for ever: {few}");
+}
