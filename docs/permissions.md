@@ -75,6 +75,11 @@ could open the same socket by itself, or change the files that your shell reads.
 `cat` included. After an Enter of yours, it can make Sofya call you with a text of its choice. A click there only goes to that window. It can also
 draw something like Claude Code's input box, and so hold `sofya type` back, or let it type where you have a line begun.
 
+**And it can keep a real agent quiet.** The codes by which a shell says that a command ended (OSC 133) can be in any output too: a job in the
+background, a command of the agent that writes to the terminal, or the other end of an `ssh`. After one of them Sofya takes the agent in that
+window for gone, and its next question or answer doesn't call you: the window goes on saying that it works. Look at a window that is quiet for
+too long.
+
 **The line that brings an agent back is never what a program said to type.** An agent such as Pi reports its way back by a code that any output can
 have too (OSC 7577). So each shell gets a secret of its own in `$OSC7577_TOKEN`, new each time that one starts, and Sofya ignores a report that isn't
 signed with it. A file that you `cat` or a machine at the end of an `ssh` doesn't have it, unless you send it there: keep it out of the `SendEnv` of
@@ -91,7 +96,8 @@ turns off, and those in `~/.pi/agent/skills` even if `PI_CODING_AGENT_DIR` or an
 and those options, writes the line itself, and leaves the Enter to you.
 
 **A wait says what the program there said.** One that wants to can make a failure look like a success. Don't let `ended 0` decide something that
-matters about a program that you don't trust.
+matters about a program that you don't trust. The same codes can end a wait while the command still runs, and cut what
+`capture-pane --output` gives; plain `capture-pane` has all that was printed.
 
 ## What stays on the disk
 
