@@ -273,20 +273,26 @@ impl Shells {
         self.far.as_ref().is_some_and(|far| far.is_there(pane))
     }
 
-    /// Notes that somebody is in this pane now, as soon as the list is free. Not if its machine can't be reached.
-    /// Another machine is told too, for its other users, but this app only trusts its own notes: see `Far::note_visit`.
-    pub fn visit(&self, pane: u32) {
+    /// Notes that somebody is in this pane now, as soon as the list is free, and returns the time. Not if its machine
+    /// can't be reached. Another machine is told too, for its other users, but this app only trusts its own notes: see
+    /// `Far::note_visit`.
+    pub fn visit(&self, pane: u32) -> Option<u64> {
         if self.known(pane).is_some_and(|known| known.trouble.is_some()) {
-            return;
+            return None;
         }
+        let at = self.now();
         match self.order(pane, Order::Visit) {
-            Some(Ok(())) => self.far.iter().for_each(|far| far.note_visit(pane, self.now())),
-            Some(Err(error)) => eprintln!("that somebody was in %{pane} is not written down: {error}"),
+            Some(Ok(())) => self.far.iter().for_each(|far| far.note_visit(pane, at)),
+            Some(Err(error)) => {
+                eprintln!("that somebody was in %{pane} is not written down: {error}");
+                return None;
+            }
             None => {
-                lock(&self.visits).add(pane, UNIX_EPOCH + Duration::from_millis(self.now()));
+                lock(&self.visits).add(pane, UNIX_EPOCH + Duration::from_millis(at));
                 self.write_visits();
             }
         }
+        Some(at)
     }
 
     /// Saves what is known of the other machines, as the app quits.

@@ -89,7 +89,9 @@ impl TerminalWindow {
             if focused {
                 view.send(&Request::Focus(true));
             }
-            list.visit(view.pane.number);
+            if let Some(at) = list.visit(view.pane.number) {
+                view.pane.visited = at; // the next arrow may come before the list says it
+            }
         }
     }
 

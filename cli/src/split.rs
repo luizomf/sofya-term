@@ -5,7 +5,7 @@ use std::{
     io::{self, IsTerminal as _},
 };
 
-use sofya_panes::{List, Pane, Side, Spot, Window as Tiles, Windows};
+use sofya_panes::{List, Pane, Shape, Side, Spot, Window as Tiles, Windows};
 
 use super::{Done, Failure, New, SIZE, check_read, format, is_person, pane, parse, parse_alone, print, window};
 use crate::options::Given;
@@ -162,15 +162,21 @@ fn spot(list: &List, windows: &Windows<'_>, given: &Given, joins: Option<u32>) -
     };
     let axis = usize::from(!is_across);
     let window = whole(found.window, beside);
-    let of = if is_whole { window } else { size(found.window, beside) };
+    // One that leaves the same window gives its room to those that stay, before it takes some of it again.
+    let stays = joins.filter(|joins| found.window.shape.has(*joins));
+    let stays = stays.and_then(|joins| found.window.shape.clone().with_only(&mut |one| one != joins));
+    let of = match stays {
+        _ if is_whole => window,
+        None => size(found.window, beside),
+        Some(shape) => part(&shape, beside.number, window),
+    };
     let percent = given.text('p').map_err(Failure::Usage)?.map(|percent| format!("{percent}%"));
     let wanted = given.text('l').map_err(Failure::Usage)?.or(percent.as_deref());
     let share = match wanted {
         Some(wanted) => Size::read(wanted)?.of(of[axis]) / of[axis],
         None => 0.5,
     };
-    // One that is only moved has the room that it leaves, and how much that is would take the whole window to say.
-    let is_small = joins.is_none() && of[axis] * share.min(1.0 - share) < LEAST[axis];
+    let is_small = of[axis] * share.min(1.0 - share) < LEAST[axis];
     if is_small || !(0.0..1.0).contains(&share) {
         let (beside, all) = (beside.number, of[axis]);
         let what = if is_across { "columns" } else { "rows" };
@@ -186,16 +192,20 @@ fn spot(list: &List, windows: &Windows<'_>, given: &Given, joins: Option<u32>) -
 
 /// The columns and rows of a shell, as it was last shown, or as it would be in a window that never was.
 fn size(window: &Tiles<'_>, pane: &Pane) -> [f64; 2] {
-    let place = window.shape.places().into_iter().find(|(one, _)| *one == pane.number);
+    let guessed = || part(&window.shape, pane.number, SIZE.map(f64::from));
+    pane.size.map_or_else(guessed, |size| size.map(f64::from))
+}
+
+/// What a shell has of a window of this size.
+fn part(shape: &Shape, pane: u32, [columns, rows]: [f64; 2]) -> [f64; 2] {
+    let place = shape.places().into_iter().find(|(one, _)| *one == pane);
     let [wide, high] = place.map_or([1.0; 2], |(_, place)| place.map(|(_, room)| room));
-    let guessed = [f64::from(SIZE[0]) * wide, f64::from(SIZE[1]) * high];
-    pane.size.map_or(guessed, |size| size.map(f64::from))
+    [columns * wide, rows * high]
 }
 
 /// Those of its whole window, which the borders make a little larger than this says.
 fn whole(window: &Tiles<'_>, pane: &Pane) -> [f64; 2] {
-    let place = window.shape.places().into_iter().find(|(one, _)| *one == pane.number);
-    let [wide, high] = place.map_or([1.0; 2], |(_, place)| place.map(|(_, room)| room));
+    let [wide, high] = part(&window.shape, pane.number, [1.0; 2]);
     let [columns, rows] = size(window, pane);
     [columns / wide, rows / high]
 }

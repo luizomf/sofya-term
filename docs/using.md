@@ -150,6 +150,7 @@ with half of the room. On Linux they are `Ctrl+Shift+D` and `Ctrl+Shift+Alt+D`. 
 With the mouse, go to the top of a shell, above its first row. A header comes there with what runs in it, how its agent is and since when, what
 the agent asks, and the folder if the others here are in another one. At its right are four buttons: a shell at the right, one below, all the room or
 back, and close. A click anywhere else on the header only goes to that shell. It leaves with the mouse, or as soon as you type, and no row moves.
+A program with something of its own to click in its first row gets the mouse there when it comes from below.
 
 Drag a shell by its header to put it elsewhere in the window. What lights up is where it lands: near a side of another shell it takes that half of
 it, near an edge of the window that whole side, and in the middle of another the two change places. Nothing moves until you let go, and Esc gives up.

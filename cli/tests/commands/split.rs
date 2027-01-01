@@ -219,6 +219,11 @@ fn a_shell_leaves_its_window_and_goes_beside_another() {
     assert_eq!(home.run(&["display", "-p", "-t", &two, "#W"]), Ok("apart".into()));
     home.run(&["join-pane", "-d", "-h", "-b", "-l", "40%", "-s", &two, "-t", &three]).unwrap();
     assert_eq!(drawn(&home, &one), format!("({one} 0.50| ({two} 0.40| {three}))"));
+    for small in [["-h", "1"], ["-v", "1"], ["-h", "99%"]] {
+        let (code, why) =
+            home.run(&["join-pane", "-d", small[0], "-l", small[1], "-s", "notes:1", "-t", &one]).unwrap_err();
+        assert!(code == 1 && why.contains("there's no room"), "{why}");
+    }
     home.run(&["move-pane", "-d", "-f", "-s", &one, "-t", &one]).unwrap_err();
     home.run(&["move-pane", "-d", "-f", "-s", &one, "-t", &two]).unwrap();
     assert_eq!(drawn(&home, &one), format!("(({two} 0.40| {three}) 0.50- {one})"), "inside of its window too");

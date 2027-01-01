@@ -1159,8 +1159,12 @@ impl TerminalWindow {
             shortcut.filter(|one| !matches!(one, Shortcut::Zoom | Shortcut::Go(_)) || self.tab().group().is_split());
         if let Some(shortcut) = shortcut {
             // A key held a little too long would send the same file again and again.
-            let is_again = event.repeat && shortcut == Shortcut::Paste && self.view().host().is_some();
-            if pressed && !is_again {
+            let is_again = match shortcut {
+                Shortcut::Paste => self.view().host().is_some(),
+                Shortcut::Close => self.tab().group().is_split(), // and end one shell after another
+                _ => false,
+            };
+            if pressed && !(event.repeat && is_again) {
                 return self.obey(shortcut);
             }
         } else if self.is_in_bar() {

@@ -90,6 +90,35 @@ fn a_key_opens_a_shell_beside_or_below_in_the_same_folder_and_goes_there() {
     until_drawn(&app.list, "the keys of tmux", &["(1 | 2)", "(3 | (4 - 5))"]);
 }
 
+/// Programs had these keys before there was anything to go to.
+#[test]
+fn the_arrows_that_go_to_another_shell_are_for_the_program_while_there_is_none() {
+    let mut app = App::open("arrow-alone");
+    app.until("it opens", &[&sofya_panes::name_after(Some(&app.folder))], 1);
+    app.until_the_shell_answers();
+    let said = app.folder.join("said");
+    app.say(&format!(r"text printf '\033[>1u'; cat -vu > {}", said.display())); // or no such key has a code
+    until("cat runs", || said.exists(), String::new);
+    app.press(LEFT, "option+command");
+    app.press("36 enter", "");
+    let words = || fs::read_to_string(&said).unwrap();
+    until("the key", || words().contains("^["), words);
+}
+
+/// One press closes one shell, however long the key is held.
+#[test]
+fn a_key_that_is_held_closes_no_shell_after_the_first() {
+    let app = &mut App::with_two("held-close");
+    app.press(SPLIT_DOWN.0, SPLIT_DOWN.1);
+    until_drawn(&app.list, "three", &["((2 - 4) | 3)", "1"]);
+    app.until_in("the new one", 4);
+    app.until_the_shell_answers();
+    app.say("down 13 w command then again 13 w command then again 13 w command then up 13 w command");
+    until_drawn(&app.list, "one closes", &["(2 | 3)", "1"]);
+    thread::sleep(Duration::from_millis(500)); // for what must not come
+    until_drawn(&app.list, "and only that", &["(2 | 3)", "1"]);
+}
+
 /// There it would take the keys of whoever types.
 #[test]
 fn a_split_by_a_script_leaves_the_keyboard_where_it_was_and_one_that_a_person_types_takes_it() {
@@ -98,14 +127,23 @@ fn a_split_by_a_script_leaves_the_keyboard_where_it_was_and_one_that_a_person_ty
     until_drawn(&app.list, "a third", &["((2 | 4) | 3)", "1"]);
     app.until_awake("which runs", &[1, 2, 3, 4]);
     thread::sleep(Duration::from_millis(500));
-    assert_eq!(app.who(), "%2");
+    app.run_in(Some(4), &["break-pane"]);
+    until_drawn(&app.list, "out of it", &["(2 | 3)", "4", "1"]);
+    app.run_in(Some(4), &["join-pane", "-h", "-t", "%2"]);
+    until_drawn(&app.list, "and back", &["((2 | 4) | 3)", "1"]);
+    thread::sleep(Duration::from_millis(500));
+    assert_eq!((app.shown(), app.who().as_str()), (Some(2), "%2"));
 
     app.type_in("split-window");
     app.until_in("with the keyboard", 5);
     assert_eq!(app.who(), "%5");
     until_drawn(&app.list, "below it", &["(((2 - 5) | 4) | 3)", "1"]);
+    app.run(&["split-window", "-d", "-h", "-t", "%2", "cat"]);
+    app.until_awake("another above it", &[1, 2, 3, 4, 5, 6]);
+    until_drawn(&app.list, "which nobody used", &["((((2 | 6) - 5) | 4) | 3)", "1"]);
     app.type_in("select-pane -U");
-    app.until_in("above it", 2);
+    app.until_in("the last one used above it", 2);
+    app.run(&["kill-pane", "-t", "%6"]);
     app.until_the_shell_answers();
     app.type_in("break-pane");
     until_drawn(&app.list, "a window of its own", &["((5 | 4) | 3)", "2", "1"]);
@@ -200,6 +238,11 @@ fn the_header_of_a_shell_splits_it_gives_it_all_the_room_and_closes_it_wherever_
     app.say("click 929 31"); // straight from the header of another
     thread::sleep(Duration::from_millis(300)); // for what must not come
     until_drawn(&app.list, "all are there", &["((2 - 5) | (3 | 4))", "1"]);
+    app.say("hold 929 16");
+    app.say("drag 929 300");
+    app.say("release 929 300");
+    thread::sleep(Duration::from_millis(300));
+    until_drawn(&app.list, "its user thought again", &["((2 - 5) | (3 | 4))", "1"]);
     app.say("click 929 16");
     until_drawn(&app.list, "it only waited, so it ends", &["((2 - 5) | 3)", "1"]);
 }
