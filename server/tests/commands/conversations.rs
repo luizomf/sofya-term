@@ -6,8 +6,12 @@ use sofya_panes::Conversation;
 
 use super::*;
 
-const AGENTS: [(&str, &str); 3] =
-    [("claude", include_str!("claude.sh")), ("pi", include_str!("pi.sh")), ("qwen", include_str!("qwen.sh"))];
+const AGENTS: [(&str, &str); 4] = [
+    ("claude", include_str!("claude.sh")),
+    ("pi", include_str!("pi.sh")),
+    ("qwen", include_str!("qwen.sh")),
+    ("grok", include_str!("grok.sh")),
+];
 
 const TOLD: &str = "claude --dangerously-skip-permissions --effort high --resume ";
 
@@ -564,12 +568,12 @@ fn a_plain_window_that_has_one_stays_when_its_tab_is_closed() {
     assert!(place.home.list.close_plain(place.pane).unwrap(), "there's nothing to lose by now");
 }
 
-/// Begins a conversation by hand in Qwen Code, and waits for the answer.
-fn with_qwen(name: &str, options: &str) -> (Place, Talk) {
+/// Begins a conversation by hand with this agent, and waits for the answer.
+fn talk_with(agent: &str, name: &str, options: &str) -> (Place, Talk) {
     let place = Place::new(name);
     let mut hand = place.go();
-    hand.ask(&Request::Text(format!("qwen {options}\r")));
-    place.see("qwen is here");
+    hand.ask(&Request::Text(format!("{agent} {options}\r")));
+    place.see(&format!("{agent} is here"));
     thread::sleep(Duration::from_millis(600));
     assert_eq!(place.known(), None, "nobody has said anything");
     hand.ask(&Request::Text("hello\r".into()));
@@ -579,7 +583,7 @@ fn with_qwen(name: &str, options: &str) -> (Place, Talk) {
 
 #[test]
 fn qwen_comes_back_to_what_is_open_there() {
-    let (place, mut hand) = with_qwen("qwen", "--approval-mode plan");
+    let (place, mut hand) = talk_with("qwen", "qwen", "--approval-mode plan");
     place.until("it was never written down", |place| place.known().is_some());
     let first = place.known();
     hand.ask(&Request::Text("/clear\r".into()));
@@ -604,7 +608,7 @@ fn qwen_comes_back_to_what_is_open_there() {
 /// It looks for a conversation in the folder where it starts, and the next shell begins in that of this one.
 #[test]
 fn qwen_is_not_offered_from_a_folder_where_it_would_not_find_it() {
-    let (place, mut hand) = with_qwen("qwen-folder", "");
+    let (place, mut hand) = talk_with("qwen", "qwen-folder", "");
     place.until("it was never written down", |place| place.known().is_some());
     hand.ask(&Request::Text("/cd bin\r".into()));
     place.until("it's offered from here", |place| place.known().is_none());
@@ -620,7 +624,7 @@ fn qwen_is_not_offered_from_a_folder_where_it_would_not_find_it() {
 
 #[test]
 fn qwen_is_not_offered_without_what_may_have_held_it_back() {
-    let (place, mut hand) = with_qwen("qwen-limits", "--exclude-tools shell");
+    let (place, mut hand) = talk_with("qwen", "qwen-limits", "--exclude-tools shell");
     thread::sleep(Duration::from_millis(600));
     assert_eq!(place.known(), None);
     hand.ask(&Request::Text("quit\r".into()));
@@ -632,6 +636,48 @@ fn qwen_is_not_offered_without_what_may_have_held_it_back() {
     place.until("they quit", |place| place.known().is_none());
     hand.ask(&Request::Text("clear; qwen --bare --exclude-tools shell\r".into()));
     place.see("qwen is here");
+    hand.ask(&Request::Text("hello\r".into()));
+    place.see("answer to hello");
+    place.sleep();
+    assert_eq!(place.known(), None);
+    drop(place.go());
+    place.has_no_offer();
+}
+
+/// A Grok has each conversation that was opened in it on its list until it ends.
+#[test]
+fn grok_comes_back_to_the_one_where_something_was_said_last() {
+    let (place, mut hand) = talk_with("grok", "grok", "--permission-mode plan --tools read_file,grep");
+    place.until("it was never written down", |place| place.known().is_some());
+    let first = place.known();
+    hand.ask(&Request::Text("/new\r".into()));
+    place.until("the first is still there", |place| place.known().is_none());
+    hand.ask(&Request::Text("more\r".into()));
+    place.until("the second is not there", |place| place.known().is_some());
+    assert_ne!(place.known(), first);
+    hand.ask(&Request::Text("/resume 0\r".into()));
+    hand.ask(&Request::Text("again\r".into()));
+    place.until("the first is not there again", |place| place.known() == first);
+    place.sleep();
+    let mut hand = place.go();
+    let line = place.offered();
+    assert!(line.starts_with("grok --permission-mode plan --tools read_file,grep --resume "), "{line}");
+    hand.ask(&Request::Key(enter()));
+    place.see("grok is here");
+    assert_eq!(format!("grok {}", place.started()[1]), line);
+    place.until("it was forgotten", |place| place.known().is_some());
+    hand.ask(&Request::Text("quit\r".into()));
+    place.until("they quit", |place| place.known().is_none());
+}
+
+#[test]
+fn grok_is_not_offered_without_what_may_have_held_it_back() {
+    let (place, mut hand) = talk_with("grok", "grok-limits", "--no-plan");
+    place.until("it was never written down", |place| place.known().is_some());
+    hand.ask(&Request::Text("quit\r".into()));
+    place.until("they quit", |place| place.known().is_none());
+    hand.ask(&Request::Text("clear; grok --no-plan --deny Bash\r".into()));
+    place.see("grok is here");
     hand.ask(&Request::Text("hello\r".into()));
     place.see("answer to hello");
     place.sleep();

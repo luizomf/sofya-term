@@ -4,7 +4,7 @@ The first half is for you, who work with agents. The second is [for the agent](#
 part alone.
 
 - [When an agent needs you](#when-an-agent-needs-you), Sofya calls you
-- [What each agent has](#what-each-agent-has): Claude Code, Pi, Qwen Code, and any other
+- [What each agent has](#what-each-agent-has): Claude Code, Pi, Qwen Code, Grok Build, and any other
 - [Let an agent use other windows](#let-an-agent-use-other-windows), and what happens to yours
 - [For the agent](#for-the-agent): the commands, how a wait ends, the exit codes
 
@@ -30,7 +30,7 @@ If you also have that window open in Sofya on another Mac, the one where you typ
 
 ## What each agent has
 
-| | Claude Code, Pi, Qwen Code | one that sends OSC 7501 | any other program |
+| | Claude Code, Pi, Qwen Code, Grok Build | one that sends OSC 7501 | any other program |
 | --- | --- | --- | --- |
 | goes on when you close the window | yes | yes | yes |
 | signs, and calls when it needs you | yes | yes | only when it rings or notifies |
@@ -117,6 +117,27 @@ nothing runs before your Enter:
 - It works for a `qwen` that you started yourself, and not for one in a script, by `npx` or in its own sandbox. If your shell sets `QWEN_HOME` or
   `QWEN_RUNTIME_DIR`, Sofya doesn't see it, and there's no line.
 - Sofya finds the conversation in the files that Qwen Code keeps in `~/.qwen`. If a new version of it changes those, the lines stop coming.
+
+### Grok Build
+
+It says how it's doing by itself, and there's nothing to set up.
+
+<a id="grok-build-where-you-left-it"></a>**After a restart** its way back is typed too, as [Claude Code's](#claude-code-where-you-left-it) is, and
+nothing runs before your Enter:
+
+```
+% grok --permission-mode plan --resume 019b7c2e-90aa-7c31-b1a4-2f6d3c0e8b57
+```
+
+- **You come back to the conversation where something was said last,** by you or by Grok, or to one that you opened after that. Grok Build keeps several
+  open at a time, and doesn't tell which one is on the screen. So if you only looked at another, or if one that you left at work ended meanwhile, the
+  line has that one. If you had just begun a new one and said nothing in it, there's no line.
+- It works for a `grok` that you started yourself, and not for one in a script. If your shell sets `GROK_HOME`, Sofya doesn't see it, and there's no
+  line.
+- The options that Sofya knows are `--permission-mode`, `--always-approve`, `--sandbox`, `--tools`, `--disallowed-tools`, `--model`,
+  `--reasoning-effort` or `--effort`, `--disable-web-search`, `--no-memory`, `--no-plan`, `--no-subagents`, and how it draws. **With any other there's no line,** as
+  with [Qwen Code](#qwen-code). `grok --resume` has the conversation then.
+- Sofya finds the conversation in the files that Grok Build keeps in `~/.grok`. If a new version of it changes those, the lines stop coming.
 
 ### Any other agent
 
