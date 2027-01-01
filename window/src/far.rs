@@ -320,7 +320,7 @@ impl Far {
     /// The panes of all machines that have a tab, with their numbers and names here.
     pub fn panes(&self) -> Vec<Pane> {
         let mut panes: Vec<_> =
-            self.machines().iter().filter(|machine| machine.is_used).flat_map(Machine::panes).collect();
+            self.machines().iter().filter(|machine| machine.is_listed()).flat_map(Machine::panes).collect();
         panes.sort_by(|one, other| {
             (&one.session, one.order, one.number).cmp(&(&other.session, other.order, other.number))
         });
@@ -335,7 +335,7 @@ impl Far {
 
     /// The same, with a tab: whether `panes` has it.
     pub fn lists(&self, pane: u32) -> bool {
-        let has = |machine: &mut Machine| machine.is_used && machine.windows.contains_key(&number(pane));
+        let has = |machine: &mut Machine| machine.is_listed() && machine.windows.contains_key(&number(pane));
         machine_of(pane).and_then(|slot| self.with(slot, has)).unwrap_or_default()
     }
 
@@ -359,7 +359,7 @@ impl Far {
 
     /// What goes on in the panes of machines with a tab, as each machine said last. None for one that sleeps.
     pub fn details(&self) -> Vec<(u32, Option<Does>)> {
-        self.machines().iter().filter(|machine| machine.is_used).flat_map(Machine::all_details).collect()
+        self.machines().iter().filter(|machine| machine.is_listed()).flat_map(Machine::all_details).collect()
     }
 
     /// Takes the notifications that came since the last time.
@@ -381,7 +381,10 @@ impl Far {
         for machine in self.machines().iter_mut() {
             let is_shown = slots.contains(&machine.slot);
             machine.is_expected &= !is_shown;
-            machine.is_used = is_shown || machine.is_expected;
+            let had_tab = mem::replace(&mut machine.is_used, is_shown || machine.is_expected);
+            if machine.is_used && !had_tab && machine.reach.orders.is_none() {
+                machine.nudge(Nudge::Asked); // it may have stopped trying
+            }
             if !machine.is_used {
                 machine.reach.pages.clear(); // it may still be followed for a while, until it answers
             }
@@ -879,10 +882,20 @@ impl Machine {
         }
     }
 
+    /// Whether its panes are in the lists: a tab shows one, or there's one that wasn't left behind by a closed tab.
+    fn is_listed(&self) -> bool {
+        let is_closed = |window: &u32| {
+            self.owed
+                .values()
+                .any(|order| matches!(order, Order::Close(number) | Order::LetGo(number) if number == window))
+        };
+        self.is_used || self.windows.values().any(|window| !(window.pane.is_unnamed() && is_closed(&window.number)))
+    }
+
     /// Whether a thread has to follow it: a tab shows a pane of it, or is about to, or it hasn't answered an order to
     /// close.
     fn is_followed(&self) -> bool {
-        self.is_used || !self.owed.is_empty()
+        self.is_listed() || !self.owed.is_empty()
     }
 
     /// See `Far::closing`. If it was never told, since there was no connection, nobody has to wait.

@@ -569,11 +569,28 @@ impl Follower {
             // Nobody sees that it goes on trying, so not forever.
             match self.change(slot, |machine| machine.is_used) {
                 Some(false) if unused.get_or_insert_with(Instant::now).elapsed() > LONGEST_OWED => {
-                    self.change(slot, |machine| (machine.owed.clear(), machine.reach = Reach::default()));
-                    return;
+                    let stays = self.change(slot, |machine| {
+                        machine.owed.clear();
+                        machine.is_listed() || {
+                            machine.reach = Reach::default();
+                            false
+                        }
+                    });
+                    if stays != Some(true) {
+                        return;
+                    }
                 }
                 Some(false) => {}
                 _ => unused = None,
+            }
+            // With no tab nobody waits for it, so it isn't tried for ever.
+            let is_idle = self.change(slot, |machine| !machine.is_used && machine.owed.is_empty()).unwrap_or_default();
+            if is_idle && (tries >= WAITS.len() || refused.is_some()) {
+                if matches!(stirs(None, &self.nudged, None), Stirred::Left) {
+                    return;
+                }
+                (tries, asked, unused) = (0, 0, None);
+                continue;
             }
             // Several machines may wait for the same network, so each has its own delay.
             let rested = match refused {
@@ -649,11 +666,12 @@ impl Follower {
                         machine.reach.is_doubted &= !has_answered;
                         let doubt = (was_doubted, machine.reach.is_doubted);
                         let answers = machine.take_answers(answers);
-                        // It was only followed until it had closed its panes.
+                        let changed = machine.take(&news, &weighed, false);
+                        // It was only followed until it had closed its panes, and this may say that they're gone.
                         if !machine.is_followed() {
                             machine.reach = Reach::default();
                         }
-                        (machine.take(&news, &weighed, false), doubt, answers)
+                        (changed, doubt, answers)
                     };
                     // None once the machine was dropped.
                     let (changed, (was_doubted, is_doubted), answers) = self.change(slot, take)?;
