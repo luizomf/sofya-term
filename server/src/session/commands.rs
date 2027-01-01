@@ -626,6 +626,14 @@ impl Session<'_> {
         !self.turn.reports().is_empty() && !tcgetpgrp(&self.pty).is_ok_and(|front| self.is_shell_again(front))
     }
 
+    /// Whether the agent that reported has just ended, and whoever started it is about to say how. What it said of itself
+    /// before that is no answer any more.
+    fn is_ending(&self) -> bool {
+        let has_ended = |front| sofya_kernel::all_ended(number(front));
+        let is_to_be_said = self.turn.marks() || self.turn.runs == Runs::Command;
+        is_to_be_said && !self.turn.reports().is_empty() && tcgetpgrp(&self.pty).is_ok_and(has_ended)
+    }
+
     fn is_shell_again(&self, front: Pid) -> bool {
         let is_first = self.turn.runs != Runs::Command && Some(front) == self.leader;
         let reporter = self.reporter.as_ref().filter(|(group, _)| *group == front);
@@ -729,7 +737,10 @@ impl Session<'_> {
     fn look_for(&self, until: Until, next: Instant, asked: u64, quiets: bool, now: Instant) -> Outcome<Progress> {
         let (turn, mixed) = (self.turn.number, self.turn.number != asked);
         let done = |how| Ok(Progress::Done(Reply::Waited { turn, how, mixed }));
-        let verdict = self.turn.verdict(self.printed, now);
+        let mut verdict = self.turn.verdict(self.printed, now);
+        if matches!(verdict, Verdict::Stopped(_)) && self.is_ending() {
+            verdict = Verdict::Later(Some(PACE));
+        }
         if verdict == Verdict::Open {
             return Ok(Progress::Done(Reply::Failed(OPEN.into())));
         }

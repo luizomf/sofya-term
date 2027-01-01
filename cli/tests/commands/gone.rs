@@ -33,9 +33,13 @@ impl Home {
         assert_eq!(self.type_there(&["sh agent"]), (0, "idle".into()));
     }
 
-    fn kill_the_agent(&self) {
+    fn end_the_agent(&self) {
         let agent = Pid::from_raw(self.file("process").trim().parse().unwrap()).unwrap();
         kill_process(agent, Signal::KILL).unwrap();
+    }
+
+    fn kill_the_agent(&self) {
+        self.end_the_agent();
         assert_eq!(self.with_zsh(&["wait-window", "-t", "%1"]), (1, "ended 137".into()));
     }
 
@@ -100,8 +104,7 @@ fn a_shell_that_marks_nothing_gets_no_message_and_takes_a_command() {
     plain(&["--no-wait", "sh agent"]).unwrap();
     home.until("an agent", || home.run(&["display", "-p", "-t", "%2", "#{pane_status}"]) == Ok("idle".into()));
     assert_eq!(plain(&["one"]), Ok("done".into()));
-    let agent = Pid::from_raw(home.file("process").trim().parse().unwrap()).unwrap();
-    kill_process(agent, Signal::KILL).unwrap();
+    home.end_the_agent();
     let (code, why) = plain(&["--no-wait", MESSAGE]).unwrap_err();
     assert!(code == 1 && why.contains("--shell"), "{why}");
     plain(&["--no-wait", "--shell", "touch meant"]).unwrap();
@@ -129,6 +132,23 @@ fn an_agent_that_died_before_the_first_message_gets_none() {
     home.begin();
     home.kill_the_agent();
     home.is_refused("isn't in %1 any more. The last command there ended with 137");
+}
+
+/// On a busy machine the shell takes a while to hear of it, and nobody else can say how it ended.
+#[test]
+fn an_agent_that_just_died_is_not_idle_until_its_shell_says_so() {
+    let home = Home::with_an_agent("gone-now");
+    home.begin();
+    let shell = sofya_kernel::child(home.list.process(1).unwrap().unwrap()).unwrap().unwrap();
+    let shell = Pid::from_raw(shell.try_into().unwrap()).unwrap();
+    kill_process(shell, Signal::STOP).unwrap();
+    home.end_the_agent();
+    thread::scope(|scope| {
+        let wait = scope.spawn(|| home.with_zsh(&["wait-window", "-t", "%1"]));
+        thread::sleep(Duration::from_millis(500));
+        kill_process(shell, Signal::CONT).unwrap();
+        assert_eq!(wait.join().unwrap(), (1, "ended 137".into()));
+    });
 }
 
 /// The whole brief of one went to its shell, since nobody had looked.
