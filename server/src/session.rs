@@ -1749,7 +1749,17 @@ impl Session<'_> {
         }
         let Some(window) = self.clients.iter_mut().find(|client| client.takes_rows()) else { return Ok(()) };
         let age = self.ahead.age;
-        match self.ahead.next(&mut self.terminal, self.size.cell)? {
+        let next = match self.ahead.next(&mut self.terminal, self.size.cell) {
+            Ok(next) => next,
+            // These rows only save a wait. Without them the window asks as it did before, and the shell goes on.
+            Err(error) => {
+                eprintln!("no rows ahead of time: {error}");
+                self.ahead.forget();
+                self.goes_ahead = false;
+                None
+            }
+        };
+        match next {
             _ if self.ahead.age != age => self.stale = true, // the window has to hear of it first, with a screen
             Some(rows) => drop(window.give_rows(rows)),      // if it's gone, the next `poll` says so
             None => self.goes_ahead = false,
