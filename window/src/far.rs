@@ -913,7 +913,16 @@ impl Machine {
 
     /// Takes news of the machine, with their sizes. True if they're worth saving.
     fn take(&mut self, news: &News, weighed: &Weighed, is_first: bool) -> bool {
-        let is_new = |window: &Window| self.windows.get(&window.number).is_none_or(|before| before.pane != window.pane);
+        // Compared as they're kept: without what `store` leaves out, or a machine with a field that this build doesn't
+        // know would have news worth saving in every line.
+        let is_new = |window: &Window| {
+            self.windows.get(&window.number).is_none_or(|before| {
+                let mut pane = window.pane.clone();
+                pane.rest.clear();
+                pane.name = readable(&pane.name);
+                before.pane != pane
+            })
+        };
         let changed = is_first || !news.gone.is_empty() || news.windows.iter().any(is_new);
         if is_first {
             self.home = news.home.clone().filter(|home| home.is_absolute() && home.as_os_str().len() <= LONGEST_HOME);
@@ -1259,6 +1268,17 @@ mod tests {
         machine.hear(&news(&[said], &[]), true);
         let asked: Vec<_> = machine.all_details().flat_map(|(_, does)| does.unwrap().4).map(|one| one.pane).collect();
         assert_eq!(asked, [Far::pane(1, 9)], "the other one is the window 5 of the machine 3: {asked:?}");
+    }
+
+    /// A newer Sofya says things of a window that this build doesn't know, in every line.
+    #[test]
+    fn what_this_build_does_not_know_of_a_window_is_no_news_worth_saving() {
+        let mut machine = Machine { slot: 1, ..Machine::default() };
+        let later = window(7, 1, "/").replacen(r#""session":"a""#, r#""session":"a","later":[1]"#, 1);
+        let said = news(&[later], &[]);
+        assert!(machine.hear(&said, true));
+        assert!(!machine.hear(&said, false), "the same line again");
+        assert!(machine.hear(&news(&[window(7, 1, "/tmp")], &[]), false), "and what it knows still is");
     }
 
     #[test]
