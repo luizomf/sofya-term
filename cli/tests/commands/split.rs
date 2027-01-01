@@ -155,6 +155,25 @@ fn while_nobody_can_tell_which_windows_are_split_only_a_number_says_which_shell(
     assert_eq!(home.file("panes/splits"), "{\"win", "and the file stays for who can read it");
 }
 
+/// A script would take the windows of somebody apart who only went back to an older version for a while.
+#[test]
+fn only_a_person_begins_again_the_file_of_what_is_split() {
+    let (home, [one, ..]) = three("split-again");
+    let file = home.list.folder().join("splits");
+    let kept = || fs::read_to_string(file.with_extension("unread")).unwrap_or_default();
+    for line in [&["split-window", "-d", "-t", &one, "cat"][..], &["join-pane", "-d", "-s", "%1", "-t", &one]] {
+        fs::write(&file, "{\"win").unwrap();
+        let (_, why) = home.run(line).unwrap_err();
+        assert!(why.contains("panes/splits") && why.contains("a person who splits one"), "{why}");
+        assert_eq!((home.file("panes/splits"), kept()), ("{\"win".into(), String::new()));
+        assert_eq!(home.by_hand(Some(1), line).0, 0);
+        assert_eq!(kept(), "{\"win");
+        assert!(!home.panes().is_empty() && home.list.read_windows().unwrap().1.damage().is_none());
+        fs::remove_file(file.with_extension("unread")).unwrap();
+    }
+    assert!(drawn(&home, &one).contains("%1"), "{}", drawn(&home, &one));
+}
+
 /// The shells of a window as text, with how much of the room each half has.
 fn drawn(home: &Home, pane: &str) -> String {
     fn draw(shape: &Shape) -> String {

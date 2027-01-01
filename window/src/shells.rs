@@ -391,7 +391,10 @@ impl Shells {
     /// See `List::join`.
     pub fn join(&self, pane: u32, spot: Spot) -> io::Result<()> {
         let sent = self.move_there(pane, |pane| Order::Join(pane, spot.renumbered(far::number)));
-        sent.unwrap_or_else(|| self.here.join(pane, spot)?.map_err(io::Error::other))
+        sent.unwrap_or_else(|| {
+            self.here.set_splits_aside()?;
+            self.here.join(pane, spot)?.map_err(io::Error::other)
+        })
     }
 
     /// See `List::exchange`.

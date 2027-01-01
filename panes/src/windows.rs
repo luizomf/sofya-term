@@ -113,7 +113,11 @@ impl<'a> Windows<'a> {
     /// Why the window in a place may not be the one that somebody means, if that is so.
     pub(crate) fn doubt(&self, target: &str) -> Option<String> {
         let lost = self.lost.map(|lost| format!("%{lost} can't be read, and may have been {target}"));
-        let unknown = || self.damage.as_ref().map(|why| format!("which windows are split can't be read ({why})"));
+        let unknown = || {
+            self.damage
+                .as_ref()
+                .map(|why| format!("panes/splits, which says what windows are split, can't be read ({why})"))
+        };
         lost.or_else(unknown).map(|why| format!("{why}: say which one by its %NUMBER"))
     }
 

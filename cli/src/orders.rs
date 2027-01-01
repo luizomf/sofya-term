@@ -180,6 +180,7 @@ fn follow(list: &List, order: Order) -> io::Result<Option<u32>> {
         Order::CloseWindow(number, asleep_too) => drop(list.close_window(number, asleep_too, || false)?),
         Order::Split(spot, folder) => return split(list, spot, folder).map(Some),
         Order::Join(number, spot) => {
+            list.set_splits_aside()?;
             list.join(number, spot)?.map_err(io::Error::other)?;
             return Ok(Some(number));
         }
@@ -190,6 +191,7 @@ fn follow(list: &List, order: Order) -> io::Result<Option<u32>> {
             return Ok(Some(number));
         }
         Order::Alone(number) => {
+            list.set_splits_aside()?;
             list.alone(number)?.map_err(io::Error::other)?;
             return Ok(Some(number));
         }
@@ -258,6 +260,7 @@ fn close(list: &List, number: u32, asleep_too: bool) -> io::Result<()> {
 pub fn split(list: &List, spot: Spot, folder: Option<PathBuf>) -> io::Result<u32> {
     let like = || list.read().ok()?.into_iter().find(|pane| pane.number == spot.of);
     let folder = folder.filter(|folder| folder.is_dir()).or_else(|| list.folder_of(&like()?)).or_else(env::home_dir);
+    list.set_splits_aside()?; // only a person asks for this, in an app or in `attach`
     let pane = list.split(spot, |_| Pane { folder, ..Pane::default() })?;
     pane.map(|pane| pane.number).map_err(io::Error::other)
 }

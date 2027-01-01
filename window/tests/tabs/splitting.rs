@@ -479,6 +479,80 @@ fn a_shell_goes_to_another_tab_or_to_one_of_its_own() {
     until_drawn(&app.list, "all alone", &["2", "1", "4", "3"]);
 }
 
+/// A later version may write which are split in a way that this one doesn't know.
+const LATER: &str = r#"{"windows":[{"shape":{"tabs":[2,3]}}]}"#;
+
+fn spoil(list: &List) {
+    let file = list.folder().join("splits");
+    let _ = fs::remove_file(file.with_extension("unread"));
+    sofya_panes::replace(&file, LATER.as_bytes()).unwrap(); // the app watches the folder, where any build renames one
+}
+
+fn until_kept(list: &List) {
+    let old = || fs::read_to_string(list.folder().join("splits.unread")).unwrap_or_default();
+    until("the old one is kept", || old() == LATER, old);
+}
+
+/// Otherwise nobody could split a window until they found the file and deleted it.
+#[test]
+fn whoever_splits_or_carries_a_shell_begins_again_a_file_that_makes_no_sense() {
+    let mut app = App::with_two("splits-unread");
+    let half = app.size()[1];
+    let until_alone = |app: &mut App| until("it has all the room", || app.size()[1] > half * 3 / 2, String::new);
+    spoil(&app.list);
+    until_drawn(&app.list, "each is alone", &["2", "3", "1"]);
+    until_alone(&mut app);
+    app.until_in("the one in front stays", 2);
+    app.until_the_shell_answers();
+    app.press(SPLIT.0, SPLIT.1);
+    until_drawn(&app.list, "a key splits", &["(2 | 4)", "3", "1"]);
+    until_kept(&app.list);
+    app.until_in("with the keyboard", 4);
+
+    spoil(&app.list);
+    until_drawn(&app.list, "alone again", &["2", "4", "3", "1"]);
+    until_alone(&mut app);
+    app.until_the_shell_answers();
+    app.say("hold 40 628");
+    app.until_in("what was pressed", 2);
+    for to in ["40 400", "480 590"] {
+        app.say(&format!("drag {to}"));
+    }
+    app.say("release 480 590");
+    until_drawn(&app.list, "the mouse takes one beside another", &["(4 - 2)", "3", "1"]);
+    until_kept(&app.list);
+
+    spoil(&app.list);
+    until_drawn(&app.list, "and again", &["2", "4", "3", "1"]);
+    until_alone(&mut app);
+    app.until_the_shell_answers();
+    app.say("hold 40 628");
+    app.until_in("what was pressed", 2);
+    for to in ["40 400", "800 15"] {
+        app.say(&format!("drag {to}"));
+    }
+    app.say("release 800 15");
+    until("a tab of its own", || app.tabs().len() == 2, || format!("{:?}", app.tabs()));
+    until_kept(&app.list);
+}
+
+#[test]
+fn whoever_splits_on_another_machine_begins_its_file_again_too() {
+    let (mut app, machines) = App::with_machines("splits-unread-there", &["box"]);
+    let there = &machines[0];
+    let here = sofya_panes::name_after(Some(&app.folder));
+    app.until("it opens", &[&here], 1);
+    app.until_the_shell_answers();
+    app.type_in("--host box");
+    app.until_tabs("a tab there", &[&here, &App::there(1, "home")]);
+    app.place();
+    spoil(&there.list);
+    app.press(SPLIT.0, SPLIT.1);
+    app.until_panes("with the keyboard", &[1, far(1, 2)]);
+    until_drawn(&there.list, "there too", &["(1 | 2)"]);
+    until_kept(&there.list);
+}
+
 /// Over its own tab there's nowhere else to go, also when that is the only one and has all the row.
 #[test]
 fn a_shell_gets_a_tab_of_its_own_after_the_one_where_it_is_or_before_it() {

@@ -87,6 +87,7 @@ impl App {
                 return Ok(true);
             }
             (Some(_), Some(spot)) => {
+                self.list.here().set_splits_aside()?;
                 if let Err(why) = self.list.here().join(pane, spot)? {
                     eprintln!("%{pane} stays a window of its own: {why}");
                 }

@@ -21,6 +21,7 @@ pub fn split_window(list: &List, arguments: &[OsString]) -> Done {
     let (panes, splits) = list.read_windows()?;
     let windows = Windows::of(&panes, &splits);
     let (spot, size) = spot(list, &windows, &given, None)?;
+    begin_again(list)?;
     let pane = list.split(spot, |_| new.pane(size))??;
     new.begin(list, &given, &pane)
 }
@@ -33,12 +34,19 @@ pub fn join_pane(list: &List, arguments: &[OsString]) -> Done {
     let joins = pane(list, &windows, &given, 's')?;
     check_read(joins)?;
     let (spot, _) = spot(list, &windows, &given, Some(joins.number))?;
+    begin_again(list)?;
     list.join(joins.number, spot)??;
     let (comes, other) = (goes_there(&given), windows.of_pane(spot.of));
     if !comes && other.is_some_and(|other| other.session() != joins.session) {
         list.keep(joins)?; // no user of that session asked for it, so it doesn't end with a tab there
     }
     Ok(comes.then_some(joins.number))
+}
+
+/// If the file that says which windows are split makes no sense, a person begins another one with their split. A script
+/// doesn't: a later version may have left it, and nobody would know where their windows went.
+fn begin_again(list: &List) -> io::Result<()> {
+    if io::stdin().is_terminal() { list.set_splits_aside() } else { Ok(()) }
 }
 
 /// Makes a shell a window of its own, the last of its session.

@@ -70,6 +70,7 @@ together, and a **session** is only a name that panes share. Everything is in `~
 | `next` | the number for the next pane |
 | `ended/17` | the exit code of a pane that is gone, for a day |
 | `between/` | what a window knows of another that it works with: `agent-18-20` names the agent of `%20` that `%18` wrote to, `owed-18-20` says that `%18` has to hear how that one stopped, `told-18-20` how often one of them did, and `begun-18-20` that `%18` typed a message there with no Enter yet. `waits-18-20-4711` and `watch-18-20` are locks of a process that waits and of one that watches, and `lock` is for who changes these files |
+| `panes/splits.unread` | the last `panes/splits` that made no sense, once a person split a window again |
 | `windows.json` | the app's windows, their tabs, and those that were closed |
 | `windows.unread` | the last `windows.json` that made no sense |
 | `tabs/` | which panes have a tab, a file for each app |

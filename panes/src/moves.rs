@@ -66,7 +66,8 @@ impl Draft {
     /// Changes which panes are one window. That also takes out what is in none any more.
     fn reshape(&mut self, change: impl FnOnce(&mut Splits) -> Result<(), String>) -> Result<(), String> {
         if let Some(why) = self.splits.damage() {
-            return Err(format!("which windows are split can't be read: {why}"));
+            let kept = "a person who splits one begins another file, and this one is kept as panes/splits.unread";
+            return Err(format!("panes/splits, which says what windows are split, can't be read: {why}; {kept}"));
         }
         let mut splits = self.splits.clone();
         let windows = self.windows();

@@ -557,6 +557,10 @@ can do. `TERM_PROGRAM` is `sofya`.
   `unread` only means that Sofya couldn't look right now.
 - **Your tabs aren't as you left them,** and there's a `~/.local/state/sofya/windows.unread`. The file that says which tabs you had made no
   sense, so Sofya began with what runs, and that's the old file.
+- **Shells that were side by side are each a window now,** and a command with `-t notes:2` says that `panes/splits` can't be read. Nothing
+  ended: that file made no sense to this version, as when a later one wrote it. Split a window or carry a shell somewhere, and Sofya begins
+  the file again. The old one is `~/.local/state/sofya/panes/splits.unread`. Until then, a command finds a shell by its number, as in
+  `-t %17`.
 - **To report a bug,** put what `sofya --version --verbose` prints in the [report](https://github.com/luizomf/sofya-term/issues/new/choose).
   It says which build you have and which the servers that run are, which may be older, and your system, with no path, user or machine name.
 - **The panel still lists a machine that's gone.** It does while a tab has it. Go to one of its windows, close the tab with `Cmd+W`, or

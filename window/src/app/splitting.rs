@@ -49,7 +49,7 @@ impl App {
             let spot = spot.renumbered(number);
             self.ask_to_move(pane, |pane| Order::Join(pane, spot), Then::Show(Spot::default())).map(drop)
         } else {
-            let joined = self.list.here().join(pane, spot).map_err(Into::into).and_then(|joined| Ok(joined?));
+            let joined = self.list.join(pane, spot).map_err(Into::into);
             joined.and_then(|()| self.show(events, pane, None))
         };
         self.settle(events, done);
@@ -60,8 +60,7 @@ impl App {
         let done = if machine_of(pane).is_some() {
             self.ask_to_move(pane, Order::Alone, Then::ShowAfter(id, after)).map(drop)
         } else {
-            let alone = self.list.here().alone(pane).map_err(Into::into).and_then(|alone| Ok(alone?));
-            alone.and_then(|()| self.show_after(events, id, pane, after))
+            self.alone_here(pane).and_then(|()| self.show_after(events, id, pane, after))
         };
         self.settle(events, done);
     }
@@ -83,6 +82,11 @@ impl App {
         window.add(tab, window.place_after(after));
         self.forget_closed(found);
         Ok(())
+    }
+
+    fn alone_here(&self, pane: u32) -> Outcome<()> {
+        self.list.here().set_splits_aside()?;
+        Ok(self.list.here().alone(pane)??)
     }
 
     fn break_off_here(&mut self, pane: u32) -> Outcome<()> {
