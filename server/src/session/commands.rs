@@ -444,14 +444,15 @@ impl Session<'_> {
         let now = Instant::now();
         let is_unknown = self.turn.wants_to_know(now);
         if !is_unknown && !self.clients.iter().any(|client| client.errand.is_some() || client.follows) {
-            self.turn.ending = None;
             return Ok(());
         }
         if is_unknown && self.is_unread() {
             self.turn.see_unread(now);
         }
         self.turn.look_again(now);
-        self.turn.ending = self.is_ending().then(|| self.turn.ending.unwrap_or(now));
+        if self.clients.iter().any(|client| matches!(client.errand, Some(Errand::Wait(..)))) {
+            self.note_ending(now);
+        }
         let mut next = self.turn.next_look(now);
         for index in 0..self.clients.len() {
             let Some(client) = self.clients.get_mut(index) else { break };
@@ -640,6 +641,15 @@ impl Session<'_> {
                 || self.reporter.as_ref().is_some_and(|(group, _)| has_ended(*group)))
     }
 
+    /// A shell that hangs, or one that took the place of the first and marks nothing, never says how the agent ended. So
+    /// that is waited for only once for each agent, however many ask.
+    fn note_ending(&mut self, now: Instant) {
+        let agent = self.reporter.as_ref().map(|(group, _)| *group);
+        let noted = self.turn.ending.filter(|(whose, _)| *whose == agent && !self.turn.reports().is_empty());
+        let is_given_up = noted.is_some_and(|(_, since)| now >= since + LONGEST_PROMPT);
+        self.turn.ending = (is_given_up || self.is_ending()).then(|| noted.unwrap_or((agent, now)));
+    }
+
     fn is_shell_again(&self, front: Pid) -> bool {
         let is_first = self.turn.runs != Runs::Command && Some(front) == self.leader;
         let reporter = self.reporter.as_ref().filter(|(group, _)| *group == front);
@@ -744,8 +754,7 @@ impl Session<'_> {
         let (turn, mixed) = (self.turn.number, self.turn.number != asked);
         let done = |how| Ok(Progress::Done(Reply::Waited { turn, how, mixed }));
         let mut verdict = self.turn.verdict(self.printed, now);
-        // A shell that hangs, or one that took the place of the first and marks nothing, never says it.
-        let is_ending = self.turn.ending.is_some_and(|since| now < since + LONGEST_PROMPT);
+        let is_ending = self.turn.ending.is_some_and(|(_, since)| now < since + LONGEST_PROMPT);
         if matches!(verdict, Verdict::Stopped(_)) && is_ending {
             verdict = Verdict::Later(Some(PACE));
         }

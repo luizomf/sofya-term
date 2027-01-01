@@ -1474,7 +1474,7 @@ impl<'a> Session<'a> {
         let has_ended = |shell: Pid| sofya_kernel::all_ended(shell.as_raw_nonzero().get().unsigned_abs());
         if !self.leader.is_some_and(has_ended) {
             self.typed_at = Instant::now();
-            self.is_busy &= front != self.leader;
+            self.is_busy &= front.is_none() || front != self.leader;
         }
         self.watched.hurry();
         self.stale |= self.scrolled()?.below > 0 || self.terminal.selection()?.is_some();

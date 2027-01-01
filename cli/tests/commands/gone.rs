@@ -178,6 +178,21 @@ fn nor_is_it_while_its_shell_gets_ready_for_the_prompt() {
     }
 }
 
+/// Nobody will ever say how an agent ended in a shell that marks nothing, inside one that does.
+#[test]
+fn a_shell_that_says_nothing_is_waited_for_once() {
+    let home = Home::with_an_agent("gone-unmarked");
+    assert_eq!(home.type_there(&["sh -ic 'sh agent; cat'"]), (0, "idle".into()));
+    home.end_the_agent();
+    let wait = || {
+        let start = Instant::now();
+        assert_eq!(home.with_zsh(&["wait-window", "-t", "%1", "--timeout", "30"]), (0, "idle".into()));
+        start.elapsed()
+    };
+    let waits = [wait(), wait()];
+    assert!(waits[0] > Duration::from_secs(5) && waits[1] < Duration::from_secs(5), "{waits:?}");
+}
+
 /// The whole brief of one went to its shell, since nobody had looked.
 #[test]
 fn an_agent_that_never_opened_gets_no_message_either() {

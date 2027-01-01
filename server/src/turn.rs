@@ -12,6 +12,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use rustix::process::Pid;
 use sofya_wire::{Activity, Stop};
 
 /// How long a stop has to last after an Enter that came while something ran. On an idle machine a shell takes
@@ -140,8 +141,8 @@ pub struct Turn {
     answered: Option<(Stop, Instant)>,
     /// Until when a first word may come.
     starts: Option<Instant>,
-    /// Since when the program that reported has ended and its shell hasn't said how, while somebody waits for it.
-    pub ending: Option<Instant>,
+    /// The program that reported has ended and its shell hasn't said how, which somebody waits for since then.
+    pub ending: Option<(Option<Pid>, Instant)>,
 }
 
 /// What the program said since the last Enter.
