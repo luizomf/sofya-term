@@ -3,7 +3,8 @@
 use super::{far::far, *};
 
 /// Reports its state as an agent does. When it stops it also rings and notifies, a little later. `ask gone` waits until
-/// the test lets `gone` go on. After a `tell`, something that it started goes on.
+/// the test lets `gone` go on. After a `tell`, something that it started goes on. With `give` it has the agent in `work`
+/// ask something, and hears of that.
 pub const AGENT: &str = r#"
 say() { printf '\033]7501;%s\a' "$1"; }
 say 'state=idle:app=agent'
@@ -13,6 +14,7 @@ while read -r line; do
   until [ "${line##* }" = now ] || [ -e "$1.${line##* }" ]; do sleep 0.05; done
   case $line in
     *'ask '*) say 'state=blocked:kind=question:msg=dGVhPw=='; sleep 1.5; printf '\a\033]777;notify;Agent;It waits\a' ;;
+    *'give '*) "$2" type -t work --enter 'ask now' >> "$1"; say 'state=done' ;;
     *'tell '*) printf '\033]777;notify;Agent;Answered\a' ;;
     *) say 'state=done' ;;
   esac
@@ -52,7 +54,7 @@ impl App {
     fn begin_agent_by(&mut self, give: impl FnOnce(&mut Self, &str)) -> PathBuf {
         let (agent, log) = (self.folder.join("agent"), self.folder.join("log"));
         fs::write(&agent, AGENT).unwrap();
-        give(self, &format!("/bin/sh {} {}", agent.display(), log.display()));
+        give(self, &format!("/bin/sh {} {} {SOFYA}", agent.display(), log.display()));
         far::until("the agent is there", || log.exists(), String::new);
         thread::sleep(SETTLED);
         log
@@ -394,6 +396,46 @@ fn only_the_app_where_they_typed_calls() {
     let there = Some(far(1, 1));
     far::until("a key goes there, on another machine", || other.shown() == there, || format!("{:?}", other.shown()));
     assert_eq!(other.tabs(), shown, "in the tab that it had");
+}
+
+/// Both here and on another machine. The Enter of the user is long done with by then.
+#[test]
+fn what_an_agent_brings_of_another_one_calls() {
+    let (mut near, _machines) = App::with_machines("brings", &[]);
+    let first = sofya_panes::name_after(Some(&near.folder));
+    near.until("it opens", &[&first], 1);
+    near.until_the_shell_answers();
+    let there = near.begin_agent_by(|app, line| app.run(&["type", "-t", "%1", "--enter", "--no-wait", line]));
+    let mut app = near.beside("bringer");
+    let own = sofya_panes::name_after(Some(&app.folder));
+    app.until("the other opens", &[&own], 1);
+    app.until_the_shell_answers();
+    app.say("focus"); // or they never saw what it did on their Enter
+    let here = app.begin_agent();
+    app.say("text go now");
+    until_logged(&here, "go now");
+    thread::sleep(SETTLED);
+    app.open_tab();
+    app.until_the_shell_answers();
+    app.type_in("--host box");
+    app.until_tabs("it goes there", &[&own, &format!("{own}-2"), &App::there(1, &first)]);
+    app.type_there(&there);
+    app.press("19 2", "command");
+    app.until_the_shell_answers(); // so they are at neither
+    let calls = [
+        format!("1|bash · {own}||Another agent waits for an answer: tea?"),
+        format!("{}|bash · {first} · box||Another agent waits for an answer: tea?", far(1, 1)),
+    ];
+    for (one, log, calls) in [(&app, &here, &calls[..1]), (&near, &there, &calls[..])] {
+        let worker = log.with_extension("worker");
+        let agent = one.folder.join("agent");
+        one.run(&["new", "-d", "-s", "work", "/bin/sh", agent.to_str().unwrap(), worker.to_str().unwrap()]);
+        far::until("it's there", || worker.exists(), String::new);
+        one.run(&["type", "-t", "%1", "--enter", "--no-wait", "give now"]);
+        until_logged(log, "give now");
+        app.until_called("nobody else can answer", &calls.iter().map(|call| &**call).collect::<Vec<_>>());
+    }
+    assert_eq!(near.called(), [""; 0], "nobody typed there");
 }
 
 /// The machine comes last, after the number, as in the panel, since `-t` takes what is before it.

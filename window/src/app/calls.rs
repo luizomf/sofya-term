@@ -1,7 +1,7 @@
 //! How the app calls its user: it follows what runs in each window, with or without a tab, notes what they did, and
 //! shows the notifications. `../calls.rs` decides when to call, and `../notice.rs` when the screen is free for it.
 
-use std::{collections::HashMap, io::ErrorKind, mem, time::Instant};
+use std::{collections::HashMap, io::ErrorKind, iter, mem, time::Instant};
 
 use sofya_panes::{Pane, index, is_plain, is_spent};
 use winit::window::WindowId;
@@ -39,11 +39,11 @@ impl App {
             if details.is_some() {
                 self.calls.meet(pane, was_there(), Instant::now());
             }
-            let Some((details, reports, doing, past)) = details else {
+            let Some((details, reports, doing, past, asked)) = details else {
                 self.hear_agent(pane, None);
                 continue;
             };
-            let before = past.map(Heard::Past).into_iter().chain(doing.map(Heard::Doing));
+            let before = iter::once(Heard::Asked(asked)).chain(past.map(Heard::Past)).chain(doing.map(Heard::Doing));
             for heard in before.chain([Heard::Does(details, reports)]) {
                 self.hear_agent(pane, Some(heard));
             }

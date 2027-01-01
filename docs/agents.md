@@ -28,6 +28,7 @@ Dock of a Mac, if Sofya may notify you, and on Linux in the taskbar of KDE and i
 | it answered sooner than that | calls when the minute is over, if you haven't been there |
 | you're looking at that window | doesn't call, unless you touch nothing for two minutes |
 | another agent, or a script, gave it the work | never calls. It's for whoever asked, even if that one is gone by then. [A small, dim sign](using.md#the-signs) says how it is |
+| that one asks something, and the agent that gave it the work knows and ends its turn without an answer | calls some ten seconds later, once for each question: nobody else is left to answer. The notification has the question, and goes to the agent you talk with |
 
 It makes no sound while a program listens to a microphone, or when nobody has touched the Mac for half an hour. While the screen is
 recorded or shared it shows only the marks, and the newest notification comes after. System Settings, Notifications and

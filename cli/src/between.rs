@@ -5,7 +5,9 @@
 //!
 //! These are small files in the folder `between`, named after both windows: `agent-18-20` says that %18 wrote to an
 //! agent in %20, `waits-18-20-4711` that process 4711 waits there until %20 is done, and `owed-18-20` that the agent in
-//! %18 has to hear how the one in %20 stopped, which `watch-18-20` sees to (`owed.rs`). No server knows of them.
+//! %18 has to hear how the one in %20 stopped, which `watch-18-20` sees to (`owed.rs`). `asks-18-20` is from when the
+//! one in %18 was told that the one in %20 asks something: the app calls its user if it ends its turn then. No server
+//! knows of them.
 
 use std::{
     collections::HashSet,
@@ -14,9 +16,10 @@ use std::{
     io::{self, ErrorKind},
     path::{Path, PathBuf},
     process, thread,
-    time::{Duration, Instant},
+    time::{Duration, Instant, UNIX_EPOCH},
 };
 
+use serde::{Deserialize, Serialize};
 use sofya_panes::{
     List, SHELLS,
     agents::{AGENTS, Agent},
@@ -34,6 +37,7 @@ const OWED: &str = "owed-";
 const WATCH: &str = "watch-";
 const TOLD: &str = "told-";
 const BEGUN: &str = "begun-";
+const ASKS: &str = "asks-";
 /// Longer than anybody works at one thing with another. A window's number never comes back, so an old file only takes
 /// room.
 const LONGEST_MEMORY: Duration = Duration::from_hours(24 * 30);
@@ -57,6 +61,29 @@ pub struct Debt {
     pub missing: u32,
     /// The other one has written since that message.
     pub wrote: bool,
+}
+
+/// What the agent in some window was told of: the one in `pane` asked something.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Question {
+    pub pane: u32,
+    /// When that was, in milliseconds since 1970. What that one asks since later is another question.
+    pub told: u64,
+}
+
+/// The questions that the agent in this window was told of. None if they can't be read: at worst nobody is called.
+#[must_use]
+pub fn asked(list: &List, by: u32) -> Vec<Question> {
+    let files = fs::read_dir(list.state().join(FOLDER)).into_iter().flatten().flatten();
+    let mut all: Vec<_> = files
+        .filter_map(|file| {
+            let (_, pane) = numbers(&file.file_name(), ASKS).filter(|(from, _)| *from == by)?;
+            let told = file.metadata().and_then(|file| file.modified()).ok()?.duration_since(UNIX_EPOCH).ok()?;
+            Some(Question { pane, told: u64::try_from(told.as_millis()).ok()? })
+        })
+        .collect();
+    all.sort_by_key(|question| question.pane); // or the same ones would look like news
+    all
 }
 
 pub struct Pair<'a> {
@@ -182,6 +209,13 @@ impl<'a> Pair<'a> {
     /// Whoever typed this knows how the other one stopped.
     pub fn settle(&self) {
         let _ = fs::remove_file(self.file(OWED)); // at worst, it hears it twice
+    }
+
+    /// Notes that whoever typed this was just told that the other one asks something.
+    pub fn bring(&self) {
+        if self.from != OUTSIDE {
+            let _ = self.turn().and_then(|_turn| replace(&self.file(ASKS), b"")); // or its user isn't called for it
+        }
     }
 
     /// Notes that nothing is owed for this message any more. It's another matter if one came since. This only deletes,
@@ -401,7 +435,7 @@ impl<'a> Pair<'a> {
             if is_a(WATCH) && File::open(old.path()).is_ok_and(|watch| watch.try_lock().is_ok()) {
                 let _ = fs::remove_file(old.path()); // whoever held it was killed
             }
-            if ![AGENT, OWED, TOLD, BEGUN].into_iter().any(is_a) {
+            if ![AGENT, OWED, TOLD, BEGUN, ASKS].into_iter().any(is_a) {
                 continue; // a lock, which goes with whoever holds it
             }
             let age = old.metadata().and_then(|file| file.modified()).ok().and_then(|then| then.elapsed().ok());

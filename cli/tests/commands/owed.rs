@@ -1,6 +1,7 @@
 //! An agent that gave another something to do hears how that one stopped, whatever it forgets.
 
 use rustix::process::{Pid, Signal, kill_process};
+use sofya_cli::{News, hear};
 
 use super::*;
 
@@ -138,9 +139,35 @@ fn a_question_is_told_and_then_the_end_too() {
     let home = Home::agents("owed-asks", 2);
     home.give("$SOFYA type -t %2 --enter --no-wait 'run ask'");
     home.is_told(1, "The agent in %2 asks something");
+    // The app calls its user if the first one leaves it at that.
+    let asked = || {
+        let mut relay = home.command(None, &["relay"]);
+        let mut relay = sofya_kernel::start(relay.stdin(Stdio::null()).stdout(Stdio::piped())).unwrap();
+        let news: News = hear(relay.stdout.as_mut().unwrap()).unwrap();
+        relay.kill().unwrap();
+        relay.wait().unwrap();
+        news.windows
+            .into_iter()
+            .map(|window| window.asked.iter().map(|one| one.pane).collect::<Vec<_>>())
+            .collect::<Vec<_>>()
+    };
+    home.until("a note of that, which goes to other machines too", || asked() == [vec![2], vec![]]);
     home.run(&["send-keys", "-t", "%2", "yes", "Enter"]).unwrap();
     home.is_told(1, "ended its turn");
+    assert!(!home.folder.join("between/asks-2-1").exists());
     assert_eq!(home.told(1).len(), 2, "{:?}", home.told(1));
+}
+
+#[test]
+fn one_that_waits_hears_of_the_question_too() {
+    let home = Home::agents("owed-waits", 2);
+    home.give("$SOFYA type -t %2 --enter 'run :'");
+    home.until_heard(2, "run :");
+    home.until("its end", || !home.folder.join("between/owed-1-2").exists());
+    assert!(!home.folder.join("between/asks-1-2").exists(), "that one asked nothing");
+    home.give("$SOFYA type -t %2 --enter 'run ask' > said");
+    home.until("the question", || home.file("said").starts_with("blocked"));
+    assert!(home.folder.join("between/asks-1-2").exists());
 }
 
 /// What it says is for the first message, and the second gets nothing.

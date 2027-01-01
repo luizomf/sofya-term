@@ -9,7 +9,8 @@
 //!
 //! An Enter is worth two calls at most: the first answer after it, and the end of everything that came of it. What the
 //! agent says in between, or later by itself, only gets a mark. A question always calls, since only the user can answer
-//! it.
+//! it. And so does the question of another agent that it was told of, if it ends its turn with that still open: see
+//! `calls/asked.rs`.
 //!
 //! An agent that left something running says that it works until all of that is done, though its answer is there. So if
 //! it rings or notifies while it works, that counts as an answer. Claude Code also reports when its turn is over and
@@ -19,6 +20,7 @@
 //! stays so until they come back to it from elsewhere, give it something, or take the mark off. That's no news, so it
 //! calls nobody.
 
+mod asked;
 mod follower;
 
 use std::{
@@ -27,7 +29,9 @@ use std::{
     time::{Duration, Instant},
 };
 
+use asked::Brings;
 pub use follower::{Heard, follow};
+use sofya_cli::Question;
 use sofya_panes::agents::AGENTS;
 use sofya_wire::{Activity, Details, Doing, Past, Stop};
 
@@ -171,6 +175,16 @@ struct Agent {
     /// Its own notification went to the user, while it isn't known whose it is.
     has_told: bool,
     unseen: Option<Unseen>,
+    /// When its turn ended, until somebody has looked whether it brings a question of another agent.
+    rested: Option<Instant>,
+    /// The questions of others that it was told of, when its state changed last.
+    asked: Vec<Question>,
+    /// The call is for such questions.
+    brings: Option<Brings>,
+    /// Since when it asks what its user was called for by way of another agent.
+    brought: Option<u64>,
+    /// When it called last.
+    called: Option<Instant>,
     due: Option<Instant>,
     limiter: Limiter,
 }
@@ -195,6 +209,11 @@ impl Agent {
             is_waiting: false,
             has_told: false,
             unseen: None,
+            rested: None,
+            asked: vec![],
+            brings: None,
+            brought: None,
+            called: None,
             due: None,
             limiter: Limiter::default(),
         }
@@ -239,6 +258,7 @@ impl Agent {
     /// the marks.
     fn meet(&mut self, now: Instant) {
         let is_theirs = self.owner == Owner::User;
+        self.rested = None;
         self.is_waiting = self.waits();
         let has_ended = self.is_waiting || matches!(self.stop, Some(Stop::Done(_) | Stop::Error(_)));
         let is_unseen = !self.seen && has_ended;
@@ -270,6 +290,10 @@ impl Agent {
         }
         let waits = self.waits();
         let waited = mem::replace(&mut self.is_waiting, waits);
+        if waits != waited && self.stop.is_none() {
+            self.rested = waits.then_some(now);
+            self.take_back();
+        }
         if self.is_waiting && !waited {
             self.answer(false, now);
         }
@@ -327,6 +351,7 @@ impl Agent {
     /// keeps its owner until an Enter of the user begins something else.
     fn leave(&mut self, now: Instant) {
         self.left = self.left.or(Some(now));
+        self.rested = None;
         if self.is_blocked() {
             self.unseen = None;
         }
@@ -347,6 +372,8 @@ impl Agent {
             self.unseen = None; // somebody answered
         }
         (self.stop, self.since, self.is_opened) = (stop, now, false);
+        self.rested = matches!(self.stop, Some(Stop::Done(_) | Stop::Error(_))).then_some(now);
+        self.take_back();
         match &self.stop {
             None => return self.began = now,
             Some(Stop::Blocked { .. }) if self.may_ask_them() => self.miss(Some(now), now),
@@ -387,6 +414,9 @@ impl Agent {
 
     /// Notes an end that nobody has seen. If it needs no call, one that is still due stays.
     fn miss(&mut self, call: Option<Instant>, now: Instant) {
+        if call.is_some() {
+            self.take_back(); // this one tells of that end too, when it's due
+        }
         self.unseen = match self.unseen {
             Some(before) if call.is_none() => Some(before),
             before => {
@@ -415,13 +445,18 @@ impl Agent {
             self.due = Some(call);
             return false;
         }
-        let calls = self.limiter.may_say(&self.said(), now);
+        let calls = self.limiter.may_say(&self.call(), now);
         if calls {
             self.unseen = self.unseen.map(|unseen| Unseen { call: None, ..unseen });
+            self.called = Some(now);
         } else {
             self.due = Some(now + MOMENT);
         }
         calls
+    }
+
+    fn call(&self) -> String {
+        self.brings.as_ref().map_or_else(|| self.said(), |brings| brings.words.clone())
     }
 
     /// Its user was there at this time.
@@ -546,6 +581,7 @@ impl Calls {
                 agent.look_for_a_wait(now);
             }
             Heard::Past(past) => self.agent(pane, now).learn(past),
+            Heard::Asked(asked) => self.agent(pane, now).asked = asked,
             Heard::Word(word) if self.takes_words(pane) => self.agent(pane, now).speak(word, now),
             Heard::Word(_) => {}
         }
@@ -646,15 +682,22 @@ impl Calls {
     /// they last did something there.
     pub fn look(&mut self, eyes: &HashMap<u32, Instant>, now: Instant) -> Vec<(u32, String)> {
         self.arrive(eyes.keys().copied().collect());
-        let calls = self
-            .agents
-            .iter_mut()
-            .filter_map(|(pane, agent)| agent.look(eyes.get(pane).copied(), now).then(|| (*pane, agent.said())));
-        calls.collect()
+        self.bring(now);
+        let mut calls = vec![];
+        let panes: Vec<_> = self.agents.keys().copied().collect();
+        for pane in panes {
+            self.look_again(pane);
+            let Some(agent) = self.agents.get_mut(&pane) else { continue };
+            if agent.look(eyes.get(&pane).copied(), now) {
+                calls.push((pane, agent.call()));
+                self.note_brought(pane);
+            }
+        }
+        calls
     }
 
     pub fn due(&self) -> Option<Instant> {
-        self.agents.values().filter_map(|agent| agent.due).min()
+        self.agents.values().flat_map(|agent| [agent.due, agent.rested.map(|rested| rested + LAG)]).flatten().min()
     }
 
     /// What a list says of each, if anything.

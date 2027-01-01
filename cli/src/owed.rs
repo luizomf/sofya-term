@@ -165,6 +165,7 @@ impl Watch<'_> {
         // It wrote, and then ended its turn: that's how it should be.
         if !(is_well && debt.missing == 0) {
             match self.tell(&end, debt.wrote)? {
+                Told::Yes if matches!(end, End::Told(Stop::Blocked { .. })) => self.pair.bring(),
                 Told::Yes => {}
                 Told::Later => {
                     self.next = Some(now + AGAIN);

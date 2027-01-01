@@ -293,6 +293,9 @@ fn finish(
         }
     };
     pair.settle();
+    if matches!(stop, Stop::Blocked { .. }) {
+        pair.bring();
+    }
     if stop == Stop::Gone {
         return Err(format!("%{pane} is gone: its shell ended").into());
     }
