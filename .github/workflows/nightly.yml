@@ -173,6 +173,6 @@ jobs:
           fi
           here=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY
           name=${TAG#v}
-          gh release create "$TAG" files/* --draft --target "$GITHUB_SHA" --title "Sofya ${name/-alpha./ alpha }" --notes "**This is an alpha:** anything may change from one to the next, and something may break on your machine. If it does, [tell me]($here/issues).
+          gh release create "$TAG" files/* --draft --target "$GITHUB_SHA" --title "Sofya ${name/-alpha./ alpha }" --notes "**This is an alpha:** anything may change from one to the next, and something may break on your machine. If it does, [tell me]($here/issues). When an update asks you to end your open shells first, its notes say so.
 
           [How to install it]($here/blob/main/docs/install.md), on a Mac or on Linux. It's what main was at $GITHUB_SHA."

@@ -20,9 +20,9 @@ Before the last one, open the draft on GitHub and write above its text what chan
 - **You don't want the draft?** `gh release delete v0.1.0-alpha.1`, and the next one gets its number.
 - **Only the last job, `draft`, failed?** Delete what it left, if anything, and `gh run rerun NUMBER --failed` goes on with the same files.
 
-Something broke? The fix is in the next alpha. The files of one that is out are never replaced by others, and GitHub's immutable releases, a
-setting of the repository, see to that. If they do harm the whole release goes, its number is never used again, and the notes of the next one say why:
-`gh release delete v0.1.0-alpha.2`. Then `gh release edit v0.1.0-alpha.1 --latest` has the links go to the one before.
+Something broke? The fix is in the next alpha. The files of one that is out are never replaced by others. If they do harm the whole release
+goes, its number isn't used again, and the notes of the next one say why: `gh release delete v0.1.0-alpha.2`. Then
+`gh release edit v0.1.0-alpha.1 --latest` has the links go to the one before.
 
 Later, once an alpha has settled, the workflow will make one by itself each night. A stable release comes after that: the very files of a
 build that somebody used for days with nothing broken, by `tools/release.sh`.
@@ -47,8 +47,8 @@ the environment `release` on GitHub, as `SOFYA_KEY` and `SOFYA_KEY_PASSWORD`.
 - That environment gives them to a workflow on main and to no other branch. A pull request never runs with them, whoever sent it.
 - Only the job `sign` asks for it. It gets the app from the job that built it, runs `tools/sign.sh`, and compiles nothing, so
   no build script of a dependency is ever in the same machine as the key. The job that may write to the releases never sees it.
-- So whoever can put a commit in main can have it, and so can who may change that environment. What users really trust is the GitHub account that owns this, with its tokens and the machines
-  that hold them: who has one of those needs no key to give everybody a bad file.
+- So whoever can put a commit in main can have it, and so can who may change that environment. What users really trust is the GitHub account that
+  owns this, with its tokens and the machines that hold them: who has one of those needs no key to give everybody a bad file.
 
 Lost or stolen, it takes a new one, and each user is asked for each permission once more. If it was stolen, the release says so, and that each user
 has to take back what they allowed, or an app signed with the old one still has it: `tccutil reset All io.github.luizomf.sofya-term`. To make one, where the
