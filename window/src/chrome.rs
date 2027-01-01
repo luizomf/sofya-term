@@ -875,8 +875,9 @@ impl Chrome {
         let look = self.dots_look.insert(look.unwrap_or_else(|| dots::Look::new(scale)));
         let dots = self.dots.iter().filter(|(pane, _)| Some(*pane) != headed); // the header is in their place
         let said = |place: &Place| dots.clone().find(|(pane, _)| *pane == place.pane).map(|(_, said)| *said);
-        let places = self.layout.places().filter_map(|place| Some((place.block?, said(place)?)));
-        places.flat_map(|(area, said)| look.marks(area, said)).collect()
+        let keyboard = self.layout.front().pane;
+        let places = self.layout.places().filter_map(|place| Some((place.block?, said(place)?, place.pane)));
+        places.flat_map(|(area, said, pane)| look.marks(area, said, self.lit && pane == keyboard)).collect()
     }
 
     #[expect(clippy::cast_possible_truncation, reason = "a screen's scale is 1, 2 or something between")]

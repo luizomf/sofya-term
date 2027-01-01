@@ -1,6 +1,6 @@
 //! Three dots: in the middle of the top of the window they are what one holds to move it, and each of several
-//! terminals has its own. They go yellow when somebody needs the user there. Where one terminal has all the room, a
-//! number beside them counts those that it hides.
+//! terminals has its own, in blue where the keyboard is. They go yellow when somebody needs the user there. Where one
+//! terminal has all the room, a number beside them counts those that it hides.
 
 use sofya_wire::Rgb;
 
@@ -54,15 +54,17 @@ impl Look {
         Self { scale, labels: Labels::cut(FONT_SIZE * scale, Cut::Medium) }
     }
 
-    /// Those of a terminal with this border. None if there's no room for them.
-    pub fn marks(&mut self, [left, top, width, height]: [i32; 4], said: Said) -> Vec<Mark> {
+    /// Those of a terminal with this border, which is `lit` if it has the keyboard. None if there's no room for them.
+    pub fn marks(&mut self, [left, top, width, height]: [i32; 4], said: Said, lit: bool) -> Vec<Mark> {
         let long = |length: f32| i32::from(whole(length * self.scale));
         if width < 4 * i32::from(STEP * step(self.scale)) || height < 2 * long(DROP) + long(f32::from(DOT)) {
             return vec![];
         }
         let middle = left + width / 2;
         let at = [middle, top + long(DROP)].map(|at| i16::try_from(at).unwrap_or(i16::MAX));
-        let mut marks = dots(at, self.scale, color(said.calls, REST)).to_vec();
+        // As the name of the window in front, in the row below.
+        let own = if lit && !said.calls { settings::now().theme.colors.palette[4] } else { color(said.calls, REST) };
+        let mut marks = dots(at, self.scale, own).to_vec();
         if said.hides > 0 {
             let [start, line] = [middle + long(ASIDE), top + long(LINE[0])];
             let baseline = self.labels.baseline(line, long(LINE[1]));
@@ -122,7 +124,7 @@ mod tests {
             let mut look = Look::new(scale);
             let area = [100, 50, 800, 600];
             let said = Said { hides: 12, ..Said::default() };
-            let (few, all) = (look.marks(area, Said::default()), look.marks(area, said));
+            let (few, all) = (look.marks(area, Said::default(), false), look.marks(area, said, false));
             let [left, top, right, bottom] = around(&few);
             assert!((left + right - 2 * 500).abs() <= 2, "in the middle: {left} to {right}");
             let first_row = area[1] + i32::from(whole(PADDING * scale));
@@ -137,11 +139,25 @@ mod tests {
         let yellow = settings::now().theme.colors.palette[3];
         let mut look = Look::new(2.0);
         let mut of = |own, hidden: &[Option<State>]| {
-            let marks = look.marks([0, 0, 800, 600], Said::new(own, hidden));
+            let marks = look.marks([0, 0, 800, 600], Said::new(own, hidden), true);
             [marks.first().unwrap().color == yellow, marks.last().unwrap().color == yellow]
         };
         assert_eq!(of(Some(State::Works), &[]), [false; 2]);
         assert_eq!(of(Some(State::Needs), &[None]), [true, false]);
         assert_eq!(of(None, &[None, Some(State::Needs)]), [false, true], "one that nobody sees needs them");
+    }
+    #[test]
+    fn only_those_of_the_terminal_with_the_keyboard_are_blue() {
+        let blue = settings::now().theme.colors.palette[4];
+        let mut look = Look::new(2.0);
+        let said = Said { hides: 1, ..Said::default() };
+        let mut blues = |said, lit| {
+            look.marks([0, 0, 800, 600], said, lit).iter().map(|mark| mark.color == blue).collect::<Vec<_>>()
+        };
+        assert!(blues(said, false).iter().all(|is_blue| !is_blue));
+        let lit = blues(said, true);
+        assert!(lit[..6].iter().all(|is_blue| *is_blue), "the three dots");
+        assert!(lit.len() > 6 && lit[6..].iter().all(|is_blue| !is_blue), "the number is about the others");
+        assert!(!blues(Said { calls: true, ..said }, true)[0], "one that needs them comes first");
     }
 }

@@ -157,6 +157,8 @@ with half of the room. On Linux they are `Ctrl+Shift+D` and `Ctrl+Shift+Alt+D`. 
 | give it more of the room, or less | `Control+Cmd` and an arrow, or drag the line between two | `sofya resize-pane -R 10`, `-x 30%` |
 | give all of them the same | `Control+Cmd+=` | |
 
+The one with the keyboard has its three dots in blue, and a lighter edge.
+
 With the mouse, go to the top of a shell, above its first row. A header comes there with what runs in it, how its agent is and since when, what
 the agent asks, and the folder if the others here are in another one. At its right are four buttons: a shell at the right, one below, all the room or
 back, and close. A click anywhere else on the header only goes to that shell. It leaves with the mouse, or as soon as you type, and no row moves.
