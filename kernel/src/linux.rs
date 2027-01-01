@@ -193,6 +193,12 @@ pub fn arguments(pid: u32) -> Option<Vec<OsString>> {
     Some(said.split(|byte| *byte == 0).map(|one| OsString::from_vec(one.into())).collect())
 }
 
+/// Whether this process is in a sandbox of macOS. There's nothing like it here: a container has processes of its own.
+#[must_use]
+pub const fn is_confined(_pid: u32) -> bool {
+    false
+}
+
 #[must_use]
 pub fn program(pid: u32) -> Option<PathBuf> {
     let path = fs::read_link(format!("/proc/{pid}/exe")).ok()?.into_os_string();

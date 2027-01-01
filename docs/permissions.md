@@ -81,9 +81,9 @@ signed with it. A file that you `cat` or a machine at the end of an `ssh` doesn'
 your `ssh`, and mind that `su` without `-`, `sudo -E` and `docker run -e` hand your variables on too. One that gets it all the same can't see which
 program is in front on your side, and after a few wrong guesses Sofya reads no more reports in that shell. Every program that you start in that window
 does have it, and so does whatever those start: the commands that an agent runs for you too, unless the agent takes it out first, as Pi does. Such a
-one can speak for any program of yours that is in front in that window. It can't for the shell itself, nor while Claude Code is in front, which tells
-Sofya by its own files and never by this code. The most that it gets is a line for Pi with another conversation and with others of [the options that
-Sofya knows](agents.md#pi-where-you-left-it), or no line. So a Pi that you began with `--tools read` may come back with more tools or with all of
+one can speak for any program of yours that is in front in that window. It can't for the shell itself, nor while Claude Code or Qwen Code is in
+front, which tell Sofya by their own files and never by this code. The most that it gets is a line for Pi with another conversation and with others
+of [the options that Sofya knows](agents.md#pi-where-you-left-it), or no line. So a Pi that you began with `--tools read` may come back with more tools or with all of
 them, and with `--no-extensions`, which you never typed, an extension that you set up to hold it back isn't loaded. With `--skill` it also has those of
 your own skills that a setting of Pi turns off, and those in `~/.pi/agent/skills` even if `PI_CODING_AGENT_DIR` or another `HOME` has it keep its files
 elsewhere. Sofya takes only an id and those options, writes the line itself, and leaves the Enter to you.
@@ -98,9 +98,11 @@ In `~/.local/state/sofya`, where only you can enter:
 - the name and the folder of each window, and the command that it began with, until it ends. **A password in a command that you gave to
   `sofya -e`, `new-window` or `new-session` is there too.** What `new-window -e NAME=VALUE` gives a command isn't written down;
 - the exit code of a window's command, for a day;
-- which conversation with Claude Code or Pi was in a window, with [the options that hold no secret](agents.md#claude-code-where-you-left-it), and
-  for Pi the number of its process, until you're done with it. For Claude Code, Sofya reads the names and the beginning of the files in
-  `~/.claude`, and what's said there goes nowhere;
+- which conversation with [an agent that comes back](agents.md#what-each-agent-has) was in a window, with
+  [the options that hold no secret](agents.md#claude-code-where-you-left-it), and for Pi the number of its process, until you're done with it. For
+  Claude Code, Sofya reads the names and the beginning of the files in `~/.claude`, and what's said there goes nowhere. For Qwen Code it
+  reads the files in `~/.qwen/sessions`, which say what is open. Those have a token of Qwen Code too, which Sofya never keeps. Of the conversations it
+  only looks at when each was last written;
 - your tabs, and the other machines that you went to, with the name, the folder and the command of each window there, and the names of
   the programs in it. [How to have Sofya forget them](using.md#when-something-looks-wrong);
 - in `files`, what was sent here from another machine, for a week;

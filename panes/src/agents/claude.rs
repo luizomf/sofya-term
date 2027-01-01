@@ -7,12 +7,11 @@ use std::{
     fs::{self, File},
     io::{BufRead as _, BufReader},
     path::PathBuf,
-    time::{Duration, UNIX_EPOCH},
 };
 
 use serde::Deserialize;
 
-use super::{Agent, Files, Input};
+use super::{Agent, Files, Input, was_there};
 use crate::Running;
 
 pub const CLAUDE: Agent = Agent {
@@ -39,7 +38,7 @@ pub const CLAUDE: Agent = Agent {
         goes_on: |id| file(id).is_some_and(|file| first_model(file).is_none_or(|model| model.starts_with("claude"))),
         is_open,
         spent: &["--continue", "--fork-session", "--from-pr", "--name", "--resume", "--session-id", "-c", "-n", "-r"],
-        frees: |name, value| name == SKIP || name == MODE && value != Some("plan"),
+        frees: Some(|name, value| name == SKIP || name == MODE && value != Some("plan")),
     }),
     // ──────────────────── a name, if it has one ─
     // ❯ a draft
@@ -78,10 +77,6 @@ pub const CLAUDE: Agent = Agent {
 const SKIP: &str = "--dangerously-skip-permissions";
 const MODE: &str = "--permission-mode";
 
-/// The file is written after the process has started. And Linux only tells the start to a hundredth of a second, by a
-/// clock that may have been set since.
-const SLACK: Duration = Duration::from_secs(2);
-
 /// What it writes of a process.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -94,20 +89,12 @@ struct Process {
     prompted_at: Option<u64>,
 }
 
-impl Process {
-    /// An agent that was killed leaves its file, and another program may have its number by now.
-    fn is_of(&self, process: u32) -> bool {
-        let said = UNIX_EPOCH.checked_add(Duration::from_millis(self.started_at) + SLACK);
-        sofya_kernel::began(process).zip(said).is_some_and(|(began, said)| began <= said)
-    }
-}
-
 /// One that a script runs (`claude -p`) keeps no file.
 fn running(process: u32) -> Option<Running> {
     let file = home()?.join("sessions").join(format!("{process}.json"));
     let said: Process = serde_json::from_slice(&fs::read(file).ok()?).ok()?;
-    let is_it = said.kind == "interactive" && said.is_of(process);
-    is_it.then_some(Running { agent: &CLAUDE, id: said.session_id, prompted_at: said.prompted_at })
+    let is_it = said.kind == "interactive" && was_there(process, said.started_at);
+    is_it.then_some(Running { agent: &CLAUDE, id: said.session_id, prompted_at: said.prompted_at, folder: None })
 }
 
 fn is_open(id: &str) -> bool {

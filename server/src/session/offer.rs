@@ -75,7 +75,7 @@ impl Session<'_> {
     pub(super) fn follow_talk(&mut self, now: Instant) {
         // A command that ran one ends with it, or says why it didn't, so its output tells.
         let says_how = self.turn.runs == Runs::Command || self.turn.marks();
-        self.talk.look(tcgetpgrp(&self.pty).ok(), says_how, now);
+        self.talk.look(self.leader, tcgetpgrp(&self.pty).ok(), says_how, now);
     }
 
     /// Takes the way back that a program reported. One that isn't in front only has a say about its own, and any other

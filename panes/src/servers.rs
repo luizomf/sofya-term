@@ -490,7 +490,7 @@ impl List {
         let shell = self.shell(number)?;
         let front = shell.and_then(sofya_kernel::foreground);
         let agent = front.and_then(|front| Some((Running::of(front)?, front)));
-        if let Some(conversation) = agent.and_then(|(agent, process)| agent.conversation(process)) {
+        if let Some(conversation) = agent.and_then(|(agent, process)| agent.conversation(process, shell)) {
             self.edit(number, |pane| pane.conversation = Some(conversation))?;
         }
         Ok(())

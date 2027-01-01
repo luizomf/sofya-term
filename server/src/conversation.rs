@@ -48,12 +48,13 @@ impl Talk {
         Self { conversation, offer, ..Self::default() }
     }
 
-    /// Looks at who is in front. `says_how` tells whether the shell will report how the command ended.
-    pub fn look(&mut self, front: Option<Pid>, says_how: bool, now: Instant) {
+    /// Looks at who is in front of this shell. `says_how` tells whether it will report how the command ended.
+    pub fn look(&mut self, shell: Option<Pid>, front: Option<Pid>, says_how: bool, now: Instant) {
         if let Some((front, running)) = front.and_then(|front| Some((front, Running::of(number(front))?))) {
             let agent = (front, Some(running));
             if self.agent.as_ref() != Some(&agent) {
-                self.conversation = agent.1.as_ref().and_then(|running| running.conversation(number(front)));
+                self.conversation =
+                    agent.1.as_ref().and_then(|running| running.conversation(number(front), shell.map(number)));
                 self.agent = Some(agent);
             }
             self.gone = None;

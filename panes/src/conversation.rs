@@ -1,7 +1,12 @@
 //! The conversation that an agent has in a pane, and the command that continues it, for a shell that opens there after
 //! the agent is gone. What differs from one agent to the next is in `agents`.
 
-use std::{env, ffi::OsString, path::Path, time::UNIX_EPOCH};
+use std::{
+    env,
+    ffi::OsString,
+    path::{Path, PathBuf},
+    time::UNIX_EPOCH,
+};
 
 use serde::{Deserialize, Serialize};
 
@@ -45,6 +50,8 @@ pub struct Running {
     pub(crate) id: String,
     /// When its user last sent something, if they did since it began, or since it was resumed.
     pub(crate) prompted_at: Option<u64>,
+    /// The only folder where its command finds the conversation, for one that looks in the folder of its shell.
+    pub(crate) folder: Option<PathBuf>,
 }
 
 impl Running {
@@ -54,20 +61,19 @@ impl Running {
         AGENTS.into_iter().find_map(|agent| (agent.files.as_ref()?.running)(process))
     }
 
-    /// Its conversation, if there's anything in it. If nobody has sent anything yet, as after it was resumed, this
-    /// reads a part of the file.
+    /// Its conversation, if there's anything in it and its command would find it from the folder where this shell is. If
+    /// nobody has sent anything yet, as after it was resumed, this reads a part of the file.
     #[must_use]
-    pub fn conversation(&self, process: u32) -> Option<Conversation> {
+    pub fn conversation(&self, process: u32, shell: Option<u32>) -> Option<Conversation> {
+        if self.folder.is_some() && self.folder != shell.and_then(sofya_kernel::cwd) {
+            return None;
+        }
         let (files, arguments) = (self.agent.files.as_ref()?, sofya_kernel::arguments(process)?);
         // Whoever asked for it by its ID knew that there was something in it.
         let has_some =
             self.prompted_at.is_some() || arguments.iter().any(|word| *word == *self.id) || (files.has_some)(&self.id);
-        has_some.then(|| Conversation {
-            agent: self.agent.app.into(),
-            id: self.id.clone(),
-            options: options(self.agent, files, &arguments),
-            owner: None,
-        })
+        let options = options(self.agent, files, &arguments).filter(|_| has_some)?;
+        Some(Conversation { agent: self.agent.app.into(), id: self.id.clone(), options, owner: None })
     }
 }
 
@@ -111,7 +117,7 @@ impl Conversation {
         let options = match &agent.files {
             _ if !is_id(&self.id) => return None,
             Some(files) if (files.goes_on)(&self.id) => {
-                options(agent, files, &self.options.iter().map(OsString::from).collect::<Vec<_>>())
+                options(agent, files, &self.options.iter().map(OsString::from).collect::<Vec<_>>())?
             }
             Some(_) => return None,
             None => known(agent, &self.options, env::home_dir().as_deref())?,
@@ -135,10 +141,12 @@ impl Conversation {
     }
 }
 
-/// The options that may be kept, from the whole command line.
-fn options(agent: &Agent, files: &Files, arguments: &[OsString]) -> Vec<String> {
+/// The options that may be kept, from the whole command line. None if it must not be offered without the others.
+fn options(agent: &Agent, files: &Files, arguments: &[OsString]) -> Option<Vec<String>> {
     let mut words = arguments.iter().map(|word| word.to_str().unwrap_or("-")).take_while(|word| *word != "--");
-    let (mut kept, mut knows_all) = (vec![], true);
+    // Some take a plain `false` as the value of the option before it, and `--` as that of `-i`, with more options after it.
+    let may_mislead = |word: &OsString| ["--", "false", "true"].iter().any(|one| word == one);
+    let (mut kept, mut knows_all) = (vec![], files.frees.is_some() || !arguments.iter().any(may_mislead));
     while let Some(word) = words.next() {
         let (name, value) = word.split_once('=').map_or((word, None), |(name, value)| (name, Some(value)));
         if agent.alone.contains(&word) {
@@ -152,9 +160,12 @@ fn options(agent: &Agent, files: &Files, arguments: &[OsString]) -> Vec<String> 
             knows_all = false;
         }
     }
-    // An unknown option may be what made it safe to skip questions, as `--tools` does. Then it has to ask again.
-    kept.retain(|(name, value)| knows_all || !(files.frees)(name, *value));
-    kept.into_iter().flat_map(|(name, value)| [Some(name), value]).flatten().map(str::to_owned).collect()
+    if !knows_all {
+        // An unknown option may be what made it safe to skip questions, as `--tools` does. Then it has to ask again.
+        let frees = files.frees?;
+        kept.retain(|(name, value)| !frees(name, *value));
+    }
+    Some(kept.into_iter().flat_map(|(name, value)| [Some(name), value]).flatten().map(str::to_owned).collect())
 }
 
 /// These options, if all of them are kept, each with its value, for a user with this home.
@@ -213,9 +224,13 @@ fn as_word(word: &str) -> String {
 mod tests {
     use super::*;
 
+    fn kept_of(agent: &Agent, line: &str) -> Option<String> {
+        let words: Vec<_> = line.split(' ').map(OsString::from).collect();
+        Some(options(agent, agent.files.as_ref().unwrap(), &words)?.join(" "))
+    }
+
     fn kept(line: &str) -> String {
-        options(AGENTS[0], AGENTS[0].files.as_ref().unwrap(), &line.split(' ').map(OsString::from).collect::<Vec<_>>())
-            .join(" ")
+        kept_of(AGENTS[0], line).unwrap()
     }
 
     #[test]
@@ -249,6 +264,38 @@ mod tests {
             }
         }
         assert_eq!(kept("claude --tools Read --permission-mode plan"), "--permission-mode plan");
+    }
+
+    /// By themselves they ask less than Claude Code does, so what is lost may be all that held them back.
+    #[test]
+    fn one_that_asks_little_is_not_offered_without_its_limits() {
+        let kept = |line: &str| kept_of(Agent::called("qwen-code").unwrap(), line);
+        for (line, wanted) in [
+            ("node /usr/bin/qwen", ""),
+            ("qwen --approval-mode plan -m any", "--approval-mode plan -m any"),
+            ("qwen --approval-mode=plan -d", "--approval-mode plan -d"),
+            ("qwen --safe-mode --resume 123 -c", "--safe-mode"),
+            ("qwen -i hello --bare", "--bare"),
+        ] {
+            assert_eq!(kept(line).as_deref(), Some(wanted), "{line}");
+        }
+        for line in [
+            "qwen --exclude-tools shell",
+            "qwen --approval-mode plan --sandbox",
+            "qwen --openai-api-key secret",
+            "qwen --approvalMode plan",
+            "qwen --approval-mode $(reboot)",
+            "qwen --approval-mode",
+            "qwen -dy",
+            "qwen --yolo false",
+            "qwen --safe-mode false",
+            "qwen --yolo=false",
+            "qwen -i -- --approval-mode plan",
+            "qwen -r -- --exclude-tools shell",
+            "node --max-old-space-size=4096 /usr/bin/qwen",
+        ] {
+            assert_eq!(kept(line), None, "{line}");
+        }
     }
 
     #[test]

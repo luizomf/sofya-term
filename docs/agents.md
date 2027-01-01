@@ -4,7 +4,7 @@ The first half is for you, who work with agents. The second is [for the agent](#
 part alone.
 
 - [When an agent needs you](#when-an-agent-needs-you), Sofya calls you
-- [What each agent has](#what-each-agent-has): Claude Code, Pi, and any other
+- [What each agent has](#what-each-agent-has): Claude Code, Pi, Qwen Code, and any other
 - [Let an agent use other windows](#let-an-agent-use-other-windows), and what happens to yours
 - [For the agent](#for-the-agent): the commands, how a wait ends, the exit codes
 
@@ -30,12 +30,12 @@ If you also have that window open in Sofya on another Mac, the one where you typ
 
 ## What each agent has
 
-| | Claude Code | Pi | one that sends OSC 7501 | any other program |
-| --- | --- | --- | --- | --- |
-| goes on when you close the window | yes | yes | yes | yes |
-| signs, and calls when it needs you | yes | yes | yes | only when it rings or notifies |
-| another agent can give it work and wait for the answer | yes | yes | yes | [until it's quiet](#a-program-that-doesnt-say-how-it-is), or by a text that it prints |
-| its conversation comes back after a restart | yes | yes | not yet | not yet |
+| | Claude Code, Pi, Qwen Code | one that sends OSC 7501 | any other program |
+| --- | --- | --- | --- |
+| goes on when you close the window | yes | yes | yes |
+| signs, and calls when it needs you | yes | yes | only when it rings or notifies |
+| another agent can give it work and wait for the answer | yes | yes | [until it's quiet](#a-program-that-doesnt-say-how-it-is), or by a text that it prints |
+| its conversation comes back after a restart | yes | not yet | not yet |
 
 ### Claude Code
 
@@ -96,6 +96,27 @@ runs before your Enter:
   **Any other isn't in the line, and Sofya can't know that it was there:** `--offline`, and whatever an extension added, such as `--plan`. If one of
   those held Pi back, type it again before your Enter.
 - It has to be in the folder of its shell, since Pi looks for its conversations there.
+
+### Qwen Code
+
+It says how it's doing by itself, and there's nothing to set up.
+
+<a id="qwen-code-where-you-left-it"></a>**After a restart** its way back is typed too, as [Claude Code's](#claude-code-where-you-left-it) is, and
+nothing runs before your Enter:
+
+```
+% qwen --approval-mode plan --resume 7c1e0a52-4b0f-4d0e-9a55-3f1f5f0c2b11
+```
+
+- The line has the options that Sofya knows: `--approval-mode`, `--yolo`, `--model`, `--bare`, `--safe-mode`, `--debug` and `--screen-reader`. Those
+  that said which conversation it was aren't needed any more. **With any other there's no line.** Qwen Code asks little unless it's told to, so
+  what's missing may be all that held it back. `qwen --resume` has the conversation then.
+- **A mode that you chose inside it isn't in the line.** With `Shift+Tab` you may have had it ask for everything, and it comes back in the mode
+  that the line says, or your settings.
+- It looks for its conversations in the folder where it starts. If it isn't in the folder of its shell, as after a `/cd`, there's no line.
+- It works for a `qwen` that you started yourself, and not for one in a script, by `npx` or in its own sandbox. If your shell sets `QWEN_HOME` or
+  `QWEN_RUNTIME_DIR`, Sofya doesn't see it, and there's no line.
+- Sofya finds the conversation in the files that Qwen Code keeps in `~/.qwen`. If a new version of it changes those, the lines stop coming.
 
 ### Any other agent
 
