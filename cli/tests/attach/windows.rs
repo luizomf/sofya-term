@@ -280,3 +280,72 @@ fn nothing_shows_in_a_window_of_sofya_or_with_nobody_to_see_it() {
     assert_eq!(inside.end(), Some(1));
     assert!(!inside.log.windows(8).any(|some| some == b"\x1b[?1049h"));
 }
+
+/// The second window of `three`, with another shell at its right.
+fn split(home: &Home, two: u32) -> u32 {
+    let spot = Spot { of: two, whole: false, side: Side::Right, share: 0.5 };
+    let pane = home.list.split(spot, Clone::clone).unwrap().unwrap();
+    home.start(&server(), &pane, &["/bin/sh", "-c", "echo this is beside; exec cat"]);
+    pane.number
+}
+
+#[test]
+fn an_arrow_goes_to_the_next_shell_of_a_window_and_the_other_keys_take_it_as_one() {
+    let home = Home::new("split");
+    let [one, two, _] = three(&home);
+    split(&home, two);
+    home.list.visit(one).unwrap();
+    thread::sleep(Duration::from_millis(3));
+    let mut outer = home.attach(&format!("%{two}"), SIZE);
+    outer.see("this is two");
+    for (keys, wanted, corner) in [
+        ("\x02\x1b[C", "beside", "[notes:2.2, 2 of 2]"),
+        ("\x02\x1b[B", "two", "[notes:2.1, 1 of 2]"),
+        ("\x02\x1b[D", "beside", "[notes:2.2, 2 of 2]"),
+        ("\x02n", "three", ""),
+        ("\x02p", "beside", ""), // where its user was in that window
+        ("\x02p", "one", ""),
+        ("\x022", "beside", ""),
+        ("\x02l", "one", ""), // and not the other shell of this window, though they were there later
+        ("\x02\x1b[C", "one", ""),
+    ] {
+        outer.say(keys.as_bytes());
+        outer.until(keys, |outer| {
+            let words = outer.words();
+            words.starts_with(&format!("this is {wanted}"))
+                && words.contains("of 2]") != corner.is_empty()
+                && words.contains(corner)
+        });
+    }
+    outer.say(b"\x022\x02w");
+    let lists = |line: &str| ["cat", "busybox"].map(|name| line.replace("cat", name));
+    outer.until("the list", |outer| lists("2* cat (2 of 2)").iter().any(|line| outer.text().contains(line)));
+    outer.say(b"\x02n\x02w");
+    outer.until("the list", |outer| lists("2 cat (2)").iter().any(|line| outer.text().contains(line)));
+}
+
+#[test]
+fn the_end_of_one_shell_leads_to_the_other_and_the_end_of_a_window_says_all_that_ends() {
+    let home = Home::new("split-end");
+    let [one, two, three] = three(&home);
+    let beside = split(&home, two);
+    let mut outer = home.attach(&format!("%{two}"), SIZE);
+    outer.see("this is two");
+    // The user was in `three` later than in the one beside, which is where they were working.
+    outer.say(b"\x02\x1b[C");
+    outer.see("this is beside");
+    home.list.visit(three).unwrap();
+    outer.say(b"\x02x");
+    outer.until("a question", |outer| outer.words().contains("y puts it to sleep"));
+    outer.say(b"y");
+    outer.see("this is two");
+    assert!(!home.list.is_awake(beside) && !home.list.is_gone(beside));
+    outer.say(b"\x02&");
+    outer.until("a question", |outer| {
+        let text = outer.text();
+        text.contains("all 2 shells end") && text.contains(&format!("%{beside} asleep")) && text.contains("y ends them")
+    });
+    outer.say(b"y");
+    outer.see("this is three");
+    assert!(home.list.is_gone(two) && home.list.is_gone(beside) && home.list.is_awake(one));
+}

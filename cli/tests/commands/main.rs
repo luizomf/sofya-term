@@ -30,6 +30,7 @@ mod owed;
 mod respawn;
 mod round;
 mod signed;
+mod split;
 
 use sofya_panes::{List, Pane};
 

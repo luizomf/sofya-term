@@ -27,6 +27,7 @@ use std::{
     io::{self, IsTerminal as _, Write as _},
     path::{self, Path, PathBuf},
     process::ExitCode,
+    time::Duration,
 };
 
 use between::Pair;
@@ -45,12 +46,14 @@ use respawn::respawn_window;
 use rustix::{process::getpgrp, termios::tcgetpgrp};
 use sofya_panes::text::quote;
 use sofya_panes::{
-    Damage, List, Pane, Start, address, check_session, current, entry, find, find_beside, find_from, free_session,
-    gives_way, is_plain, last, name_after, only_session, readable, session, sessions, shell,
+    Damage, Found, List, Pane, Start, Window as Tiles, Windows, check_session, current, entry, free_session, gives_way,
+    is_plain, last, name_after, only_session, readable, session, sessions, shell, without_damaged,
 };
 
 pub const USAGE: &str = include_str!("usage.txt");
 
+/// How long to wait for a server to say what runs there, only to name it.
+const NAMING: Duration = Duration::from_millis(200);
 /// The size of a window that was never shown, in a session where none was.
 const SIZE: [u16; 2] = [80, 24];
 /// A new shell gets only these from whoever types the command. An agent has variables that aren't for others, and a
@@ -301,7 +304,7 @@ pub fn run(words: &[OsString]) -> Outcome {
         check_beginning(name, [whole, short], arguments)?;
         let list = List::open()?;
         // Only a person changes what a tab shows. A script has no terminal as its input.
-        let typed = || own(&list, &list.read().ok()?).ok().map(|pane| pane.number);
+        let typed = || typed_from(&list);
         Ok(command(&list, arguments)?.map(|pane| (pane, io::stdin().is_terminal().then(typed).flatten())))
     };
     let done = if is_far(name) {
@@ -446,8 +449,12 @@ fn fail(failure: Failure, help: &str) -> Outcome {
 /// The window of this list where a person typed this.
 #[must_use]
 pub fn typed_in() -> Option<u32> {
-    let list = List::open().ok().filter(|_| io::stdin().is_terminal())?;
-    own(&list, &list.read().ok()?).ok().map(|pane| pane.number)
+    typed_from(&List::open().ok().filter(|_| io::stdin().is_terminal())?)
+}
+
+fn typed_from(list: &List) -> Option<u32> {
+    let (panes, splits) = list.read_windows().ok()?;
+    own_number(list, &Windows::of(&without_damaged(panes), &splits))
 }
 
 /// Whether `sofya` alone is for the window at the other end of an ssh.
@@ -539,27 +546,53 @@ fn parse_name(command: &str, arguments: &[OsString]) -> Result<(Given, String), 
     Ok((given, name))
 }
 
-fn target<'a>(list: &List, panes: &'a [Pane], given: &Given) -> Result<&'a Pane, Failure> {
+/// The window that `-t` names, wherever this was typed.
+fn target<'b, 'a>(list: &List, windows: &'b Windows<'a>, given: &Given) -> Result<&'b Tiles<'a>, Failure> {
     let target = given.text('t').map_err(Failure::Usage)?;
-    target.map_or_else(|| own(list, panes), |target| Ok(find(panes, target)?))
+    target.map_or_else(|| own(list, windows), |target| Ok(windows.find(target, None)?)).map(|found| found.window)
 }
 
 /// The window that this option names. The session may be left out: then it's the one where this was typed.
-fn window<'a>(list: &List, panes: &'a [Pane], given: &Given, option: char) -> Result<&'a Pane, Failure> {
-    let own = own(list, panes);
+fn window<'b, 'a>(
+    list: &List,
+    windows: &'b Windows<'a>,
+    given: &Given,
+    option: char,
+) -> Result<Found<'b, 'a>, Failure> {
+    let own = own(list, windows);
     let Some(target) = given.text(option).map_err(Failure::Usage)? else { return own };
-    Ok(find_from(panes, target, own.ok().map(|pane| pane.session.as_str()))?)
+    Ok(windows.find(target, own.ok().and_then(|own| own.pane))?)
 }
 
-/// The window where this was typed.
-fn own<'a>(list: &List, panes: &'a [Pane]) -> Result<&'a Pane, Failure> {
+/// The one shell that `-t` names, for a command that does something to it. In a split window a person goes from one to
+/// another all the time, so this never takes the one where they are.
+fn pane<'a>(list: &List, windows: &Windows<'a>, given: &Given) -> Result<&'a Pane, Failure> {
+    let found = window(list, windows, given, 't')?;
+    found.pane.ok_or_else(|| {
+        let runs = |pane: &Pane| {
+            let status = list.status_within(pane.number, NAMING).ok().flatten();
+            let program = status.and_then(|status| status.programs.first().cloned());
+            format!("%{} {}", pane.number, program.unwrap_or_else(|| pane.wakes_with()))
+        };
+        let all: Vec<_> = found.window.panes().map(runs).collect();
+        let address = windows.address(found.window);
+        Failure::Other(readable(&format!("{address} is {} shells, say which one: {}", all.len(), all.join(", "))))
+    })
+}
+
+/// The window where this was typed, and its pane there.
+fn own<'b, 'a>(list: &List, windows: &'b Windows<'a>) -> Result<Found<'b, 'a>, Failure> {
     // In tmux this variable is from the window where its server began, which may not be the one that shows it now.
     let own = env::var("SOFYA_PANE").ok().filter(|_| env::var_os("TMUX").is_none());
-    let own = own.ok_or_else(|| unsaid(panes, "this isn't typed in a window of Sofya: say which one with -t"))?;
+    let own = own.ok_or_else(|| unsaid(windows, "this isn't typed in a window of Sofya: say which one with -t"))?;
     if !is_inside(list) {
-        return Err(unsaid(panes, "this is typed in a window of another copy of Sofya: say which one with -t"));
+        return Err(unsaid(windows, "this is typed in a window of another copy of Sofya: say which one with -t"));
     }
-    Ok(find(panes, &own)?)
+    Ok(windows.find(&own, None)?)
+}
+
+fn own_number(list: &List, windows: &Windows<'_>) -> Option<u32> {
+    own(list, windows).ok()?.pane.map(|pane| pane.number)
 }
 
 /// Whether this runs in a window of this list, even through tmux. Another list may have a window with the same number.
@@ -571,13 +604,13 @@ fn is_inside(list: &List) -> bool {
 const NONE: &str = "there's no session yet: new-session begins one";
 
 /// Whether `ls` would show nothing.
-fn has_none(panes: &[Pane]) -> bool {
-    panes.iter().all(|pane| pane.covered)
+fn has_none(windows: &Windows<'_>) -> bool {
+    windows.panes().all(|pane| pane.covered)
 }
 
 /// Asks for a `-t`, unless there's no window that it could name.
-fn unsaid(panes: &[Pane], why: &str) -> Failure {
-    if has_none(panes) {
+fn unsaid(windows: &Windows<'_>, why: &str) -> Failure {
+    if has_none(windows) {
         return NONE.to_owned().into();
     }
     Failure::Usage(why.into())
@@ -594,17 +627,21 @@ fn say(lines: impl IntoIterator<Item = String>) -> Done {
 fn list_sessions(list: &List, arguments: &[OsString]) -> Done {
     let given = parse_alone("list-sessions", arguments, "", "F")?;
     let format = format(&given)?;
-    let panes = in_sight(list.read()?);
+    let (panes, splits) = list.read_windows()?;
+    let panes = in_sight(without_damaged(panes));
+    let windows = Windows::of(&panes, &splits);
     if let Some(format) = format {
         let current = sessions(&panes).into_iter().filter_map(|name| current(&panes, name));
-        return say_all(current.map(|pane| format.say(list, &panes, pane)));
+        return say_all(current.map(|pane| format.say(list, &windows, pane)));
     }
     let line = |name| {
         let (mut all, mut awake, mut is_shown) = (0, 0, false);
-        for pane in session(&panes, name) {
+        for window in windows.session(name) {
             all += 1;
-            awake += usize::from(list.process(pane.number)?.is_some());
-            is_shown |= answered(list.status(pane.number))?.is_some_and(|status| status.shown);
+            awake += usize::from(is_awake(list, window)?);
+            for pane in window.panes() {
+                is_shown |= answered(list.status(pane.number))?.is_some_and(|status| status.shown);
+            }
         }
         let windows = if all == 1 { "window" } else { "windows" };
         Ok(format!("{name}: {all} {windows}, {awake} awake{}", if is_shown { " (attached)" } else { "" }))
@@ -615,6 +652,16 @@ fn list_sessions(list: &List, arguments: &[OsString]) -> Done {
 /// The same as `say`, or the first error.
 fn say_all(lines: impl Iterator<Item = io::Result<String>>) -> Done {
     say(lines.collect::<io::Result<Vec<_>>>()?)
+}
+
+/// Whether any of its shells runs.
+fn is_awake(list: &List, window: &Tiles<'_>) -> io::Result<bool> {
+    for pane in window.panes() {
+        if list.process(pane.number)?.is_some() {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 /// What a server said. None also for one that hangs: it's awake, and nothing more is known.
@@ -634,43 +681,62 @@ fn list_windows(list: &List, arguments: &[OsString]) -> Done {
     let given = parse_alone("list-windows", arguments, "a", "tF")?;
     let format = format(&given)?;
     let all = given.has('a');
-    let panes = if all { in_sight(list.read_all()?) } else { list.read_all()? };
-    let only = if all { None } else { Some(target(list, &panes, &given)?.session.as_str()) };
+    let (panes, splits) = list.read_windows()?;
+    let panes = if all { in_sight(panes) } else { panes };
+    let windows = Windows::of(&panes, &splits);
+    let only = if all { None } else { Some(target(list, &windows, &given)?.session()) };
     // A window that can't be read may be of this session too.
-    let wanted = |pane: &&Pane| pane.damage.is_some() || only.is_none_or(|only| pane.session == only);
-    say_all(panes.iter().filter(wanted).map(|pane| line(list, &panes, pane, format.as_ref())))
+    let wanted =
+        |window: &&Tiles<'_>| window.first().damage.is_some() || only.is_none_or(|only| window.session() == only);
+    let lines = windows.iter().filter(wanted).map(|window| {
+        let address = windows.address(window);
+        let line = line(list, &windows, window.first(), (&address, is_awake(list, window)?), format.as_ref())?;
+        let count = window.panes().count();
+        Ok(if count == 1 || format.is_some() { line } else { format!("{line} [{count} panes]") })
+    });
+    say_all(lines)
 }
 
 fn list_panes(list: &List, arguments: &[OsString]) -> Done {
     let given = parse_alone("list-panes", arguments, "as", "tF")?;
     let format = format(&given)?;
     let all = given.has('a');
-    let panes = if all { in_sight(list.read_all()?) } else { list.read_all()? };
-    let target = if all { None } else { Some(window(list, &panes, &given, 't')?) };
+    let (panes, splits) = list.read_windows()?;
+    let panes = if all { in_sight(panes) } else { panes };
+    let windows = Windows::of(&panes, &splits);
+    let target = if all { None } else { Some(window(list, &windows, &given, 't')?.window) };
     let wanted = |pane: &&Pane| {
-        target.is_none_or(|one| if given.has('s') { pane.session == one.session } else { pane.number == one.number })
+        target.is_none_or(|one| if given.has('s') { pane.session == one.session() } else { one.has(pane.number) })
     };
-    say_all(panes.iter().filter(wanted).map(|pane| line(list, &panes, pane, format.as_ref())))
+    say_all(windows.panes().filter(wanted).map(|pane| {
+        let address = windows.address_of(pane).unwrap_or_default();
+        line(list, &windows, pane, (&address, list.process(pane.number)?.is_some()), format.as_ref())
+    }))
 }
 
 /// `notes:2 %17 awake vim ~/notes`, with the window's name if it has one. For a window that can't be read, its number
 /// and its file.
-fn line(list: &List, panes: &[Pane], pane: &Pane, format: Option<&Format<'_>>) -> io::Result<String> {
+fn line(
+    list: &List,
+    windows: &Windows<'_>,
+    pane: &Pane,
+    (address, is_awake): (&str, bool),
+    format: Option<&Format<'_>>,
+) -> io::Result<String> {
     if let Some(format) = format {
-        return format.say(list, panes, pane);
+        return format.say(list, windows, pane);
     }
     if let Some(damage) = &pane.damage {
         let how = if matches!(damage, Damage::Broken(_)) { "damaged" } else { "unread" };
         return Ok(format!("- %{} {how} - {} ({damage})", pane.number, short(&list.place(pane.number).file)));
     }
-    let is_awake = list.process(pane.number)?.is_some();
     let status = answered(list.status(pane.number))?;
     let program = status.as_ref().and_then(|status| status.programs.first()).map_or("-", String::as_str);
     let folder = status.as_ref().and_then(|status| status.folder.as_ref()).map(PathBuf::from);
     let folder = folder.or_else(|| pane.folder.clone()).map_or_else(|| "-".into(), |folder| short(&folder));
     let awake = if is_awake { "awake" } else { "asleep" };
     let name = if pane.name.is_empty() { String::new() } else { format!(" ({})", pane.name) };
-    Ok(format!("{} %{} {awake} {program} {folder}{name}", address(panes, pane), pane.number))
+    Ok(format!("{address} %{} {awake} {program} {folder}{name}", pane.number))
 }
 
 fn short(folder: &Path) -> String {
@@ -705,8 +771,9 @@ fn unnamed(panes: &[Pane], folder: &Path) -> String {
 /// nothing else.
 fn new_window(list: &List, arguments: &[OsString]) -> Done {
     let given = parse("new-window", arguments, "dP", "tnceF")?;
-    make(list, &given, |panes, folder| match target(list, panes, &given) {
-        Err(_) if !given.has('t') && has_none(panes) => Ok(unnamed(panes, folder)),
+    let (_, splits) = list.read_windows()?;
+    make(list, &given, |panes, folder| match target(list, &Windows::of(panes, &splits), &given) {
+        Err(_) if !given.has('t') && panes.iter().all(|pane| pane.covered) => Ok(unnamed(panes, folder)),
         // The same command worked while there was no session, so this says what changed.
         Err(Failure::Usage(_)) if !given.has('t') => {
             let one = panes.iter().find(|pane| !pane.covered).map_or("notes", |pane| &pane.session);
@@ -715,7 +782,7 @@ fn new_window(list: &List, arguments: &[OsString]) -> Done {
                  or begin another with new-session"
             )))
         }
-        found => Ok(found?.session.clone()),
+        found => Ok(found?.session().to_owned()),
     })
 }
 
@@ -752,10 +819,11 @@ fn make(list: &List, given: &Given, choose: impl FnOnce(&[Pane], &Path) -> Resul
     }
     if given.has('P') {
         // The address to use with `-t`. It has the number when the session's name alone wouldn't be enough.
-        let panes = list.read_all()?;
-        let address = address(&panes, &pane);
-        let short = || if address.ends_with('-') { format!("%{}", pane.number) } else { address };
-        say([format.map_or_else(|| Ok(short()), |format| format.say(list, &panes, &pane))?])?;
+        let (panes, splits) = list.read_windows()?;
+        let windows = Windows::of(&panes, &splits);
+        let address = windows.address_of(&pane).filter(|address| !address.ends_with('-'));
+        let short = || address.unwrap_or_else(|| format!("%{}", pane.number));
+        say([format.map_or_else(|| Ok(short()), |format| format.say(list, &windows, &pane))?])?;
     }
     Ok(comes.then_some(pane.number))
 }
@@ -792,7 +860,8 @@ fn environment(given: &Given) -> Result<Vec<(OsString, OsString)>, Failure> {
 
 fn rename_session(list: &List, arguments: &[OsString]) -> Done {
     let (given, name) = parse_name("rename-session", arguments)?;
-    let old = target(list, &list.read()?, &given)?.session.clone();
+    let (panes, splits) = list.read_windows()?;
+    let old = target(list, &Windows::of(&without_damaged(panes), &splits), &given)?.session().to_owned();
     if old != name {
         list.free_name(&name)?;
     }
@@ -802,11 +871,11 @@ fn rename_session(list: &List, arguments: &[OsString]) -> Done {
 
 fn rename_window(list: &List, arguments: &[OsString]) -> Done {
     let (given, name) = parse_name("rename-window", arguments)?;
-    let panes = list.read_all()?;
-    let pane = window(list, &panes, &given, 't')?;
+    let (panes, splits) = list.read_windows()?;
+    let pane = window(list, &Windows::of(&panes, &splits), &given, 't')?.window.first();
     check_read(pane)?;
     let number = pane.number;
-    if list.edit(number, |pane| pane.name = name)? { Ok(None) } else { Err(format!("%{number} has just ended").into()) }
+    if list.name_window(number, &name)? { Ok(None) } else { Err(format!("%{number} has just ended").into()) }
 }
 
 /// Fails if the file of the window couldn't be read. Only one that is damaged is lost: another may be readable later.
@@ -825,9 +894,11 @@ fn check_read(pane: &Pane) -> Result<(), Failure> {
 
 fn kill_session(list: &List, arguments: &[OsString]) -> Done {
     let given = parse_alone("kill-session", arguments, "", "t")?;
-    let panes = list.read()?;
-    for pane in session(&panes, &target(list, &panes, &given)?.session) {
-        settle(list, &panes, pane.number);
+    let (panes, splits) = list.read_windows()?;
+    let panes = without_damaged(panes);
+    let windows = Windows::of(&panes, &splits);
+    for pane in session(&panes, target(list, &windows, &given)?.session()) {
+        settle(list, &windows, pane.number);
         list.kill(pane.number)?;
     }
     Ok(None)
@@ -835,9 +906,10 @@ fn kill_session(list: &List, arguments: &[OsString]) -> Done {
 
 fn kill_window(list: &List, arguments: &[OsString]) -> Done {
     let given = parse_alone("kill-window", arguments, "", "t")?;
-    let panes = list.read_all()?;
-    let pane = window(list, &panes, &given, 't')?.number;
-    settle(list, &panes, pane);
+    let (panes, splits) = list.read_windows()?;
+    let windows = Windows::of(&panes, &splits);
+    let pane = pane(list, &windows, &given)?.number;
+    settle(list, &windows, pane);
     list.kill(pane)?;
     Ok(None)
 }
@@ -846,33 +918,39 @@ fn kill_window(list: &List, arguments: &[OsString]) -> Done {
 /// habit.
 fn swap_window(list: &List, arguments: &[OsString]) -> Done {
     let given = parse_alone("swap-window", arguments, "d", "st")?;
-    let panes = list.read_all()?;
+    let (panes, splits) = list.read_windows()?;
+    let windows = Windows::of(&panes, &splits);
     let find = |option| {
-        let beside = given.text(option).ok().flatten().zip(own(list, &panes).ok());
-        let beside = beside.and_then(|(target, own)| find_beside(&panes, target, own));
-        beside.map_or_else(|| window(list, &panes, &given, option), |found| Ok(found?))
+        let beside = given.text(option).ok().flatten().zip(own(list, &windows).ok()?.pane);
+        beside.and_then(|(target, own)| windows.find_beside(target, own))
     };
-    let [one, other] = [find('s')?, find('t')?];
-    [one, other].into_iter().try_for_each(check_read)?;
-    if one.session != other.session {
-        let [one, other] = [one, other].map(|pane| address(&panes, pane));
+    let find = |option| find(option).map_or_else(|| window(list, &windows, &given, option), |found| Ok(found?));
+    let [one, other] = [find('s')?.window, find('t')?.window];
+    [one, other].into_iter().try_for_each(|window| check_read(window.first()))?;
+    if one.session() != other.session() {
+        let [one, other] = [one, other].map(|window| windows.address(window));
         return Err(format!("{one} and {other} are in two sessions, and a window stays in its own").into());
     }
-    if list.swap(one.number, other.number)? { Ok(None) } else { Err("one of them has just ended".to_owned().into()) }
+    if list.swap(one.first().number, other.first().number)? {
+        Ok(None)
+    } else {
+        Err("one of them has just ended".to_owned().into())
+    }
 }
 
 fn sleep_window(list: &List, arguments: &[OsString]) -> Done {
     let given = parse_alone("sleep-window", arguments, "", "t")?;
-    let panes = list.read_all()?;
-    let pane = window(list, &panes, &given, 't')?.number;
-    settle(list, &panes, pane);
+    let (panes, splits) = list.read_windows()?;
+    let windows = Windows::of(&panes, &splits);
+    let pane = pane(list, &windows, &given)?.number;
+    settle(list, &windows, pane);
     list.sleep(pane)?;
     Ok(None)
 }
 
 /// Whoever ends a window needn't hear that it's gone.
-fn settle(list: &List, panes: &[Pane], ended: u32) {
-    Pair::of(list, own(list, panes).ok().map(|own| own.number), ended).settle();
+fn settle(list: &List, windows: &Windows<'_>, ended: u32) {
+    Pair::of(list, own_number(list, windows), ended).settle();
 }
 
 /// Without `-t`, the session that was used last, other than the one where this was typed. Sessions that nobody used
@@ -880,8 +958,9 @@ fn settle(list: &List, panes: &[Pane], ended: u32) {
 fn attach(list: &List, arguments: &[OsString]) -> Done {
     // `-d` is a habit from tmux, where others may stay in the window. Here the last to come always has it alone.
     let given = parse_alone("attach-session", arguments, "d", "t")?;
-    let panes = list.read_all()?;
-    let own = own(list, &panes).ok().map(|pane| pane.session.as_str());
+    let (panes, splits) = list.read_windows()?;
+    let windows = Windows::of(&panes, &splits);
+    let own = own(list, &windows).ok().map(|own| own.window.session());
     if is_from_afar() && !is_called_from_afar() {
         return Err("this shows a window in a terminal, and there's none here: ssh -t gives one".to_owned().into());
     }
@@ -896,7 +975,8 @@ fn attach(list: &List, arguments: &[OsString]) -> Done {
         Some(last_session(&panes, own).ok_or_else(none)?)
     };
     let entry = session.and_then(|name| entry(&panes, name, |pane| list.is_awake(pane)));
-    let pane = entry.map_or_else(|| window(list, &panes, &given, 't'), Ok)?;
+    let found = || window(list, &windows, &given, 't');
+    let pane = entry.map_or_else(|| found().map(|found| found.pane.unwrap_or_else(|| found.window.current())), Ok)?;
     check_read(pane).map(|()| Some(pane.number))
 }
 
@@ -911,8 +991,9 @@ fn last_session<'a>(panes: &'a [Pane], own: Option<&str>) -> Option<&'a str> {
 
 fn has_session(list: &List, arguments: &[OsString]) -> Done {
     let given = parse_alone("has-session", arguments, "", "t")?;
-    let panes = list.read_all()?;
-    let found = window(list, &panes, &given, 't')?;
+    let (panes, splits) = list.read_windows()?;
+    let windows = Windows::of(&panes, &splits);
+    let found = window(list, &windows, &given, 't')?.window.first();
     // Whoever asks this makes the session if there's none. A tab that nobody named would give its name up to that new
     // session, so it doesn't count.
     let name = given.text('t').ok().flatten().and_then(|target| only_session(target, false));
@@ -939,9 +1020,9 @@ fn display_message(list: &List, arguments: &[OsString]) -> Done {
     let words = words.to_str().ok_or_else(|| Failure::Other("a message is text".into()))?;
     let wanted = if words.is_empty() { given.text('F').map_err(Failure::Usage)?.unwrap_or("#S:#I #D") } else { words };
     let format = Format::parse(wanted).map_err(Failure::Usage)?;
-    let panes = list.read_all()?;
-    let pane = window(list, &panes, &given, 't')?;
-    say([format.say(list, &panes, pane)?])
+    let (panes, splits) = list.read_windows()?;
+    let windows = Windows::of(&panes, &splits);
+    say([format.say(list, &windows, pane(list, &windows, &given)?)?])
 }
 
 #[cfg(test)]

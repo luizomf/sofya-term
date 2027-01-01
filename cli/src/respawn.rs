@@ -13,9 +13,9 @@ use std::{
 };
 
 use rustix::process::{getpgrp, setsid};
-use sofya_panes::{List, own_program};
+use sofya_panes::{List, Windows, own_program};
 
-use crate::{Done, Failure, SIZE, check_alone, check_read, drive::start, parse_with, settle, window};
+use crate::{Done, Failure, SIZE, check_alone, check_read, drive::start, pane, parse_with, settle};
 
 /// An option for the process that finishes the job, with the process group of the one that asked.
 const APART: &str = "apart=";
@@ -26,8 +26,9 @@ const AGAIN: Duration = Duration::from_millis(50);
 pub fn respawn_window(list: &List, arguments: &[OsString]) -> Done {
     let given = parse_with("respawn-window", arguments, "k", "t", &[APART])?;
     check_alone("respawn-window", &given)?;
-    let panes = list.read_all()?;
-    let pane = window(list, &panes, &given, 't')?;
+    let (panes, splits) = list.read_windows()?;
+    let windows = Windows::of(&panes, &splits);
+    let pane = pane(list, &windows, &given)?;
     check_read(pane)?;
     if let Some(own) = given.word("apart").map_err(Failure::Usage)? {
         setsid().map_err(io::Error::from)?;
@@ -41,7 +42,7 @@ pub fn respawn_window(list: &List, arguments: &[OsString]) -> Done {
             Failure::Unheard
         });
     }
-    settle(list, &panes, pane.number);
+    settle(list, &windows, pane.number);
     let mut another = Command::new(own_program()?);
     let own = getpgrp().as_raw_nonzero();
     another.args(["respawn-window", &format!("--apart={own}"), "-t", &format!("%{}", pane.number)]);

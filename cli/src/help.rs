@@ -24,11 +24,11 @@ How a wait ends, as it prints it
 const FORMATS: &str = "\
 A FORMAT has these names of tmux, as in '#{pane_id} #{pane_title}':
 session_name (#S), session_windows, session_attached, window_id, window_index
-(#I), window_name (#W), window_active, window_activity, pane_id (#D), pane_index
-(#P), pane_active, pane_pid, pane_tty, pane_current_command, pane_current_path
-and pane_title (#T). Two are Sofya's: window_asleep, 1 or 0, and pane_status,
-which is working, or how a wait there would end, or nothing in one that sleeps.
-There are no conditions.";
+(#I), window_name (#W), window_active, window_activity, window_panes, pane_id
+(#D), pane_index (#P), pane_active, pane_pid, pane_tty, pane_current_command,
+pane_current_path and pane_title (#T). Two are Sofya's: window_asleep, 1 or 0,
+and pane_status, which is working, or how a wait there would end, or nothing in
+one that sleeps. There are no conditions.";
 
 const BEGINS: &str = "\
 Without a COMMAND, -d leaves the window asleep until somebody uses it. A window

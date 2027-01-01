@@ -31,7 +31,7 @@ mod windows;
 
 pub use conversation::{Conversation, Running};
 pub use covered::Holder;
-pub use list::{Damage, List, Pane, current, entry, index, last, replace, session, sessions, shell};
+pub use list::{Damage, List, Pane, current, entry, index, last, replace, session, sessions, shell, without_damaged};
 pub use machine::chance;
 pub use names::{check_session, free_session, name_after, readable};
 pub use place::{Place, is_a_passing_copy, is_installed, listen, make_private, own_program, state};

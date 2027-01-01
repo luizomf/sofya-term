@@ -2,14 +2,16 @@
 
 use std::{io, path::PathBuf};
 
-use sofya_panes::{List, Pane, index, readable, session};
+use sofya_panes::{List, Pane, Window as Tiles, Windows, readable};
 use sofya_wire::{Activity, Details, Status};
 
-use crate::{answered, drive::describe};
+use crate::{answered, drive::describe, is_awake};
 
 struct Window<'a> {
     list: &'a List,
-    panes: &'a [Pane],
+    windows: &'a Windows<'a>,
+    /// The window of the pane, with all its others.
+    whole: Option<&'a Tiles<'a>>,
     pane: &'a Pane,
     is_awake: bool,
     status: Option<Status>,
@@ -19,32 +21,32 @@ struct Window<'a> {
 /// What each name stands for. Yes and no are 1 and 0, as in tmux.
 type Value = fn(&Window<'_>) -> String;
 
-const VALUES: [(&str, Value); 18] = [
+const VALUES: [(&str, Value); 19] = [
     ("session_name", |window| window.pane.session.clone()),
-    ("session_windows", |window| session(window.panes, &window.pane.session).count().to_string()),
+    ("session_windows", |window| window.windows.session(&window.pane.session).count().to_string()),
     ("session_attached", |window| {
-        let mut others = session(window.panes, &window.pane.session);
-        flag(others.any(|pane| matches!(window.list.status(pane.number), Ok(Some(status)) if status.shown)))
+        let mut others = window.windows.session(&window.pane.session).flat_map(Tiles::panes);
+        flag(others.any(|pane| window.is_shown(pane)))
     }),
     ("window_id", |window| format!("%{}", window.pane.number)),
-    ("window_index", |window| index(window.panes, window.pane).to_string()),
+    ("window_index", |window| window.whole.map_or(1, |whole| window.windows.index(whole)).to_string()),
     ("window_name", |window| {
-        let runs = || window.status.as_ref().and_then(|status| status.programs.first().cloned());
-        if window.pane.name.is_empty() {
-            runs().unwrap_or_else(|| window.pane.wakes_with())
-        } else {
-            window.pane.name.clone()
-        }
+        let first = window.whole.map_or(window.pane, Tiles::first);
+        let other = (first.number != window.pane.number).then(|| window.list.status(first.number).ok().flatten());
+        let status = other.as_ref().unwrap_or(&window.status).as_ref();
+        let runs = || status.and_then(|status| status.programs.first().cloned());
+        if first.name.is_empty() { runs().unwrap_or_else(|| first.wakes_with()) } else { first.name.clone() }
     }),
-    ("window_active", |window| flag(window.status.as_ref().is_some_and(|status| status.shown))),
+    ("window_active", |window| flag(window.others().any(|pane| window.is_shown(pane)))),
     ("window_activity", |window| {
-        let printed = window.list.printed(window.pane.number).ok().flatten();
+        let printed = window.others().filter_map(|pane| window.list.printed(pane.number).ok().flatten()).max();
         printed.map_or_default(|printed| (printed / 1000).to_string())
     }),
     ("window_asleep", |window| flag(!window.is_awake)),
     ("pane_id", |window| format!("%{}", window.pane.number)),
-    ("pane_index", |_| "1".into()),
-    ("pane_active", |_| flag(true)),
+    ("window_panes", |window| window.others().count().to_string()),
+    ("pane_index", |window| window.whole.map_or(1, |whole| whole.index(window.pane)).to_string()),
+    ("pane_active", |window| flag(window.whole.is_none_or(|whole| whole.current().number == window.pane.number))),
     ("pane_pid", |window| window.of_status(|status| status.shell.map(|shell| shell.to_string()))),
     ("pane_tty", |window| {
         window.of_status(|status| Some(sofya_kernel::terminal(status.shell?)?.display().to_string()))
@@ -84,6 +86,16 @@ fn flag(is: bool) -> String {
 }
 
 impl Window<'_> {
+    /// All the panes of its window, with this one.
+    fn others(&self) -> impl Iterator<Item = &Pane> {
+        let alone = self.whole.is_none().then_some(self.pane);
+        self.whole.into_iter().flat_map(Tiles::panes).chain(alone)
+    }
+
+    fn is_shown(&self, pane: &Pane) -> bool {
+        matches!(self.list.status(pane.number), Ok(Some(status)) if status.shown)
+    }
+
     fn of_status(&self, value: impl FnOnce(&Status) -> Option<String>) -> String {
         self.status.as_ref().and_then(value).unwrap_or_default()
     }
@@ -128,11 +140,12 @@ impl<'a> Format<'a> {
     ///
     /// # Errors
     /// When nobody can tell how the window is.
-    pub fn say(&self, list: &List, panes: &[Pane], pane: &Pane) -> io::Result<String> {
-        let is_awake = list.process(pane.number)?.is_some();
+    pub fn say(&self, list: &List, windows: &Windows<'_>, pane: &Pane) -> io::Result<String> {
+        let whole = windows.of_pane(pane.number);
+        let is_awake = whole.map_or_else(|| Ok(list.process(pane.number)?.is_some()), |whole| is_awake(list, whole))?;
         let status = answered(list.status(pane.number))?;
         let details = if status.is_some() { answered(list.details(pane.number))? } else { None };
-        let window = Window { list, panes, pane, is_awake, status, details };
+        let window = Window { list, windows, whole, pane, is_awake, status, details };
         let pieces = self.0.iter().map(|piece| match piece {
             Piece::Plain(text) => (*text).to_owned(),
             Piece::Value(value) => readable(&value(&window)),
@@ -165,7 +178,8 @@ mod tests {
             ..Pane::default()
         };
         let panes = [pane(3, "one"), pane(9, "two\nlines")];
-        let say = |format: &str| Format::parse(format).map(|format| format.say(&list, &panes, &panes[1]).unwrap());
+        let windows = Windows::of(&panes, &sofya_panes::Splits::default());
+        let say = |format: &str| Format::parse(format).map(|format| format.say(&list, &windows, &panes[1]).unwrap());
         assert_eq!(say("#{pane_id}").unwrap(), "%9");
         assert_eq!(say("#S:#I #D ##é").unwrap(), "notes:2 %9 #é");
         assert_eq!(

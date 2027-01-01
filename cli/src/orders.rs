@@ -137,7 +137,7 @@ fn follow(list: &List, order: Order) -> io::Result<Option<u32>> {
     match order {
         Order::Answer => {}
         Order::Visit(number) => drop(list.visit(number)?),
-        Order::NameWindow(number, name) => drop(list.edit(number, |pane| pane.name = name)?),
+        Order::NameWindow(number, name) => drop(list.name_window(number, &name)?),
         Order::NameSession(number, name) => name_session(list, number, &name)?,
         Order::Swap(one, other) => drop(list.swap(one, other)?),
         Order::MoveAfter(number, left) => drop(list.move_after(number, &left)?),

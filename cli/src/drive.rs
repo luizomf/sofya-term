@@ -8,7 +8,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use sofya_panes::{List, Pane, Start, readable};
+use sofya_panes::{List, Pane, Start, Windows, readable};
 use sofya_wire::{Activity, Capture, How, Part, Reply, Request, Step, Stop, Typing, Until};
 
 use crate::{
@@ -19,9 +19,9 @@ use crate::{
     is_from_afar,
     keys::key,
     options::Given,
-    owed, own, parse, parse_with,
+    owed, own_number, parse, parse_with,
     talk::Talk,
-    unsaid, window,
+    unsaid,
 };
 
 /// How long to wait while somebody has an unfinished line there. `--timeout` is for the work, which may take an hour,
@@ -209,12 +209,12 @@ fn seconds(given: &Given, name: &str) -> Result<Option<Duration>, Failure> {
 /// The window that `-t` names, and the one where this was typed, if any. `-t` is required: without it, this would type
 /// in the caller's own window.
 fn other(list: &List, given: &Given, command: &str) -> Result<(Pane, Option<u32>), Failure> {
-    let panes = list.read_all()?;
+    let (panes, splits) = list.read_windows()?;
+    let windows = Windows::of(&panes, &splits);
     if !given.has('t') {
-        return Err(unsaid(&panes, &format!("{command} needs to know which window: -t %17")));
+        return Err(unsaid(&windows, &format!("{command} needs to know which window: -t %17")));
     }
-    let own = own(list, &panes).ok().map(|pane| pane.number);
-    Ok((window(list, &panes, given, 't')?.clone(), own))
+    Ok((crate::pane(list, &windows, given)?.clone(), own_number(list, &windows)))
 }
 
 /// Keeps the window in the list even if its tab is closed, since somebody will want to know how it ended.
@@ -378,8 +378,8 @@ pub fn capture_pane(list: &List, arguments: &[OsString]) -> Done {
     };
     let rows = [row('S', Some(0))?, row('E', None)?];
     let part = if given.has_word("output") { Part::Output } else { Part::Rows(rows) };
-    let panes = list.read_all()?;
-    let pane = window(list, &panes, &given, 't')?.number;
+    let (panes, splits) = list.read_windows()?;
+    let pane = crate::pane(list, &Windows::of(&panes, &splits), &given)?.number;
     let mut talk = Talk::to(list, pane)?.ok_or_else(|| format!("%{pane} is asleep, with nothing on its screen"))?;
     let joined = given.has('J') || part == Part::Output;
     match talk.answer(Request::Capture(Capture { part, joined, colored: given.has('e') }))? {

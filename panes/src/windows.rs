@@ -111,6 +111,11 @@ impl<'a> Windows<'a> {
         self.all.iter()
     }
 
+    /// The panes of all windows.
+    pub fn panes(&self) -> impl Iterator<Item = &'a Pane> + '_ {
+        self.iter().flat_map(Window::panes)
+    }
+
     /// The windows of a session, in the order of their row.
     pub fn session<'b>(&'b self, name: &str) -> impl Iterator<Item = &'b Window<'a>> {
         self.iter().filter(move |window| window.first.damage.is_none() && window.session() == name)

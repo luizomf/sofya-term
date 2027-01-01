@@ -161,6 +161,16 @@ pub fn shell() -> OsString {
     given.or_else(|| sofya_kernel::account_shell().filter(opens)).unwrap_or_else(|| "/bin/sh".into())
 }
 
+/// Reports the panes that can't be read, and leaves them out.
+#[must_use]
+pub fn without_damaged(mut panes: Vec<Pane>) -> Vec<Pane> {
+    panes.retain(|pane| {
+        let damage = pane.damage.as_ref();
+        damage.inspect(|damage| eprintln!("%{} can't be read, and stays as it is: {damage}", pane.number)).is_none()
+    });
+    panes
+}
+
 /// The panes of a session, in order, from a list that is in order.
 pub fn session<'a>(panes: &'a [Pane], name: &str) -> impl Iterator<Item = &'a Pane> {
     panes.iter().filter(move |pane| pane.session == name)
@@ -267,12 +277,7 @@ impl List {
 
     /// All panes, by session and in order. One that can't be read is reported and left out.
     pub fn read(&self) -> io::Result<Vec<Pane>> {
-        let mut panes = self.read_all()?;
-        panes.retain(|pane| {
-            let damage = pane.damage.as_ref();
-            damage.inspect(|damage| eprintln!("%{} can't be read, and stays as it is: {damage}", pane.number)).is_none()
-        });
-        Ok(panes)
+        Ok(without_damaged(self.read_all()?))
     }
 
     /// The same, but those that can't be read come last, in no session.

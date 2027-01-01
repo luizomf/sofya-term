@@ -29,13 +29,13 @@ use rustix::{
     io::Errno,
 };
 use sofya_kernel::{Signal, Signals};
-use sofya_panes::{List, Pane, address, back, readable, session, sessions};
+use sofya_panes::{List, Pane, Shape, Window, Windows, back, readable, sessions, without_damaged};
 use sofya_wire::{
     Act, Activity, Button, Frame, Inbox, Key, Pointer, Reply, Request, SCROLLED, Scroll, Scrolled, Size, Stop, pack,
 };
 
 use crate::{
-    Failure, check_read,
+    Failure, NAMING, check_read,
     come::receive,
     drive::start,
     in_sight, is_inside,
@@ -67,8 +67,6 @@ const LINES: i32 = 3;
 /// How long a window whose shell ended may take to have another, as after `sofya respawn-window`.
 const BACK: Duration = Duration::from_secs(1);
 const MOMENT: Duration = Duration::from_millis(20);
-/// How long the list of windows waits for the server of each one.
-const NAMING: Duration = Duration::from_millis(200);
 
 const KEYS: &str = "\
 c a new window
@@ -96,11 +94,31 @@ fn how_it_is(list: &List, pane: u32) -> &'static str {
     // An answer that somebody has read is no news.
     let is_unseen = || list.status_within(pane, NAMING).is_ok_and(|status| status.is_some_and(|it| it.printed));
     match list.told_within(pane, NAMING) {
-        Ok(Some(Activity::Working)) => " works",
-        Ok(Some(Activity::Stopped(Stop::Blocked { .. }))) => " needs you",
-        Ok(Some(Activity::Stopped(Stop::Done(_) | Stop::Error(_)))) if is_unseen() => " answered",
+        Ok(Some(Activity::Working)) => WORKS,
+        Ok(Some(Activity::Stopped(Stop::Blocked { .. }))) => NEEDS_YOU,
+        Ok(Some(Activity::Stopped(Stop::Done(_) | Stop::Error(_)))) if is_unseen() => ANSWERED,
         _ => "",
     }
+}
+
+const WORKS: &str = " works";
+const ANSWERED: &str = " answered";
+const NEEDS_YOU: &str = " needs you";
+
+/// For a key that does something in tmux or in the app, and not here.
+fn hint(letter: &str) -> Option<&'static str> {
+    Some(match letter {
+        "," => "sofya rename-window NAME",
+        "$" => "sofya rename-session NAME",
+        "%" | "\"" => "there are no splits here: Control B c opens another window",
+        "[" => "Control B PageUp looks back, and so does the wheel",
+        _ => return None,
+    })
+}
+
+/// Which of these a window with several says.
+fn weight(how: &str) -> Option<usize> {
+    [WORKS, ANSWERED, NEEDS_YOU].iter().position(|one| *one == how)
 }
 
 /// Shows this window until its user leaves it, and says how that ended.
@@ -141,6 +159,7 @@ pub fn show(list: &List, pane: u32, said: &[u8]) -> Result<(), Failure> {
         pasted: false,
         said: None,
         copied: None,
+        arrived: None,
         scrolled: Scrolled::default(),
         looks_back: false,
         pointer: None,
@@ -193,9 +212,9 @@ impl Link {
     /// `wakes` is for a window that somebody asked for: any other that sleeps goes on sleeping.
     fn to(list: &List, number: u32, wakes: bool) -> Result<Self, Failure> {
         let gone = || Failure::Other(format!("%{number} has just ended"));
-        let panes = list.read_all()?;
+        let (panes, splits) = list.read_windows()?;
         let pane = panes.iter().find(|pane| pane.number == number).ok_or_else(gone)?.clone();
-        let name = readable(&address(&panes, &pane));
+        let name = readable(&Windows::of(&panes, &splits).address_of(&pane).unwrap_or_default());
         check_read(&pane)?;
         let stream = match list.knock(number)? {
             Some(stream) => stream,
@@ -306,6 +325,8 @@ struct Client<'a> {
     /// Text for the clipboard, once the terminal has taken what went before. Only the last one is kept: a program may
     /// copy all the time.
     copied: Option<String>,
+    /// Which pane of its window this is, in the corner until the next key, after one that went to it.
+    arrived: Option<String>,
     scrolled: Scrolled,
     /// The user began to look back with a key, for a server that doesn't say how far.
     looks_back: bool,
@@ -321,7 +342,8 @@ enum Question {
     /// Text that would run as it's pasted.
     Paste(String),
     Sleep(u32),
-    End(u32),
+    /// All of a window.
+    End(Vec<u32>),
 }
 
 #[derive(Clone, Copy)]
@@ -471,9 +493,9 @@ impl Client<'_> {
     }
 
     fn name(&self) -> String {
-        let panes = self.list.read().unwrap_or_default();
-        let pane = panes.iter().find(|pane| pane.number == self.link.pane.number);
-        pane.map_or_else(|| self.link.name.clone(), |pane| readable(&address(&panes, pane)))
+        let (panes, splits) = self.list.read_windows().unwrap_or_default();
+        let name = Windows::of(&panes, &splits).address_of(&self.link.pane);
+        name.map_or_else(|| self.link.name.clone(), |name| readable(&name))
     }
 
     fn notice(&self) -> Option<String> {
@@ -485,12 +507,26 @@ impl Client<'_> {
             }
             Some(Question::List(list)) => return Some(list.clone()),
             Some(Question::Sleep(_)) => return Some("its shell ends, and the window stays\ny puts it to sleep".into()),
+            Some(Question::End(panes)) if panes.len() > 1 => {
+                let runs = |pane: &u32| format!("%{pane} {}", self.program(*pane).unwrap_or_else(|| "asleep".into()));
+                let all: Vec<_> = panes.iter().map(runs).collect();
+                return Some(format!(
+                    "all {} shells end, and the window goes for good\n{}\ny ends them",
+                    panes.len(),
+                    readable(&all.join(", "))
+                ));
+            }
             Some(Question::End(_)) => return Some("its shell ends, and the window goes for good\ny ends it".into()),
             None => {}
         }
         let taken = || (self.place == Place::Taken).then(|| "open in another window, Enter brings it back".into());
         let late = || self.is_late().then(|| "not answering, Control B d leaves".into());
         self.said.clone().or_else(taken).or_else(late)
+    }
+
+    /// What runs in a pane, if its server says so in time.
+    fn program(&self, pane: u32) -> Option<String> {
+        self.list.status_within(pane, NAMING).ok().flatten()?.programs.first().cloned()
     }
 
     /// Paints the last frame once the terminal has taken what went before. Until then `poll` wakes this when there's
@@ -517,6 +553,7 @@ impl Client<'_> {
             [self.frame.cols, u16::try_from(self.frame.rows().len()).unwrap_or(0)] == [self.size.cols, self.size.rows];
         let Scrolled { above, below } = self.scrolled;
         let mark = (below > 0).then(|| format!("[{below}/{}]", above.saturating_add(below)));
+        let mark = mark.or_else(|| self.arrived.clone());
         let mut bytes = if fits {
             self.painter.paint(&self.frame, notice.as_deref(), mark.as_deref())
         } else if notice.is_some() {
@@ -614,9 +651,17 @@ impl Client<'_> {
             }
             thread::sleep(MOMENT);
         }
-        let mut panes = if place == Place::Shown { in_sight(self.list.read()?) } else { vec![] };
+        let (panes, splits) = if place == Place::Shown { self.list.read_windows()? } else { Default::default() };
+        let mut panes = in_sight(without_damaged(panes));
         let is_free = |pane| self.list.status_within(pane, BACK).is_ok_and(|status| status.is_some_and(|it| !it.shown));
-        while let Some(next) = back::after(&panes, &own, |_| true, is_free) {
+        // First the others of its window, which is still there.
+        let beside = splits.shapes().find(|shape| shape.has(own.number)).map_or_default(Shape::panes);
+        let next = |panes: &[Pane]| {
+            let is_beside = |pane: &Pane| beside.contains(&pane.number) && pane.number != own.number;
+            let beside = back::last_awake(panes, is_beside, is_free).map(|pane| pane.number);
+            beside.or_else(|| back::after(panes, &own, |_| true, is_free))
+        };
+        while let Some(next) = next(&panes) {
             if self.follow(next, false).is_ok() {
                 self.attach();
                 self.drop_typed()?;
@@ -733,7 +778,13 @@ impl Client<'_> {
         match question {
             Question::Paste(text) if letter == Some("y") => self.link.ask(&Request::PasteAnyway(text)),
             Question::Sleep(pane) if letter == Some("y") => self.sends_to_sleep = self.list.sleep(pane)?,
-            Question::End(pane) if letter == Some("y") => self.list.kill(pane)?,
+            Question::End(panes) if letter == Some("y") => {
+                // The one that this shows comes last, or it would go on to one that is about to end.
+                let own = self.link.pane.number;
+                for pane in panes.iter().filter(|pane| **pane != own).chain(panes.iter().filter(|pane| **pane == own)) {
+                    self.list.kill(*pane)?;
+                }
+            }
             _ => {}
         }
         Ok(true)
@@ -741,6 +792,7 @@ impl Client<'_> {
 
     fn press(&mut self, key: Key, command: bool) -> Result<Option<End>, Failure> {
         let is_prefix = key.ctrl && !key.alt && !key.shift && !command && key.plain == Some('b');
+        self.stale |= self.arrived.take().is_some();
         if !mem::take(&mut self.waits) {
             if is_prefix {
                 self.waits = true;
@@ -798,20 +850,40 @@ impl Client<'_> {
         if letter == "d" {
             return Ok(Some(End::Left));
         }
-        let panes = in_sight(self.list.read()?);
+        if letter == "?" {
+            self.question = Some(Question::List(KEYS.into()));
+            return Ok(None);
+        }
+        self.said = hint(letter).map(Into::into);
+        if self.said.is_some() {
+            return Ok(None);
+        }
+        let (panes, splits) = self.list.read_windows()?;
+        let panes = in_sight(without_damaged(panes));
+        let windows = Windows::of(&panes, &splits);
         let number = self.link.pane.number;
         // It may have been renamed since.
         let own = panes.iter().find(|pane| pane.number == number).unwrap_or(&self.link.pane);
-        let all: Vec<_> = session(&panes, &own.session).collect();
-        let here = all.iter().position(|pane| pane.number == number);
-        let beside = |by: usize| here.and_then(|here| all.get((here + by) % all.len()));
+        let all: Vec<_> = windows.session(&own.session).collect();
+        let here = all.iter().position(|window| window.has(number));
+        let to = |window: &&Window<'_>| window.current().number;
+        let beside = |by: usize| here.and_then(|here| all.get((here + by) % all.len())).map(to);
+        // The panes of this window, of which this shows one at a time.
+        let parts: Vec<_> = here.and_then(|here| all.get(here)).map_or_default(|window| window.panes().collect());
+        let part = |by: usize| {
+            let at = parts.iter().position(|pane| pane.number == number)?;
+            parts.get((at + by) % parts.len()).map(|pane| pane.number)
+        };
         let is_awake = |pane: u32| self.list.is_awake(pane);
         let next = match letter {
             "c" => Some(begin(self.list, &Beginning { like: Some(number), beside: true, ..Beginning::default() })?),
-            "n" => beside(1).map(|pane| pane.number),
-            "p" => beside(all.len().saturating_sub(1)).map(|pane| pane.number),
+            "n" => beside(1),
+            "p" => beside(all.len().saturating_sub(1)),
+            _ if ["ArrowRight", "ArrowDown"].contains(&key.code.as_str()) => part(1),
+            _ if ["ArrowLeft", "ArrowUp"].contains(&key.code.as_str()) => part(parts.len().saturating_sub(1)),
             "l" => {
-                let is_beside = |pane: &Pane| pane.session == own.session && pane.number != number;
+                let is_beside =
+                    |pane: &Pane| pane.session == own.session && parts.iter().all(|part| part.number != pane.number);
                 let last = back::last_awake(&panes, is_beside, is_awake).map(|pane| pane.number);
                 self.said = last.is_none().then(|| back::NO_WINDOW.into());
                 last
@@ -824,25 +896,21 @@ impl Client<'_> {
             "<" | ">" => {
                 let to = here.and_then(|here| if letter == "<" { here.checked_sub(1) } else { Some(here + 1) });
                 if let Some(other) = to.and_then(|to| all.get(to)) {
-                    self.list.swap(number, other.number)?;
+                    self.list.swap(number, other.first().number)?;
                 }
                 None
             }
             "x" | "&" => {
-                self.question = Some(if letter == "x" { Question::Sleep(number) } else { Question::End(number) });
+                self.question = Some(if letter == "x" {
+                    Question::Sleep(number)
+                } else {
+                    let all: Vec<_> = parts.iter().map(|pane| pane.number).collect();
+                    Question::End(if all.is_empty() { vec![number] } else { all })
+                });
                 None
             }
             "w" => {
-                let name = |pane: &Pane| {
-                    let runs =
-                        || self.list.status_within(pane.number, NAMING).ok().flatten()?.programs.first().cloned();
-                    if pane.name.is_empty() { runs().unwrap_or_else(|| pane.wakes_with()) } else { pane.name.clone() }
-                };
-                let line = |(at, pane): (usize, &&Pane)| {
-                    let mark = if pane.number == number { "*" } else { "" };
-                    let how = if is_awake(pane.number) { how_it_is(self.list, pane.number) } else { " sleeps" };
-                    format!("{}{mark} {}{how}", at + 1, readable(&name(pane)))
-                };
+                let line = |(at, window): (usize, &&Window<'_>)| format!("{}{}", at + 1, self.line(window));
                 let lines: Vec<_> = all.iter().enumerate().map(line).collect();
                 self.question = Some(Question::List(lines.join("\n")));
                 None
@@ -853,35 +921,37 @@ impl Client<'_> {
                 self.question = Some(Question::List(format!("{}\nsofya attach -t NAME goes to one", names.join("\n"))));
                 None
             }
-            "?" => {
-                self.question = Some(Question::List(KEYS.into()));
-                None
-            }
-            "," => {
-                self.said = Some("sofya rename-window NAME".into());
-                None
-            }
-            "$" => {
-                self.said = Some("sofya rename-session NAME".into());
-                None
-            }
-            "%" | "\"" => {
-                self.said = Some("there are no splits here: Control B c opens another window".into());
-                None
-            }
-            "[" => {
-                self.said = Some("Control B PageUp looks back, and so does the wheel".into());
-                None
-            }
             digit => {
                 let digit = digit.parse().ok().filter(|digit| (1..=9).contains(digit));
-                digit.and_then(|digit: usize| all.get(digit - 1)).map(|pane| pane.number)
+                digit.and_then(|digit: usize| all.get(digit - 1)).map(to)
             }
         };
         if let Some(next) = next {
             self.go_to(next);
         }
+        if key.code.starts_with("Arrow") && parts.len() > 1 {
+            let number = self.link.pane.number;
+            let at = parts.iter().position(|pane| pane.number == number).unwrap_or(0) + 1;
+            self.arrived = Some(format!("[{}, {at} of {}]", self.link.name, parts.len()));
+        }
         Ok(None)
+    }
+
+    /// What the list says of a window: a name, how its agent is, and which of its panes this shows.
+    fn line(&self, window: &Window<'_>) -> String {
+        let own = window.panes().position(|pane| pane.number == self.link.pane.number);
+        let awake = window.panes().filter(|pane| self.list.is_awake(pane.number));
+        // That of the one that asks most.
+        let how = awake.map(|pane| how_it_is(self.list, pane.number)).max_by_key(|how| weight(how));
+        let which = match (own, window.panes().count()) {
+            (_, 1) => String::new(),
+            (Some(at), count) => format!(" ({} of {count})", at + 1),
+            (None, count) => format!(" ({count})"),
+        };
+        let first = window.first();
+        let runs = || self.program(first.number).unwrap_or_else(|| first.wakes_with());
+        let name = if first.name.is_empty() { runs() } else { first.name.clone() };
+        format!("{} {}{which}{}", if own.is_some() { "*" } else { "" }, readable(&name), how.unwrap_or(" sleeps"))
     }
 
     fn point(&mut self, Mouse { act, at, shift, ctrl, alt }: Mouse) {
