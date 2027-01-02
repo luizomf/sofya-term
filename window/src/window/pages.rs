@@ -3,20 +3,20 @@
 use super::{TerminalWindow, teller};
 use crate::{
     far::{Page, machine_of},
-    open::{file, open},
+    open::open,
     tab::AppEvent,
 };
 
 impl TerminalWindow {
     pub(super) fn open_address(&mut self, pane: u32, address: &str) {
+        if let Some((path, line)) = sofya_panes::address::place(address) {
+            self.sendings.complain(pane, None); // there may be room by now
+            return teller(&self.proxy)(AppEvent::Look { pane, path, line });
+        }
         if machine_of(pane).is_none() {
             return open(address);
         }
         let host = self.view_of(pane).and_then(|view| view.host()).unwrap_or("its machine").to_owned();
-        if file(address).is_some() {
-            // A file of the same name here would be another one.
-            return self.complain(pane, &format!("that file is on {host}, and can't be shown from here"));
-        }
         let Some(wanted) = Page::of(address) else { return open(address) };
         self.sendings.complain(pane, None); // it may work this time
         let what = format!("{} of {host}", wanted.name());

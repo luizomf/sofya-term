@@ -15,6 +15,7 @@ mod format;
 mod give;
 mod help;
 mod keys;
+mod look;
 mod options;
 mod orders;
 mod owed;
@@ -42,9 +43,10 @@ use drive::{activity, capture_pane, send_keys, type_in, wait_window};
 pub use far::{Hop, ssh};
 pub use files::{Landed, Parcel, Ready};
 use format::Format;
+pub use look::{NO_ROOM, open_beside};
 use options::Given;
 use orders::begin;
-pub use orders::{Answer, Beginning, Order, Ordered, cover, cover_again, regrow, split};
+pub use orders::{Answer, Beginning, Look, Order, Ordered, cover, cover_again, regrow, split};
 use relay::relay;
 pub use relay::{BEAT, Greeting, News, Window, WindowStatus, hear, shapes};
 pub use report::{asks_for_report, report};
@@ -146,7 +148,7 @@ type Done = Result<Option<u32>, Failure>;
 type Command = fn(&List, &[OsString]) -> Done;
 
 /// Each command with its long name, and its short one or an empty string.
-const COMMANDS: [(&str, &str, Command); 32] = [
+const COMMANDS: [(&str, &str, Command); 33] = [
     ("list-sessions", "ls", list_sessions),
     ("list-windows", "lsw", list_windows),
     ("list-panes", "lsp", list_panes),
@@ -176,6 +178,7 @@ const COMMANDS: [(&str, &str, Command); 32] = [
     ("capture-pane", "capturep", capture_pane),
     ("display-message", "display", display_message),
     ("set-option", "set", |list, arguments| status(list, arguments).map(|_| None)),
+    ("look", "", look::look),
     ("list-keys", "lsk", |_, arguments| key_words(arguments).map(|_| None)),
     ("install", "", install),
     ("relay", "", relay),

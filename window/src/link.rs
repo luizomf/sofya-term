@@ -92,7 +92,7 @@ impl Link {
         link.send(&Request::Watch);
         let (stream, frame, ahead) = (Arc::clone(&link.stream), Arc::clone(frame), Arc::clone(&link.ahead));
         thread::Builder::new().name("link".into()).spawn(move || {
-            let news = follow(&stream, &frame, &ahead, &tell).map_err(|error| error.to_string());
+            let news = follow(&stream, version, &frame, &ahead, &tell).map_err(|error| error.to_string());
             tell(News::Over(news));
         })?;
         Ok(link)
@@ -137,7 +137,19 @@ impl Drop for Link {
 }
 
 /// Reads until either side hangs up.
-fn follow(stream: &UnixStream, frame: &Shared, ahead: &Mutex<Ahead>, tell: &impl Fn(News)) -> io::Result<()> {
+/// What a server of this version answers about the mouse, without the files of one from before `PATHS`. That one gives
+/// what a program wrote as it is: the file may be of another machine.
+pub fn trusted(link: Option<sofya_wire::Link>, version: u32) -> Option<sofya_wire::Link> {
+    link.filter(|link| version >= PATHS || !link.address.starts_with("file:"))
+}
+
+fn follow(
+    stream: &UnixStream,
+    version: u32,
+    frame: &Shared,
+    ahead: &Mutex<Ahead>,
+    tell: &impl Fn(News),
+) -> io::Result<()> {
     let mut inbox = Inbox::default();
     loop {
         match inbox.take()? {
@@ -169,7 +181,7 @@ fn follow(stream: &UnixStream, frame: &Shared, ahead: &Mutex<Ahead>, tell: &impl
             Some(Reply::Risky(text)) => tell(News::Risky(text)),
             Some(Reply::Bell) => tell(News::Bell),
             Some(Reply::Notice(notice)) => tell(News::Notice(notice)),
-            Some(Reply::Link(link)) => tell(News::Found(link)),
+            Some(Reply::Link(link)) => tell(News::Found(trusted(link, version))),
             Some(Reply::Asks { token, ssh }) => tell(News::Asks { token, ssh }),
             Some(Reply::Refused(reason)) => return Err(io::Error::other(reason)),
             None if !inbox.fill(&mut &*stream)? => return Ok(()),
@@ -228,6 +240,24 @@ mod tests {
                 heard.extend(std::iter::from_fn(|| inbox.take::<Request>().unwrap()));
             }
             assert_eq!(heard[2], asked, "version {version}");
+        }
+    }
+
+    #[test]
+    fn a_file_counts_only_from_a_server_that_looked_for_it() {
+        let link = |address: &str| sofya_wire::Link { address: address.into(), start: [0, 0], cells: 1 };
+        for (version, address, is_link) in
+            [(PATHS - 1, "file://other-machine/a", false), (PATHS - 1, "https://a.b", true), (PATHS, "file:///a", true)]
+        {
+            let (stream, server) = sofya_kernel::pair().unwrap();
+            let (tell, told) = mpsc::channel();
+            let _link = Link::open(stream, version, &Shared::default(), move |news| _ = tell.send(news)).unwrap();
+            let mut answer = vec![];
+            pack(&Reply::Link(Some(link(address))), &mut answer).unwrap();
+            (&server).write_all(&answer).unwrap();
+            // The window counts the answers, so one comes in any case.
+            let Ok(News::Found(found)) = told.recv_timeout(Duration::from_secs(10)) else { panic!("no answer") };
+            assert_eq!(found, is_link.then(|| link(address)), "version {version}");
         }
     }
 

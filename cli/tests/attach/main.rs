@@ -31,6 +31,7 @@ mod candle;
 mod ends;
 mod keys;
 mod links;
+mod look;
 mod programs;
 mod screen;
 mod tmux;
@@ -155,9 +156,13 @@ impl Home {
 
     /// What the server sends to a window of this size, which takes the shell from any other.
     fn frame(&self, pane: u32, size: [u16; 2]) -> Frame {
-        let [cols, rows] = size;
+        self.frame_of(pane, size, [8, 16])
+    }
+
+    /// With cells of this size, in pixels.
+    fn frame_of(&self, pane: u32, [cols, rows]: [u16; 2], cell: [u16; 2]) -> Frame {
         let mut window = self.window(pane);
-        window.ask(&Request::Attach { size: Size { cols, rows, cell: [8, 16] }, colors: Box::new(colors()) });
+        window.ask(&Request::Attach { size: Size { cols, rows, cell }, colors: Box::new(colors()) });
         while window.frame.cols != cols || window.frame.rows().len() != usize::from(rows) {
             window.step();
         }
@@ -261,6 +266,7 @@ impl Window {
     fn step(&mut self) {
         match self.inbox.take().unwrap() {
             Some(Reply::Screen(screen)) => self.frame.apply(*screen),
+            Some(Reply::Pixels { picture, size, pixels }) => self.frame.collect(picture, size, &pixels),
             Some(_) => {}
             None => assert!(self.inbox.fill(&mut self.stream).unwrap(), "the server left"),
         }
