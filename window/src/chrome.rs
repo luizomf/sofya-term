@@ -891,11 +891,12 @@ impl Chrome {
         if self.dots.is_empty() {
             return vec![];
         }
-        let scale = self.scale();
+        let (scale, headed) = (self.scale(), self.headed().filter(|_| self.carried().is_none()));
         let look = self.dots_look.take().filter(|look| look.scale.total_cmp(&scale).is_eq());
         let look = self.dots_look.insert(look.unwrap_or_else(|| dots::Look::new(scale)));
         // Also over a header, where they say that it can be held.
-        let said = |its: u32| self.dots.iter().find(|(pane, _)| *pane == its).map(|(_, said)| *said);
+        let over = |pane: u32, said: Said| if Some(pane) == headed { said.over_header() } else { said };
+        let said = |its: u32| self.dots.iter().find(|(pane, _)| *pane == its).map(|(pane, said)| over(*pane, *said));
         let blocks = self.layout.lit_blocks(self.lit).filter_map(|(pane, area, lit)| Some((area, said(pane)?, lit)));
         blocks.flat_map(|(area, said, lit)| look.marks(area, said, lit)).collect()
     }

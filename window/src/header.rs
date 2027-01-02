@@ -370,8 +370,10 @@ mod tests {
         let said = Said { name: "CLAUDE".into(), sign: Some(Sign::Needs), since: Some(0), words, ..Said::default() };
         let place = place(800);
         let area = area(&place, 2.0).unwrap();
-        let dots = crate::dots::Look::new(2.0).marks(place.block.unwrap(), crate::dots::Said::default(), true);
-        assert_eq!(dots.len(), 6, "three dots, each of two parts");
+        // The number of those that a terminal with all the room hides would touch the words, and isn't there.
+        let hides = crate::dots::Said { hides: 12, hidden_call: true, ..crate::dots::Said::default() };
+        let dots = crate::dots::Look::new(2.0).marks(place.block.unwrap(), hides.over_header(), true);
+        assert_eq!(dots.len(), 6, "three dots, each of two parts, and no number");
         let behind = look.behind(area).len();
         let written: Vec<_> = look.marks(area, &said, None, 240_000).into_iter().skip(behind).collect();
         let meets = |one: &Mark, other: &Mark| {
