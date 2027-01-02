@@ -151,7 +151,10 @@ servers have nothing to agree on, and no two apps call for the same thing.
 **How a program is comes with since when,** by the clock of its server. A turn may begin and end between two tellings, or while a link is
 cut, and then the same end is told twice: only its time says that it's another. By that time an app also knows that an answer is older than
 the Enter it has just taken, as in a tab that has just gone to another machine, where the first news is of how things were. The clocks of
-two machines are never compared: the other one says what its own clock shows as it writes, and the app keeps the difference.
+two machines are never compared: the other one says what its own clock shows as it writes, and the app keeps the difference. Another
+machine goes on while this one sleeps, so how long ago an Enter was is told here by two clocks, the one that stands still in a sleep and
+the one on the wall, whichever says more: an answer that began there meanwhile is the answer. A server that already said since when a
+program does something says this too, less the same end told again for its time alone; with a relay that says no time all is as before.
 
 ## Another machine
 
