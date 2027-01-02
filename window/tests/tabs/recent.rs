@@ -381,6 +381,64 @@ fn a_walk_leads_back_to_where_it_began_and_not_to_one_on_the_way() {
     }
 }
 
+/// The moment after a command put a window to sleep, for as long as this lives: the list finds no server for it, and its
+/// tab has heard nothing, since the link to that server only closes when it ends.
+struct Unheard {
+    socket: PathBuf,
+    kept: PathBuf,
+}
+
+impl Unheard {
+    fn of(app: &App, pane: u32) -> Self {
+        let socket = app.list.place(pane).socket;
+        let kept = socket.with_extension("kept");
+        fs::rename(&socket, &kept).unwrap();
+        assert_eq!(app.list.process(pane).unwrap(), None, "nobody finds its server");
+        Self { socket, kept }
+    }
+}
+
+impl Drop for Unheard {
+    /// Before the app of the test ends, which puts to sleep what the list finds.
+    fn drop(&mut self) {
+        let _ = fs::rename(&self.kept, &self.socket);
+    }
+}
+
+/// Going there would wake it again. Its tab says that it's awake, and the list knows better.
+#[test]
+fn a_window_that_a_command_put_to_sleep_is_no_place_to_go_before_its_tab_hears_of_it() {
+    let (mut app, tabs) = open_four("unheard");
+    let unheard = Unheard::of(&app, 3);
+    app.say("prefix 37 L");
+    app.until_in(&tabs, "the session before the one that sleeps", 2);
+    drop(unheard);
+    app.press("20 3", "command");
+    app.until_in(&tabs, "the third, while it's awake for the list too", 3);
+    app.press("21 4", "command");
+    app.until_in(&tabs, "so that it's the last one used before this", 4);
+    let unheard = Unheard::of(&app, 3);
+    app.tap();
+    app.until_in(&tabs, "the one before the one that sleeps", 2);
+    app.tap();
+    app.until_in(&tabs, "and back", 4);
+    app.walk_up();
+    app.until_in(&tabs, "a step goes past it too", 2);
+    drop(unheard);
+    app.walk_down();
+    app.until_in(&tabs, "and there once it's awake for the list as well", 3);
+
+    // The window used before, in a session that has three.
+    for pane in [5, 6] {
+        app.say("prefix 8 c");
+        app.until_in(&tabs, "one more window in this session", pane);
+        app.until_the_shell_answers();
+    }
+    let _unheard = Unheard::of(&app, 5);
+    app.say("prefix 37 l");
+    app.until_in(&tabs, "the one before the one that sleeps, in the session too", 3);
+}
+
 /// An open panel hears of the last visits a moment later.
 #[test]
 fn a_tap_at_once_after_other_keys_knows_where_those_went() {

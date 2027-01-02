@@ -189,10 +189,10 @@ impl TerminalWindow {
         }
     }
 
-    /// A tab knows at once that a pane went to sleep.
+    /// Whether a tap may go there: see `Shells::is_awake_for_a_visit`.
     fn is_awake(&self, pane: u32) -> bool {
         let mut views = self.tabs.iter().flat_map(|tab| &tab.views);
         let view = views.find(|view| view.pane.number == pane);
-        view.map_or_else(|| self.list.is_awake(pane), View::is_awake)
+        self.list.is_awake_for_a_visit(pane, view.map(View::is_awake))
     }
 }

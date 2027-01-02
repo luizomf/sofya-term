@@ -197,6 +197,16 @@ impl Shells {
         }
     }
 
+    /// Whether somebody who wakes nothing may go to a pane. `shown` is what a tab says of it, if one has it.
+    ///
+    /// A tab knows first that its window woke. That it sleeps it knows only when its link closes, and a command puts a
+    /// window to sleep behind it: then the list, which asks the server, is the first to know. So on this machine both
+    /// have to say that it's awake. Of another machine the list has only what that one said last, which comes after
+    /// its tab knows.
+    pub fn is_awake_for_a_visit(&self, pane: u32, shown: Option<bool>) -> bool {
+        both_say_awake(shown, machine_of(pane).is_none(), || self.is_awake(pane))
+    }
+
     /// Whether a pane that wasn't in the list has ended: see `List::is_gone`. For another machine, only what it said
     /// last is known.
     pub fn is_gone(&self, pane: u32) -> bool {
@@ -407,5 +417,57 @@ impl Shells {
     /// See `List::end_plain`. Another machine does it by itself.
     pub fn end_plain(&self, pane: u32) -> io::Result<bool> {
         self.order(pane, Order::LetGo).map_or_else(|| self.here.end_plain(pane), |sent| sent.map(|()| true))
+    }
+}
+
+/// See `Shells::is_awake_for_a_visit`. The list is asked only where its word counts: that may be a knock at a server.
+fn both_say_awake(shown: Option<bool>, is_here: bool, listed: impl FnOnce() -> bool) -> bool {
+    match shown {
+        None => listed(),
+        Some(awake) => awake && (!is_here || listed()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::Cell;
+
+    use sofya_panes::List;
+
+    use super::{Far, Shells, both_say_awake};
+
+    #[test]
+    fn a_pane_of_this_machine_is_awake_for_a_visit_only_if_its_tab_and_the_list_both_say_so() {
+        let asked = Cell::new(0);
+        let says = |shown, is_here, listed| {
+            both_say_awake(shown, is_here, || {
+                asked.set(asked.get() + 1);
+                listed
+            })
+        };
+        for is_here in [true, false] {
+            assert!(says(None, is_here, true) && !says(None, is_here, false), "no tab has it, so the list says");
+            assert!(!says(Some(false), is_here, true), "its tab heard that it sleeps");
+        }
+        assert_eq!(asked.take(), 4, "and then nobody has to ask the list, which may knock at a server");
+        assert!(says(Some(true), true, true));
+        assert!(!says(Some(true), true, false), "a command put it to sleep, and its tab hasn't heard");
+        assert_eq!(asked.take(), 2);
+        assert!(says(Some(true), false, false), "another machine says a moment later that it woke");
+        assert_eq!(asked.take(), 0);
+    }
+
+    /// Which of the two a pane is of is asked of its number.
+    #[test]
+    fn the_list_of_this_machine_is_asked_and_the_last_word_of_another_is_not() {
+        let state = std::env::temp_dir().join(format!("sofya-awake-{}", std::process::id()));
+        let shells = Shells::from(List::at(&state).unwrap());
+        let there = Far::pane(1, 1);
+        // No server is anywhere, and nothing is known of another machine: both lists say that it sleeps.
+        assert!(!shells.is_awake(1) && !shells.is_awake(there));
+        assert!(!shells.is_awake_for_a_visit(1, Some(true)), "here the list counts");
+        assert!(shells.is_awake_for_a_visit(there, Some(true)), "and there its tab says");
+        assert!(!shells.is_awake_for_a_visit(there, None), "unless no tab has it");
+        std::fs::remove_dir_all(&state).unwrap();
     }
 }

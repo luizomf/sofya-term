@@ -6,7 +6,7 @@ set shell := ["bash", "-euo", "pipefail", "-c"]
 crates := "--workspace" + if os() == "macos" { "" } else { " --exclude sofya-app --exclude sofya-canvas --exclude sofya-insert --exclude sofya-notify" }
 
 # What a push needs. Each line stands alone: run the one that failed until it passes.
-check: format lint agents python shell workflows spelling dependencies messages test app-try history
+check: format lint agents folders python shell workflows spelling dependencies messages test app-try history
 
 # What can be fixed by itself
 fix:
@@ -31,6 +31,11 @@ lint:
 agents:
     @tools/agents.sh
     @python3 tools/agents/try.py --docs
+
+# No two tests of a crate keep their files in one folder
+[private]
+folders:
+    @tools/folders.sh
 
 [private]
 python:
