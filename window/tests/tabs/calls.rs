@@ -265,12 +265,13 @@ fn a_turn_with_no_words_calls_whoever_began_it_unless_they_stopped_it() {
     let answered = format!("1|bash · {first}||Answered");
     turn(&mut app, "tell words", false);
     app.until_called("it says what it answered", &[&answered]);
+    // Before the one that calls: the same words again would have to wait, and nobody would see that they came.
+    turn(&mut app, "ring stopped", true);
+    thread::sleep(2 * LONG_ENOUGH);
+    assert_eq!(app.called(), [&*answered], "they stopped that one");
     turn(&mut app, "ring bell", false);
     let still = format!("1|bash · {first}||Answered, and something of it still runs");
     app.until_called("they gave it that", &[&answered, &still]);
-    turn(&mut app, "ring stopped", true);
-    thread::sleep(2 * LONG_ENOUGH);
-    assert_eq!(app.called(), [answered, still], "they stopped that one");
 }
 
 #[test]

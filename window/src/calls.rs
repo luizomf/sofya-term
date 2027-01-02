@@ -155,6 +155,23 @@ struct Unseen {
     is_theirs: bool,
 }
 
+/// When something last was so, for what belongs together though it comes by two ways, in either order: that counts only
+/// within a moment of it.
+#[derive(Clone, Copy)]
+struct Lately(Option<Instant>);
+
+impl Lately {
+    const NEVER: Self = Self(None);
+
+    fn now_if(is_so: bool, now: Instant) -> Self {
+        Self(is_so.then_some(now))
+    }
+
+    fn is(self, now: Instant) -> bool {
+        self.0.is_some_and(|then| now <= then + MOMENT)
+    }
+}
+
 #[expect(clippy::struct_excessive_bools, reason = "each tells of something else")]
 struct Agent {
     /// It was there before this app, which hasn't heard from it yet.
@@ -201,18 +218,20 @@ struct Agent {
     given: bool,
     /// The turn that just ended is such a one.
     wanted: bool,
-    /// When its user last pressed a key that stops it, and whether a turn went on then.
-    stopped: Option<(Instant, bool)>,
+    /// Its user pressed a key that stops it, or that closes a menu: only what comes of it tells.
+    stopped: Lately,
+    /// That key went to what it asked.
+    refused: Lately,
     /// The turn that just ended did so by such a key, so its user knows.
     halted: bool,
-    /// When a key of its user went to what it asks. Its server says a little later whether it went on with that.
-    replied: Option<Instant>,
+    /// A key of its user went to what it asks. Its server says a little later whether it went on with that.
+    replied: Lately,
     /// What it rang or said in the moment after that key, while it still counts as asking, and when.
-    late: Vec<(String, Instant)>,
-    /// When it went on after what it asked.
-    resumed: Option<Instant>,
-    /// When it rang with nothing new to tell, as it seemed: its report of another end may be on its way.
-    tolled: Option<Instant>,
+    late: Vec<(String, Lately)>,
+    /// It went on after what it asked.
+    resumed: Lately,
+    /// It rang with nothing new to tell, as it seemed: its report of another end may be on its way.
+    tolled: Lately,
     /// The app before this one knew its turn to be over with something of it still running, which the first state
     /// that this one hears doesn't tell.
     waited: bool,
@@ -270,12 +289,13 @@ impl Agent {
             was_busy: false,
             given: false,
             wanted: false,
-            stopped: None,
+            stopped: Lately::NEVER,
+            refused: Lately::NEVER,
             halted: false,
-            replied: None,
+            replied: Lately::NEVER,
             late: vec![],
-            resumed: None,
-            tolled: None,
+            resumed: Lately::NEVER,
+            tolled: Lately::NEVER,
             waited: false,
             word: String::new(),
             unread: String::new(),
@@ -310,7 +330,7 @@ impl Agent {
     fn give(&mut self, now: Instant) {
         self.reply(now);
         // Its server may have said already that it went on with this answer.
-        let answers = self.is_blocked() || self.resumed.is_some_and(|resumed| now <= resumed + MOMENT);
+        let answers = self.is_blocked() || self.resumed.is(now);
         // An Enter in a question of an agent that works for somebody else is only an answer.
         if answers && self.left.is_none() && self.owner == Owner::Others {
             return;
@@ -332,22 +352,16 @@ impl Agent {
         self.given = true;
     }
 
-    /// Its user pressed a key that stops it. They don't wait for the end of what it was doing, and know of it. If no
-    /// turn goes on, the key was for what one left, or for something else, such as a menu.
+    /// Its user pressed a key that stops it, if that's what it does there.
     fn halt(&mut self, now: Instant) {
+        self.refused = Lately::now_if(self.is_blocked() || self.resumed.is(now), now);
+        self.stopped = Lately::now_if(true, now);
         self.reply(now);
-        let has_turn = self.is_blocked() || self.stop.is_none() && !self.is_waiting;
-        self.stopped = Some((now, has_turn));
-        self.given &= !has_turn;
-    }
-
-    fn was_stopped(&self, now: Instant) -> Option<bool> {
-        self.stopped.filter(|(stopped, _)| now <= *stopped + MOMENT).map(|(_, has_turn)| has_turn)
     }
 
     /// A key of its user went there, maybe to what it asks.
     fn reply(&mut self, now: Instant) {
-        self.replied = self.is_blocked().then_some(now);
+        self.replied = Lately::now_if(self.is_blocked(), now);
         self.late.clear();
     }
 
@@ -504,7 +518,7 @@ impl Agent {
             }
             // It said this after it went on, which is only known now: its words come by another way than how it is.
             for (word, at) in late {
-                if now <= at + MOMENT {
+                if at.is(now) {
                     self.speak(word, now);
                 }
             }
@@ -520,7 +534,6 @@ impl Agent {
         if !reports && (self.stop.is_some() || self.owner == Owner::User) {
             // The next agent there is another.
             (self.owner, self.served, self.lent, self.speaks, self.over) = (Owner::Others, false, false, false, None);
-            self.given = false;
         }
         self.served |= self.tells() && self.stop.is_none() && self.owner == Owner::Others;
     }
@@ -544,6 +557,7 @@ impl Agent {
             if self.enter.is_none() && self.owner == Owner::Unknown {
                 self.owner = Owner::Unsure;
             }
+            self.given &= self.enter.is_some(); // that one gave it nothing, as in an empty box
         }
         if self.reports && self.enter.is_some() && stop != Some(Stop::Idle) {
             self.owner = Owner::User;
@@ -552,12 +566,12 @@ impl Agent {
             self.unseen = None; // somebody answered
         }
         (self.stop, self.since, self.is_opened) = (stop, now, false);
-        self.resumed = (asked && self.stop.is_none()).then_some(now);
+        self.resumed = Lately::now_if(asked && self.stop.is_none(), now);
         // What a turn left running may ask something, and goes on with the answer: no other turn began.
         match &self.stop {
             Some(Stop::Blocked { .. }) => {
                 self.paused = self.over.take().or(self.paused);
-                self.replied = None;
+                self.replied = Lately::NEVER;
             }
             Some(_) => (self.over, self.paused) = (None, None),
             None if asked && self.paused.is_some() => (self.over, self.is_waiting) = (self.paused.take(), self.tells()),
@@ -575,7 +589,7 @@ impl Agent {
             }
             Some(Stop::Blocked { .. }) if self.may_ask_them() => self.miss(Some(now), now),
             Some(Stop::Done(_) | Stop::Error(_)) => self.answer(true, now),
-            Some(Stop::Idle | Stop::Ended(_) | Stop::Gone) => (self.unseen, self.given) = (None, false),
+            Some(Stop::Idle | Stop::Ended(_) | Stop::Gone) => self.unseen = None,
             Some(Stop::Blocked { .. }) => {}
         }
     }
@@ -585,14 +599,13 @@ impl Agent {
         if self.is_blocked() {
             // Whatever it says while it asks is a reminder of that, unless its user has just answered: then its
             // server may be about to say that it went on.
-            if self.replied.is_some_and(|replied| now <= replied + MOMENT) {
-                self.late.push((word, now));
+            if self.replied.is(now) {
+                self.late.push((word, Lately::now_if(true, now)));
             }
             return;
         }
-        // Its user stopped it a moment ago. So that turn is over, and what it says of that is no answer.
-        let is_stopped = self.was_stopped(now) == Some(true);
-        let word = if is_stopped { String::new() } else { word };
+        // Its user has just refused what it asked. So what it says is no answer, but at most a reminder of that.
+        let word = if self.refused.is(now) { String::new() } else { word };
         let is_unknown = self.owner == Owner::Unknown;
         // One that ended a turn in this way has ended another, which didn't show when it began: long after, or with
         // other words.
@@ -616,7 +629,8 @@ impl Agent {
             if is_unknown {
                 self.miss(Some(now), now);
             } else if self.stop.is_none() {
-                (self.over, self.rang, self.halted) = (Some(now), word.is_empty(), is_stopped);
+                (self.over, self.rang) = (Some(now), word.is_empty());
+                self.halted = self.rang && self.stopped.is(now);
                 self.look_for_a_wait(now);
             } else {
                 self.answer(false, now);
@@ -627,7 +641,7 @@ impl Agent {
         } else if word.is_empty() && is_known {
             // The bell of an end that its report told first, or is about to tell.
             self.rang |= is_of_the_end && self.word.is_empty();
-            self.tolled = Some(now);
+            self.tolled = Lately::now_if(true, now);
         }
     }
 
@@ -651,14 +665,13 @@ impl Agent {
         let is_another = !self.has_just_answered(now);
         if is_another {
             self.turn_the_page();
-            self.rang |= self.tolled.is_some_and(|tolled| now <= tolled + MOMENT);
+            self.rang |= self.tolled.is(now);
             // Unless this one is silent, what it says is of itself.
             if !(self.rang && self.speaks) {
                 self.unread.clear();
             }
             self.wanted = !is_before && mem::take(&mut self.given);
-            let has_words = matches!(&self.stop, Some(Stop::Done(why)) if !why.is_empty());
-            self.halted |= is_over && !has_words && self.was_stopped(now).is_some();
+            self.halted |= is_over && !self.reports_words() && self.stopped.is(now);
         }
         let calls = !is_before && is_theirs && is_another;
         self.answered = Some(now);
@@ -684,13 +697,18 @@ impl Agent {
         };
     }
 
+    /// Whether its report of the end has words of its own.
+    const fn reports_words(&self) -> bool {
+        matches!(&self.stop, Some(Stop::Done(why)) if !why.is_empty())
+    }
+
     /// Whether nobody waits for the turn that just ended. Its user stopped it themselves. Or it began by itself and had
     /// no words for them: an agent that says them when there are some only rang. Not while an end before it is still
     /// to call.
     const fn is_silent(&self) -> bool {
         let owes = matches!(self.unseen, Some(Unseen { owes: true, .. }));
         let may_have_none = matches!(self.stop, None | Some(Stop::Done(_))) && self.tells();
-        let is_expected = self.halted || self.rang && self.speaks && !self.wanted;
+        let is_expected = self.halted || self.rang && self.speaks && !self.wanted && !self.reports_words();
         is_expected && self.word.is_empty() && self.brings.is_none() && !owes && may_have_none
     }
 
@@ -766,6 +784,8 @@ impl Agent {
 
     fn said(&self) -> String {
         let (what, why) = match &self.stop {
+            None | Some(Stop::Done(_)) if !self.word.is_empty() => return self.word.clone(),
+            Some(Stop::Done(why)) if !why.is_empty() => ("Done", why.as_str()),
             None | Some(Stop::Done(_)) if let Some(heard) = self.heard() => return heard.into(),
             None if self.left.is_some() => return "Answered".into(),
             None => return "Answered, and something of it still runs".into(),
@@ -773,7 +793,7 @@ impl Agent {
             Some(Stop::Blocked { why, .. }) => ("Needs you", why.as_str()),
             Some(Stop::Error(why)) => ("Failed", why.as_str()),
             Some(Stop::Ended(code)) => return format!("Ended in the middle of it, with {code}"),
-            Some(Stop::Done(why)) => ("Done", why.as_str()),
+            Some(Stop::Done(_)) => return "Done".into(),
             Some(Stop::Idle | Stop::Gone) => return String::new(),
         };
         if why.is_empty() { what.into() } else { format!("{what}: {why}") }
@@ -993,7 +1013,7 @@ impl Calls {
     /// app can't tell either by itself.
     pub fn known(&self) -> [Vec<u32>; 2] {
         let of = |is_so: fn(&Agent) -> bool, before: &BTreeSet<u32>| {
-            let now = self.agents.iter().filter(|(_, agent)| !agent.is_met && is_so(agent)).map(|(pane, _)| *pane);
+            let now = self.agents.iter().filter(|(_, agent)| is_so(agent)).map(|(pane, _)| *pane);
             // Not heard yet by this app.
             let still = before.iter().copied().filter(|pane| self.agents.get(pane).is_none_or(|agent| agent.is_met));
             now.chain(still).collect::<BTreeSet<_>>().into_iter().collect()
@@ -1509,12 +1529,125 @@ mod tests {
             assert_eq!((stage.heard(), stage.sign()), (vec![], None), "{speaks}, {stays}");
             let told = stage.calls.told().remove(&PANE).unwrap();
             assert_eq!((told.words.as_str(), told.since), ("a", None), "no ring, and what still runs");
-            // What it says right then is no answer either, and the next turn is as any other.
-            stage.touch().give().wait(5).halts().speaks("It needs your permission").leave().wait(300);
-            assert_eq!((stage.heard(), stage.sign()), (vec![], None), "{speaks}, {stays}");
+            // Nor is what it says as they refuse what it asks, and the next turn is as any other.
+            stage.touch().give().wait(5).says(asks()).halts().works().speaks("It needs your permission");
+            assert_eq!((stage.leave().wait(300).heard(), stage.sign()), (vec![], None), "{speaks}, {stays}");
             stage.touch().give().leave().wait(30).speaks("").wait(2);
             assert_eq!(stage.heard(), [STILL], "{speaks}, {stays}: this one they wait for");
         }
+    }
+
+    /// It closed a menu, or cleared what they had typed. Whether the turn ends right then or later, it goes on.
+    #[test]
+    fn a_key_that_stopped_nothing_in_a_turn_takes_no_call_from_its_end() {
+        let begin = || {
+            let mut stage = Stage::new();
+            stage.give().wait(30).speaks("Here it is").says(done()).wait(2).heard();
+            stage.touch().give().wait(20).touch().halts();
+            stage
+        };
+        for words_first in [true, false] {
+            let mut stage = begin();
+            if words_first {
+                stage.speaks("The answer").says(done())
+            } else {
+                stage.says(done()).speaks("The answer")
+            };
+            stage.leave().wait(300);
+            assert_eq!((stage.heard(), stage.sign()), (vec!["The answer".into()], Some(Sign::Ended)), "{words_first}");
+        }
+        let mut stage = begin();
+        stage.wait(20).leave().wait(5).speaks("").says(done()).wait(300);
+        assert_eq!((stage.heard(), stage.sign()), (vec!["Done".into()], Some(Sign::Ended)), "they wait for it still");
+        // Nor from the end of what that turn left.
+        let mut stage = begin();
+        stage.speaks("One is at it").leave().wait(30).says(done()).wait(3);
+        assert_eq!(stage.heard(), ["One is at it", "Done"]);
+    }
+
+    /// An empty box, or a line of a menu. What the agent begins by itself long after that is not of that Enter.
+    #[test]
+    fn an_enter_that_gave_nothing_makes_nobody_wait() {
+        let mut stage = Stage::new();
+        stage.give().wait(30).speaks("Here it is").says(done()).wait(2).heard();
+        stage.touch().enters().leave().wait(600).works().wait(30).speaks("").says(done()).wait(300);
+        assert_eq!((stage.heard(), stage.sign()), (vec![], None));
+    }
+
+    /// Some have them there and only ring beside that.
+    #[test]
+    fn the_words_of_a_report_call_as_those_of_a_notification() {
+        let wordy = || Stop::Done("That one is back".into());
+        for bell_first in [true, false] {
+            let mut stage = Stage::new();
+            stage.give().does("a").wait(30).speaks("One is at it").wait(2).heard();
+            stage.does("").wait(20);
+            if bell_first {
+                stage.speaks("").says(wordy())
+            } else {
+                stage.says(wordy()).speaks("")
+            };
+            assert_eq!(stage.wait(300).heard(), ["Done: That one is back"], "{bell_first}");
+        }
+    }
+
+    /// The next one waits for its end: that Enter came too late for the one before.
+    #[test]
+    fn whoever_types_as_a_turn_ends_waits_for_the_next_though_it_has_no_words() {
+        let mut stage = Stage::new();
+        stage.touch().give().does("a").wait(30).speaks("One is at it").wait(2).touch().give().wait(30);
+        stage.touch().enters().speaks("").wait(2).does("b").leave().wait(30).speaks("").wait(300);
+        assert_eq!((stage.heard(), stage.sign()), (vec![STILL.into()], Some(Sign::Ended)));
+    }
+
+    /// Two things are taken together only if they come within a moment. Later than that each is what it seems.
+    #[test]
+    fn what_comes_late_is_taken_for_what_it_seems() {
+        let rests = || {
+            let mut stage = Stage::new();
+            stage.touch().give().does("a").wait(30).speaks("One is at it").wait(5);
+            stage
+        };
+        let works = (vec![], Some(Sign::Works));
+        // They answered, and its words come long before it's known to go on, or long after their key.
+        let mut stage = rests();
+        stage.give().wait(5).says(asks()).touch().enters().speaks("That's removed").wait(2).works().leave().wait(300);
+        assert_eq!((stage.heard(), stage.sign()), works, "words, and then it goes on");
+        let mut stage = rests();
+        stage.give().wait(5).says(asks()).touch().types().wait(2).speaks("It needs you").works().leave().wait(300);
+        assert_eq!((stage.heard(), stage.sign()), works, "a key, and then words");
+        // A helper went on, and then there's an Enter.
+        let mut stage = rests();
+        stage.says(asks()).touch().works().wait(2).enters().leave().wait(300);
+        assert_eq!((stage.heard(), stage.sign()), works);
+        // A bell, and then an end.
+        let mut stage = rests();
+        stage.leave().speaks("").wait(2).does("").says(done()).wait(300);
+        assert_eq!((stage.heard(), stage.sign()), (vec!["Done".into()], Some(Sign::Ended)));
+        // A key at one question says nothing of the next.
+        let mut stage = rests();
+        stage
+            .give()
+            .wait(5)
+            .says(asks())
+            .touch()
+            .types()
+            .works()
+            .says(Stop::Blocked { kind: "permission".into(), why: "run another".into() });
+        stage.speaks("It needs your permission").works().leave().wait(300);
+        assert_eq!((stage.heard(), stage.sign()), works);
+    }
+
+    /// How it is may come before their Enter does.
+    #[test]
+    fn work_that_shows_before_the_enter_that_began_it_is_of_that_enter() {
+        let mut stage = Stage::new();
+        stage.touch().says(Stop::Idle).wait(30).touch().works().enters().leave().wait(30).says(done()).wait(3);
+        assert_eq!((stage.heard(), stage.sign()), (vec!["Done".into()], Some(Sign::Ended)));
+        // Unless that was the answer to a question, which doesn't make the agent theirs.
+        let mut stage = Stage::new();
+        stage.works().wait(30).says(asks()).wait(30).touch().works().enters().leave().wait(30).says(done()).wait(3);
+        assert_eq!((stage.heard(), stage.sign()), (vec![], Some(Sign::OtherEnded)));
     }
 
     /// Its words come with the picture of the pane, and how it is by another way, a little later. So the end of a turn
@@ -1547,6 +1680,13 @@ mod tests {
         stage.wait(3).types().speaks("It needs your permission").enters().works().leave().wait(300);
         assert_eq!((stage.heard(), stage.sign()), (vec![], Some(Sign::Works)));
         assert_eq!(stage.speaks("That's removed").wait(2).heard(), ["That's removed"]);
+        // The same, and it was known to go on before their key was. What it says later is an answer.
+        let mut stage = asking();
+        stage.works().halts().speaks("It needs your permission").leave().wait(300);
+        assert_eq!((stage.heard(), stage.sign()), (vec![], None));
+        let mut stage = asking();
+        stage.halts().works().leave().wait(5).speaks("I left it there").wait(2);
+        assert_eq!(stage.heard(), ["I left it there"]);
         // A key that didn't answer all of it, and a reminder long after.
         let mut stage = asking();
         stage.enters().wait(6).speaks("It needs your permission").wait(9).works().leave().wait(300);
@@ -1604,6 +1744,9 @@ mod tests {
             stage.does("a · b").told(Some(false), Activity::Working, Some(true));
             stage
         };
+        let mut stage = Stage::again(true);
+        stage.calls.take_back(&[], &[], [&[PANE], &[PANE]]);
+        assert_eq!(stage.calls.known(), [[PANE], [PANE]], "it ends again before it hears of them");
         let mut stage = Stage::new();
         assert_eq!(stage.calls.known(), NOTHING);
         stage.touch().give().does("a · b").wait(30).speaks("Two are at it").wait(2);
