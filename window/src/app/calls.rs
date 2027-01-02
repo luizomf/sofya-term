@@ -188,7 +188,11 @@ mod tests {
         assert_eq!(place("bash · home", None, Some("box")), "bash · home · box");
         assert_eq!(place("home\u{1f}1", Some(("2", "vim · my-mac")), Some("box")), "home:2 · box · vim · my-mac");
         assert_eq!(place("home", Some(("2", "vim")), None), "home:2 · vim");
-        for window in [None, Some(("1", "vim"))] {
+        // A shell with others in its window, as `-t` takes it, and one that the list no longer has.
+        assert_eq!(place("home\u{1f}1", Some(("2.1", "vim")), Some("box")), "home:2.1 · box · vim");
+        assert_eq!(place("home", Some(("2.1", "vim")), None), "home:2.1 · vim");
+        assert_eq!(place("home\u{1f}1", Some(("", "vim")), Some("box")), "home · box · vim");
+        for window in [None, Some(("1", "vim")), Some(("1.12", "vim"))] {
             let called = place(&"a ".repeat(200), window, Some("box"));
             let long = window.map(|(number, _)| (number, "b ".repeat(200)));
             let called =

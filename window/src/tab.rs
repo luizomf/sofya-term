@@ -905,6 +905,20 @@ mod tests {
         }
     }
 
+    /// The shells of a window have their pictures after its name. Their room comes from what a program or a machine
+    /// said, and never from what Sofya knows.
+    #[test]
+    fn a_tab_of_another_machine_says_which_one_with_the_pictures_of_its_shells_beside_a_long_title() {
+        let known = drawn(Target { known: " · cave".into(), ..Target::default() }, 2);
+        let alone = Target { text: "m".repeat(200), known: " · cave".into(), ..Target::default() };
+        for (shells, tabs) in [(2, 2), (2, 5), (3, 5), (9, 2), (9, 5), (40, 5)] {
+            let target = Target { inside: vec![None; shells], ..alone.clone() };
+            let all = drawn(target, tabs);
+            assert!(all.ends_with(&known), "{shells} shells in one of {tabs} tabs: {all:?}");
+            assert!(all.len() < drawn(alone.clone(), tabs).len(), "and their pictures take room from the title");
+        }
+    }
+
     /// A braille pattern with no dots is no white space, and has the width of a letter.
     #[test]
     fn a_tab_of_another_machine_says_which_one_however_long_its_title_is() {

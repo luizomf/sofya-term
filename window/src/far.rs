@@ -1195,6 +1195,20 @@ mod tests {
         assert_eq!(now(), [[1], [2], [3]]);
     }
 
+    #[test]
+    fn a_shell_of_another_machine_is_told_by_its_place_in_its_session_as_a_command_takes_it() {
+        let folder = Folder::new();
+        let all = [window(1, 0, "/"), window(2, 0, "/"), window(3, 0, "/")];
+        let far = with_machine(&folder, &shapes(news(&all, &[]), TWO));
+        let (panes, mut splits) = (far.panes(), Splits::default());
+        far.take_splits(&mut splits);
+        let windows = Windows::of(&panes, &splits);
+        let spots: Vec<_> = panes.iter().map(|pane| (number(pane.number), spot(&windows, pane))).collect();
+        assert_eq!(spots, [(1, "1.1".into()), (2, "1.2".into()), (3, "2".into())]);
+        let gone = Pane { number: 9, session: panes[0].session.clone(), ..Pane::default() };
+        assert_eq!(spot(&windows, &gone), "", "the list has it no more");
+    }
+
     /// What this build can't read of them is no reason to lose the machine and its tabs.
     #[test]
     fn shapes_of_a_newer_build_cost_no_machine_and_trouble_no_other() {
