@@ -10,7 +10,7 @@ const PAST_ITS_WAIT: Duration = Duration::from_millis(6500);
 /// An app that waits before it makes its window, and the server of its first shell.
 fn open(name: &str) -> (App, u32) {
     let app = App::open_with(name, |folder| fs::write(folder.join("slow"), "").unwrap());
-    until("its server answers", || matches!(app.list.knock(1), Ok(Some(_))), String::new);
+    until("its server answers", || matches!(app.list.knock(1), Ok(Some(_))), || app.state(1));
     let server = app.list.process(1).unwrap().unwrap();
     (app, server)
 }
@@ -47,4 +47,17 @@ fn a_shell_that_did_not_start_says_why_and_enter_tries_again() {
     app.say("down 36 enter");
     app.say("up 36 enter");
     app.until_the_shell_answers();
+}
+
+#[test]
+fn a_server_goes_when_its_window_never_opened() {
+    let mut app = App::open("windowless");
+    app.until("it opens", &[&sofya_panes::name_after(Some(&app.folder))], 1);
+    app.until_the_shell_answers();
+    fs::write(app.folder.join("windowless"), "").unwrap();
+    app.press("45 n", "command");
+    until("its server answers", || matches!(app.list.knock(2), Ok(Some(_))), || app.state(2));
+    until("it's gone", || app.list.process(2).is_ok_and(|process| process.is_none()), || app.state(2));
+    app.until_the_shell_answers();
+    assert!(app.list.status(1).unwrap().is_some_and(|status| status.shown), "the other window goes on");
 }

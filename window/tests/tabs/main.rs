@@ -339,9 +339,13 @@ impl App {
         window["tabs"][usize::try_from(window["front"].as_u64()?).unwrap()]["pane"].as_u64()
     }
 
-    /// What the server of this pane said went wrong.
-    fn log(&self, pane: u32) -> String {
-        fs::read_to_string(self.list.place(pane).log).unwrap_or_default()
+    /// What tells why a wait for this pane was for nothing.
+    fn state(&self, pane: u32) -> String {
+        let log = fs::read_to_string(self.list.place(pane).log).unwrap_or_default();
+        let status = self.list.status(pane);
+        let [tabs, shown, runs] =
+            [format!("{:?}", self.tabs()), format!("{:?}", self.shown()), self.runs().to_string()];
+        format!("{tabs}, {shown} shows, app runs: {runs}, log: {log:?}, {status:?}")
     }
 
     fn runs(&self) -> bool {
@@ -361,11 +365,7 @@ impl App {
             if self.tabs() == tabs && is_here && is_awake {
                 return;
             }
-            let seen = || {
-                let [tabs, shown, log] = [format!("{:?}", self.tabs()), format!("{:?}", self.shown()), self.log(pane)];
-                format!("{tabs}, in {last:?} and {shown}, awake: {is_awake}, app runs: {}, log: {log:?}", self.runs())
-            };
-            assert!(Instant::now() < end, "{what}: {}", seen());
+            assert!(Instant::now() < end, "{what}: in {last:?}, awake: {is_awake}, {}", self.state(pane));
             thread::sleep(Duration::from_millis(20));
         }
     }
@@ -377,7 +377,8 @@ impl App {
         self.say(&format!("text : > {}", answer.display()));
         let end = Instant::now() + PATIENCE;
         while !answer.exists() {
-            assert!(Instant::now() < end, "no shell in {:?}", self.tabs());
+            let shown = || self.shown().and_then(|pane| pane.try_into().ok()).unwrap_or(1);
+            assert!(Instant::now() < end, "no shell: {}", self.state(shown()));
             thread::sleep(Duration::from_millis(20));
         }
         fs::remove_file(answer).unwrap();

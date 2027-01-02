@@ -52,7 +52,7 @@ pub struct Client {
     /// The next frame has to have every line, and not only the changes.
     pub fresh: bool,
     pub watches: bool,
-    /// When it said so.
+    /// When it first said so.
     watched: Option<Instant>,
     status: Option<(Status, Option<Pid>)>,
     pub errand: Option<Errand>,
@@ -162,7 +162,10 @@ impl Client {
                     return Err(io::Error::new(ErrorKind::InvalidData, "it didn't say which version it speaks"));
                 }
                 Some(Request::Seen) => self.note_seen(),
-                Some(Request::Watch) => (self.watches, self.watched) = (true, Some(Instant::now())),
+                Some(Request::Watch) => {
+                    self.watches = true;
+                    self.watched.get_or_insert_with(Instant::now);
+                }
                 Some(Request::Ahead) => self.ahead = true,
                 request => return Ok(request),
             }

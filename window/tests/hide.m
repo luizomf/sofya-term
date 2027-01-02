@@ -49,7 +49,7 @@
 //
 // If there's a file `stays`, the app runs as if it was opened from the Dock, and goes on without a window.
 // If there's a file `less-motion`, its user asked the system for that.
-// While there's a file `slow`, the app waits wherever it makes a window.
+// While there's a file `slow`, the app waits wherever it makes a window. While there's a file `windowless`, it gets none.
 #import <Cocoa/Cocoa.h>
 #import <UserNotifications/UserNotifications.h>
 #import <notify.h>
@@ -462,6 +462,17 @@ static BOOL type(NSString *line) {
     return NO;
 }
 
+typedef id (*Init)(__attribute__((ns_consumed)) id, SEL, NSRect, NSWindowStyleMask, NSBackingStoreType, BOOL)
+    __attribute__((ns_returns_retained));
+static Init make_window;
+
+__attribute__((ns_returns_retained)) static id make_or_fail(
+    __attribute__((ns_consumed)) id window, SEL name, NSRect inside, NSWindowStyleMask mask, NSBackingStoreType store, BOOL late) {
+    NSString *windowless = [@(getenv("SOFYA_STATE_DIR")) stringByAppendingPathComponent:@"windowless"];
+    if (access(windowless.fileSystemRepresentation, F_OK) == 0) return nil;
+    return make_window(window, name, inside, mask, store, late);
+}
+
 __attribute__((constructor)) static void start(void) {
     unsetenv("DYLD_INSERT_LIBRARIES"); // it's not for the shells
     NSString *asked = [@(getenv("SOFYA_STATE_DIR")) stringByAppendingPathComponent:@"asked"];
@@ -479,6 +490,8 @@ __attribute__((constructor)) static void start(void) {
         NSString *less = [@(getenv("SOFYA_STATE_DIR")) stringByAppendingPathComponent:@"less-motion"];
         return access(less.fileSystemRepresentation, F_OK) == 0;
     });
+    Method init = class_getInstanceMethod(NSWindow.class, @selector(initWithContentRect:styleMask:backing:defer:));
+    make_window = (Init)method_setImplementation(init, (IMP)make_or_fail);
     NSString *slow = [@(getenv("SOFYA_STATE_DIR")) stringByAppendingPathComponent:@"slow"];
     void (*title)(id, SEL, id) = (void *)[NSWindow instanceMethodForSelector:@selector(setTitle:)];
     replace(NSWindow.class, @selector(setTitle:), ^(id window, NSString *text) {

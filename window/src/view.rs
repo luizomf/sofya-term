@@ -1074,16 +1074,18 @@ mod tests {
     /// The server would leave meanwhile if nobody was connected.
     #[test]
     fn whoever_starts_a_server_stays_until_its_window_comes() {
+        const PATIENCE: Duration = Duration::from_secs(10);
         let (list, listener) = hang("start");
         list.keep_start(1, list.here().knock(1).unwrap().unwrap());
         #[expect(clippy::disallowed_methods, reason = "it never waits, and nobody holds what it returns")]
         let (mut start, _) = listener.accept().unwrap();
-        start.set_nonblocking(true).unwrap();
+        start.set_nonblocking(false).unwrap();
+        // Now, since macOS refuses it once the other end is closed.
+        start.set_read_timeout(Some(PATIENCE)).unwrap();
         let mut view = View::new(Pane { number: 1, ..Pane::default() });
         view.find(&list, |_, _| ()).unwrap();
-        start.set_nonblocking(false).unwrap();
         let mut inbox = Inbox::default();
-        assert!(inbox.fill(&mut start).unwrap(), "its window has that very connection");
+        assert!(inbox.fill(&mut start).is_ok_and(|is_there| is_there), "its window has that very connection");
         #[expect(clippy::disallowed_methods, reason = "it never waits, and nobody holds what it returns")]
         let others = listener.accept();
         assert!(others.is_err());
@@ -1091,9 +1093,10 @@ mod tests {
         list.keep_start(1, list.here().knock(1).unwrap().unwrap());
         #[expect(clippy::disallowed_methods, reason = "it never waits, and nobody holds what it returns")]
         let (mut start, _) = listener.accept().unwrap();
-        list.let_go_of_starts();
         start.set_nonblocking(false).unwrap();
-        assert!(!Inbox::default().fill(&mut start).unwrap(), "no window came");
+        start.set_read_timeout(Some(PATIENCE)).unwrap();
+        list.let_go_of_starts();
+        assert!(Inbox::default().fill(&mut start).is_ok_and(|is_there| !is_there), "no window came");
         fs::remove_dir_all(list.here().state()).unwrap();
     }
 

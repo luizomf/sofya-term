@@ -277,6 +277,8 @@ fn a_pane_that_no_window_came_to_see_sleeps_again() {
     let mut left = Server::start("no-window", &sh("echo > began; sleep 60"));
     let mut looks = watcher(&left);
     drop(left.knock());
+    let mut again = vec![];
+    pack(&Request::Watch, &mut again).unwrap();
     let slow = Server::start("comes-late", &sh("echo ready; sleep 60"));
     let mut window = slow.stranger();
     let end = Instant::now() + PATIENCE;
@@ -286,6 +288,7 @@ fn a_pane_that_no_window_came_to_see_sleeps_again() {
         }
         assert!(Instant::now() < end, "it's still there");
         drop(UnixStream::connect(&left.place.socket)); // as each command that lists the panes
+        let _ = io::Write::write_all(&mut looks.stream, &again); // it may have just left
         thread::sleep(Duration::from_millis(10));
     };
     assert!(how.success(), "so that whoever was starting it tries again");
