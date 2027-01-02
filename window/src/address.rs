@@ -3,6 +3,7 @@
 use std::fmt::Write;
 
 use crate::{
+    open::decoded,
     painter::Mark,
     row::{Look, rounded, tint, whole},
 };
@@ -43,7 +44,35 @@ pub fn readable(address: &str) -> Shown {
             site = format!("{other} or {site}"); // no address has a space, so this is no part of it
         }
     }
-    Shown { name: format!("{scheme}://{site}"), rest: plain(rest.chars().take(LONGEST)) }
+    let rest = if scheme == "file" { named(rest) } else { plain(rest.chars().take(LONGEST)) };
+    Shown { name: format!("{scheme}://{site}"), rest }
+}
+
+/// The path of a file as its user knows it, where %41 is an A. What can't be seen stays as its bytes.
+fn named(path: &str) -> String {
+    let path = decoded(path);
+    let mut named = String::new();
+    for part in path.utf8_chunks() {
+        for character in part.valid().chars() {
+            if is_unseen(character) {
+                named.push_str(&plain(std::iter::once(character)));
+            } else {
+                named.push(character);
+            }
+        }
+        for byte in part.invalid() {
+            let _ = write!(named, "%{byte:02X}"); // writing to a string can't fail
+        }
+    }
+    named.chars().take(LONGEST).collect()
+}
+
+/// Whether it moves others, or looks like nothing or like a space.
+fn is_unseen(character: char) -> bool {
+    character != ' ' && character.is_whitespace()
+        || sofya_panes::readable(character.encode_utf8(&mut [0; 4])) == "?" && character != '?'
+        || matches!(character, '\u{ad}' | '\u{115f}' | '\u{1160}' | '\u{200b}'..='\u{200d}' | '\u{2060}'..='\u{2064}')
+        || matches!(character, '\u{2800}' | '\u{3164}' | '\u{feff}' | '\u{ffa0}' | '\u{e0000}'..='\u{e0fff}')
 }
 
 /// The name of a site, which ends at one of these, and what comes after it, from the port on.
@@ -141,6 +170,22 @@ mod tests {
             ("https://good.com:80.bad.com/x", "https://good.com:80.bad.com", "/x"),
         ] {
             assert_eq!(readable(address), Shown { name: name.into(), rest: rest.into() }, "{address}");
+        }
+    }
+
+    #[test]
+    fn a_file_has_the_name_that_its_user_knows() {
+        for (address, rest) in [
+            ("file:///a/%E6%BC%A2%E5%AD%97.md", "/a/漢字.md"),
+            ("file:///%C3%A0%20b%23c.rs#12", "/à b#c.rs#12"),
+            ("file:///a%CC%80%F0%9F%8D%B5", "/a\u{300}🍵"),
+            ("file:///100%25/%2541", "/100%/%41"),
+            // It would read as exe.txt
+            ("file:///%E2%80%AEtxt.exe", "/%E2%80%AEtxt.exe"),
+            ("file:///a%E2%80%8B%0A%1B%C2%A0b", "/a%E2%80%8B%0A%1B%C2%A0b"),
+            ("file:///%FF%C3", "/%FF%C3"),
+        ] {
+            assert_eq!(readable(address), Shown { name: "file://".into(), rest: rest.into() }, "{address}");
         }
     }
 

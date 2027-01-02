@@ -953,9 +953,10 @@ impl Session<'_> {
         if address.is_some() || front.and_then(sofya_panes::ssh::login_of).is_some() {
             return Ok(address);
         }
-        // A program may have gone to another folder by itself, as an agent does.
+        // Whoever printed it comes first: a program may have gone to another folder by itself, as an agent does to
+        // another worktree, and the same file may be in both.
         let shell = self.leader.and_then(|shell| u32::try_from(shell.as_raw_nonzero().get()).ok());
-        let mut folders: Vec<_> = [shell, front].into_iter().flatten().filter_map(sofya_kernel::cwd).collect();
+        let mut folders: Vec<_> = [front, shell].into_iter().flatten().filter_map(sofya_kernel::cwd).collect();
         folders.dedup();
         Ok(self.looker.link(&self.terminal, at, &folders)?)
     }

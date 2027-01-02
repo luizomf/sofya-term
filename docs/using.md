@@ -351,8 +351,12 @@ paste there.
 does, and `docs.rs/x` doesn't, since it looks like a file.
 
 **The path of a file** is a link too, if the file is there: `/tmp/plot.png`, `~/notes.md`, `src/main.rs:12`. One without a folder in front is
-looked for where the shell is, and where the program in front is. A name with spaces works in quotes, or after a `/`, `~/` or `./`. The file is only
-shown in its folder, since opening it might run it. In a tab of another machine, and at the end of an `ssh`, the file isn't here, so it can't be shown.
+looked for where the program in front is, and then where the shell is. A name with spaces works in quotes, or after a `/`, `~/` or `./`. The file
+is only shown in its folder, since opening it might run it. In a tab of another machine the file isn't here, so it can't be shown.
+
+At the end of an `ssh` that you typed, paths are no links, since the files are on the other machine. Sofya can't tell that in a tmux, in a
+`docker exec`, or with an `ssh` that runs a command or is in a script. There a path of the other side is a link if this machine has it too, and
+it leads to the file of this one.
 
 **A program can write to your clipboard** (OSC 52), and never read it.
 

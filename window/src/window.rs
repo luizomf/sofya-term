@@ -1594,7 +1594,7 @@ impl TerminalWindow {
         }
         let at = [0, 1].map(|axis| u16::try_from(self.pointer[axis] / i32::from(self.layout.cell[axis])));
         if let [Ok(col), Ok(row)] = at {
-            self.send_under(&Request::Find([col, row]));
+            self.send_under(&Request::FindAny([col, row]));
         }
     }
 

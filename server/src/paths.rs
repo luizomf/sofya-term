@@ -37,6 +37,7 @@ const QUOTES: [char; 3] = ['"', '\'', '`'];
 #[derive(Debug, PartialEq, Eq)]
 struct Way {
     path: String,
+    line: Option<u32>,
     at: Range<usize>,
 }
 
@@ -55,8 +56,8 @@ type Thread = (Sender<Vec<PathBuf>>, Receiver<Option<usize>>);
 #[derive(Default)]
 pub struct Looker {
     thread: Option<Thread>,
-    /// The last answer didn't come yet.
-    waits: bool,
+    /// What was asked last, if that answer didn't come yet.
+    owed: Option<Vec<PathBuf>>,
 }
 
 impl Looker {
@@ -69,13 +70,13 @@ impl Looker {
         for way in read(&line.text, line.at) {
             for path in places(&way.path, home.as_deref(), folders) {
                 paths.push(path);
-                ways.push(way.at.clone());
+                ways.push((way.at.clone(), way.line));
             }
         }
         let Some(index) = self.first(&paths) else { return Ok(None) };
-        let Some((path, at)) = paths.get(index).zip(ways.get(index)) else { return Ok(None) };
+        let Some((path, (at, number))) = paths.get(index).zip(ways.get(index)) else { return Ok(None) };
         let cells = line.cells.get(at.clone()).and_then(|cells| Some((cells.first()?.start, cells.last()?.end)));
-        Ok(cells.map(|(first, end)| found(address(path), first, end - first, terminal.cols().unwrap_or(1))))
+        Ok(cells.map(|(first, end)| found(address(path, *number), first, end - first, terminal.cols().unwrap_or(1))))
     }
 
     /// The first of these that exists. None too if that can't be known soon.
@@ -87,12 +88,17 @@ impl Looker {
             self.thread = begin().ok(); // without a thread there are no links, and the shell goes on
         }
         let (ask, answers) = self.thread.as_ref()?;
-        if self.waits && answers.try_recv().is_err() {
-            return None;
+        if let Some(owed) = &self.owed {
+            let late = answers.try_recv().ok()?;
+            let is_the_same = owed == paths;
+            self.owed = None;
+            if is_the_same {
+                return late; // a slow disk isn't asked for ever
+            }
         }
         ask.send(paths.to_vec()).ok()?;
         let answer = answers.recv_timeout(PATIENCE);
-        self.waits = answer.is_err();
+        self.owed = answer.is_err().then(|| paths.to_vec());
         answer.ok().flatten()
     }
 }
@@ -229,22 +235,23 @@ fn letter(text: &[char], index: usize) -> Option<char> {
 /// Reads this part as it is, without the sentence around it, and up to a colon, as in `main.rs:12:5`.
 fn add(text: &[char], at: Range<usize>, ways: &mut Vec<Way>) {
     let Some(whole) = text.get(at.clone()).map(|text| text.iter().collect::<String>()) else { return };
-    let mut push = |path: &str, length: usize| {
-        let way = |path: String| Way { path, at: at.start..at.start + length };
+    let mut push = |path: &str, line: Option<u32>, length: usize| {
+        let way = |path: String| Way { path, line, at: at.start..at.start + length };
         if path.contains('\\') {
             ways.push(way(path.replace('\\', "")));
         }
         ways.push(way(path.into()));
     };
     let count = |text: &str| text.chars().count();
-    push(&whole, count(&whole));
+    push(&whole, None, count(&whole));
     let bare = without_punctuation(&whole);
     if bare != whole {
-        push(bare, count(bare));
+        push(bare, None, count(bare));
     }
     if let Some((path, mut rest)) = bare.split_once(':') {
         // The line and the column are part of the link.
         let mut length = count(path);
+        let line = rest.split(|letter: char| !letter.is_ascii_digit()).next().and_then(|line| line.parse().ok());
         for _ in 0..2 {
             let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
             if digits == 0 {
@@ -254,7 +261,7 @@ fn add(text: &[char], at: Range<usize>, ways: &mut Vec<Way>) {
             let Some(next) = rest.get(digits..).and_then(|rest| rest.strip_prefix(':')) else { break };
             rest = next;
         }
-        push(path, length);
+        push(path, line.filter(|line| *line > 0), length);
     }
 }
 
@@ -289,8 +296,8 @@ fn goes_elsewhere(path: &Path) -> bool {
     names.first().is_some_and(|name| name.eq_ignore_ascii_case("net"))
 }
 
-/// The path as an address, with each byte that isn't plain as its number.
-fn address(path: &Path) -> String {
+/// The path as an address, with each byte that isn't plain as its number, and the line as others write it there too.
+fn address(path: &Path, line: Option<u32>) -> String {
     let mut address = String::from("file://");
     for byte in path.as_os_str().as_bytes() {
         if byte.is_ascii_alphanumeric() || b"/._-".contains(byte) {
@@ -298,6 +305,9 @@ fn address(path: &Path) -> String {
         } else {
             let _ = write!(address, "%{byte:02X}"); // writing to a string can't fail
         }
+    }
+    if let Some(line) = line {
+        let _ = write!(address, "#{line}");
     }
     address
 }
@@ -328,7 +338,7 @@ mod tests {
             let mut terminal = Terminal::new(40, 6).unwrap();
             terminal.vt_write(output.as_bytes());
             let link = Looker::default().link(&terminal, at, std::slice::from_ref(&self.0)).unwrap()?;
-            let path = link.address.strip_prefix(&address(&self.0)).unwrap().trim_start_matches('/').to_owned();
+            let path = link.address.strip_prefix(&address(&self.0, None)).unwrap().trim_start_matches('/').to_owned();
             Some((path, link.start, link.cells))
         }
     }
@@ -365,9 +375,10 @@ mod tests {
     fn the_line_after_a_path_is_part_of_the_link_and_what_comes_then_is_not() {
         let folder = Folder::new("line", &["a.rs", "b:7"]);
         let found = |path: &str, cells| Some((path.to_owned(), [0, 0], cells));
-        assert_eq!(folder.find("a.rs:12", [5, 0]), found("a.rs", 7));
-        assert_eq!(folder.find("a.rs:12:5: unused", [8, 0]), found("a.rs", 9));
-        assert_eq!(folder.find("a.rs:12:fn main()", [2, 0]), found("a.rs", 7));
+        assert_eq!(folder.find("a.rs:12", [5, 0]), found("a.rs#12", 7));
+        assert_eq!(folder.find("a.rs:12:5: unused", [8, 0]), found("a.rs#12", 9));
+        assert_eq!(folder.find("a.rs:12:fn main()", [2, 0]), found("a.rs#12", 7));
+        assert_eq!(folder.find("a.rs:0", [2, 0]), found("a.rs", 6));
         assert_eq!(folder.find("a.rs:12:fn main()", [9, 0]), None);
         assert_eq!(folder.find("a.rs: it's old", [2, 0]), found("a.rs", 4));
         assert_eq!(folder.find("b:7", [2, 0]), found("b%3A7", 3));
@@ -405,6 +416,12 @@ mod tests {
         assert_eq!(places("~/x"), [PathBuf::from("/home/me/x")]);
         assert_eq!(places("/x"), [PathBuf::from("/x")]);
         assert_eq!(places("./x"), [PathBuf::from("/a/x"), "/b/x".into()]);
+        let nowhere = super::places("x", None, &["a".into()]);
+        assert_eq!(
+            nowhere,
+            [""; 0].map(PathBuf::from),
+            "from the folder of the server, which is no folder of the shell"
+        );
         for elsewhere in ["/net/host/x", "/x/../net/host", "//net/host", "/NET/host", "~/../../net/host"] {
             assert!(places(elsewhere).is_empty(), "{elsewhere}");
         }
@@ -413,21 +430,29 @@ mod tests {
     /// As a folder of a server that went away.
     #[test]
     fn a_disk_that_hangs_holds_the_shell_only_once_and_for_a_moment() {
-        let folder = Folder::new("hangs", &["there"]);
         let (ask, asked) = mpsc::channel::<Vec<PathBuf>>();
         let (tell, answers) = mpsc::channel();
-        let mut looker = Looker { thread: Some((ask, answers)), waits: false };
-        let there = [folder.0.join("there")];
-        let begun = Instant::now();
-        assert_eq!(looker.first(&there), None);
-        assert!(begun.elapsed() >= PATIENCE);
-        for _ in 0..20 {
+        let (over, ends) = mpsc::channel();
+        // On a thread, or a wait without an end would hang this test too.
+        thread::spawn(move || {
+            let mut looker = Looker { thread: Some((ask, answers)), owed: None };
+            let [there, other] = ["/there", "/other"].map(|path| [PathBuf::from(path)]);
+            let begun = Instant::now();
             assert_eq!(looker.first(&there), None);
-        }
-        assert_eq!(asked.try_iter().count(), 1, "nobody asks while it hangs");
-        tell.send(Some(0)).unwrap();
-        thread::spawn(move || asked.iter().for_each(|_| tell.send(None).unwrap_or_default()));
-        assert_eq!(looker.first(&there), None, "that answer was to what is no longer asked");
+            assert!(begun.elapsed() >= PATIENCE);
+            for _ in 0..20 {
+                assert_eq!(looker.first(&there), None);
+            }
+            assert_eq!(asked.try_iter().count(), 1, "nobody asks while it hangs");
+            tell.send(Some(0)).unwrap();
+            assert_eq!(looker.first(&there), Some(0), "late, and still the answer to this");
+            assert_eq!(looker.first(&there), None);
+            tell.send(Some(0)).unwrap();
+            thread::spawn(move || asked.iter().for_each(|_| tell.send(None).unwrap_or_default()));
+            assert_eq!(looker.first(&other), None, "that answer was to what is no longer asked");
+            over.send(()).unwrap();
+        });
+        ends.recv_timeout(Duration::from_secs(10)).expect("it ends, and as above");
     }
 
     #[test]

@@ -2241,7 +2241,7 @@ fn a_link_that_comes_in_two_after_a_program_with_images_is_whole() {
 fn link_at(window: &mut Window, at: [u16; 2]) -> sofya_wire::Link {
     let end = Instant::now() + PATIENCE;
     loop {
-        window.ask(&Request::Find(at));
+        window.ask(&Request::FindAny(at));
         let link = loop {
             if let Reply::Link(link) = window.hear().expect("the server is there") {
                 break link;
@@ -2257,19 +2257,23 @@ fn link_at(window: &mut Window, at: [u16; 2]) -> sofya_wire::Link {
 
 #[test]
 fn a_path_is_a_link_from_the_folder_of_the_shell_or_of_the_program_in_front() {
-    let script = "mkdir -p in/deep; touch in/deep/a.rs in/b.rs; cd in; exec 2</dev/tty; set -m; \
-                  /bin/sh -c 'cd deep; echo a.rs:7 b.rs c.rs; exec sleep 60'";
+    let script = "mkdir -p in/deep; touch in/deep/a.rs in/b.rs in/x.rs in/deep/x.rs; cd in; exec 2</dev/tty; set -m; \
+                  /bin/sh -c 'cd deep; echo a.rs:7 b.rs c.rs x.rs; exec sleep 60'";
     let server = Server::start_as("paths", &sh(script), at_home);
     let mut window = server.window();
-    window.see("c.rs");
+    window.see("x.rs");
     let home = server.home.canonicalize().unwrap();
     let file = |path: &str| format!("file://{}/{path}", home.display());
     // The shell waits in `in`, and the program went on to `deep` by itself.
     let link = link_at(&mut window, [9, 0]);
     assert_eq!((link.address, link.start, link.cells), (file("in/b.rs"), [7, 0], 4));
     let link = link_at(&mut window, [1, 0]);
-    assert_eq!((link.address, link.start, link.cells), (file("in/deep/a.rs"), [0, 0], 6));
-    window.ask(&Request::Find([13, 0]));
+    assert_eq!((link.address, link.start, link.cells), (file("in/deep/a.rs#7"), [0, 0], 6));
+    assert_eq!(link_at(&mut window, [18, 0]).address, file("in/deep/x.rs"), "the one of whoever printed it");
+    window.ask(&Request::FindAny([13, 0]));
+    while window.hear().expect("the server is there") != Reply::Link(None) {}
+    // `sofya attach` and an app from before ask this, and can't show a file.
+    window.ask(&Request::Find([9, 0]));
     while window.hear().expect("the server is there") != Reply::Link(None) {}
 }
 

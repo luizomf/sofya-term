@@ -1299,7 +1299,8 @@ impl<'a> Session<'a> {
                     client.tell(&Reply::Clipboard(text))?;
                 }
             }
-            Request::Find(at) => client.tell(&Reply::Link(self.link_at(at)?))?,
+            Request::Find(at) => client.tell(&Reply::Link(words::link(&self.terminal, at)?))?,
+            Request::FindAny(at) => client.tell(&Reply::Link(self.link_at(at)?))?,
             Request::Focus(focused) => self.focus(focused)?,
             Request::Resize(size) => self.resize(size)?,
             Request::Clear => self.clear()?,

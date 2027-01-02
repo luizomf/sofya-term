@@ -9,7 +9,7 @@ use std::{
     thread,
 };
 
-use sofya_wire::{Frame, Inbox, Notice, Reply, Request, Size, Status, pack};
+use sofya_wire::{Frame, Inbox, Notice, PATHS, Reply, Request, Size, Status, pack};
 
 use crate::{
     Outcome,
@@ -106,8 +106,12 @@ impl Link {
 
     /// Whether the frame already shows what this leads to.
     pub fn send(&self, request: &Request) -> bool {
+        let older = match request {
+            Request::FindAny(at) if self.version < PATHS => Some(Request::Find(*at)),
+            _ => None,
+        };
         let mut message = vec![];
-        match pack(request, &mut message) {
+        match pack(older.as_ref().unwrap_or(request), &mut message) {
             Ok(()) => self.writer.write(message),
             Err(error) => {
                 eprintln!("a request was lost: {error}");
@@ -211,6 +215,20 @@ mod tests {
         }
         assert_eq!(heard.drain(..2).as_slice(), [Request::Hello(1), Request::Watch]);
         heard
+    }
+
+    #[test]
+    fn a_server_from_before_is_asked_for_a_site_where_it_knows_no_paths() {
+        for (version, asked) in [(PATHS - 1, Request::Find([1, 2])), (PATHS, Request::FindAny([1, 2]))] {
+            let (stream, mut server) = sofya_kernel::pair().unwrap();
+            let link = Link::open(stream, version, &Shared::default(), |_| ()).unwrap();
+            link.send(&Request::FindAny([1, 2]));
+            let (mut inbox, mut heard) = (Inbox::default(), vec![]);
+            while heard.len() < 3 && inbox.fill(&mut server).unwrap() {
+                heard.extend(std::iter::from_fn(|| inbox.take::<Request>().unwrap()));
+            }
+            assert_eq!(heard[2], asked, "version {version}");
+        }
     }
 
     /// The app would hang too, which happened once in a few thousand times.
