@@ -140,6 +140,10 @@ fn the_menu_says_show_or_hide_by_how_the_window_in_front_is() {
     app.rest();
     app.say("menu View/Show Title Bar");
     until("the menu is for the one in front", || count(&app) == 2, || format!("{:?}", app.with_bar()));
+    // With two windows the menu still follows: it says Hide now, which nobody wrote there at first.
+    app.rest();
+    app.say("menu View/Hide Title Bar");
+    until("it says what a click does to that one now", || count(&app) == 1, || format!("{:?}", app.with_bar()));
 }
 
 /// What is typed and the Enter are for the panel only while it has the keyboard, and the shell tells its size only
