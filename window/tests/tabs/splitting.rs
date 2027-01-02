@@ -586,6 +586,19 @@ fn whoever_splits_or_carries_a_shell_begins_again_a_file_that_makes_no_sense() {
     until_kept(&app.list);
 }
 
+#[test]
+fn a_window_goes_along_the_row_below_with_the_mouse_even_in_one_far_move() {
+    let mut app = App::with_two("row-drag");
+    app.say("prefix 8 c");
+    app.until("another window", &["garden"], 4);
+    app.until_the_shell_answers();
+    until_drawn(&app.list, "two windows", &["(2 | 3)", "4", "1"]);
+    app.say("grab 40 628");
+    app.say("drag 260 628");
+    app.say("release 260 628");
+    until_drawn(&app.list, "the first is after the second", &["4", "(2 | 3)", "1"]);
+}
+
 /// The row of windows keeps its places while the mouse is on its way there. A press gets what is on the screen then, and
 /// not what comes next. It also shows what waited, with another window under the mouse, and is a click all the same.
 #[test]
