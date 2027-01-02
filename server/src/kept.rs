@@ -82,9 +82,12 @@ impl Kept {
         self.next = Some(Instant::now() + PACE);
     }
 
-    /// Waits for what the writer was given, as the server ends: the pane may sleep from now on, and wake by what the list
-    /// says.
+    /// Gives the writer what it doesn't have yet, whether it's time or not, and waits for it, as the server ends: the pane
+    /// may sleep from now on, and wake by what the list says.
     pub fn finish(self) {
+        if let Some(last) = self.now.filter(|now| self.given.as_ref() != Some(now)) {
+            let _ = self.news.send(last); // it only fails if the writer is gone
+        }
         drop(self.news);
         let _ = self.writer.join();
     }
@@ -125,5 +128,29 @@ fn write_each(list: &List, pane: u32, news: &Receiver<Known>) {
             Err(RecvTimeoutError::Timeout) => Some(now),
             Err(RecvTimeoutError::Disconnected) => None,
         };
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{env, fs, process};
+
+    use super::*;
+
+    #[test]
+    fn what_was_noted_a_moment_before_the_end_is_written_too() {
+        let home = env::temp_dir().join(format!("sofya-finish-{}", process::id()));
+        let list = List::at(&home).unwrap();
+        fs::write(list.place(7).file, "{}").unwrap();
+        let mut kept = Kept::new(list.clone(), 7).unwrap();
+        for cols in [40, 50] {
+            kept.note(Some(Path::new("/")), [cols, 10], None);
+            kept.write();
+        }
+        assert!(kept.wait().is_some_and(|wait| !wait.is_zero()), "the second isn't due yet");
+        kept.finish();
+        let size = list.read().unwrap().remove(0).size;
+        fs::remove_dir_all(home).unwrap();
+        assert_eq!(size, Some([50, 10]));
     }
 }
