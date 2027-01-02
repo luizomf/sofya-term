@@ -50,7 +50,7 @@ use crate::{
     Outcome,
     app::Wish,
     back,
-    calls::{Hand, Told},
+    calls::{Hand, Moment, Told},
     chrome::{Chrome, Touch},
     coming::{Coming, Ended},
     create,
@@ -185,7 +185,7 @@ pub struct TerminalWindow {
     /// The same, without a mouse that only moves.
     acted: Instant,
     /// What their user typed for the programs of which panes, until the app takes it.
-    typed: Vec<(u32, Hand, Instant)>,
+    typed: Vec<(u32, Hand, Moment)>,
     /// The panes that were in front of their user and no longer are, until the app takes them.
     left: Vec<Vec<u32>>,
     /// What programs want their user to know, until the app takes it.

@@ -38,7 +38,13 @@ use sofya_cli::{Answer, Hop, News, Order, Ordered, Question, Window, shapes, ssh
 use sofya_panes::{List, Pane, Splits, Windows, check_session, make_private, readable, replace};
 use sofya_wire::{Details, Doing, Past, Status};
 
-use crate::{Outcome, calls::Since, missing::Prompt, open::open, quit::is_host};
+use crate::{
+    Outcome,
+    calls::{Moment, Since},
+    missing::Prompt,
+    open::open,
+    quit::is_host,
+};
 pub use courier::{Courier, Load};
 use follower::Nudge;
 pub use page::Page;
@@ -973,7 +979,7 @@ impl Machine {
 
     /// Takes news of the machine, with their sizes. True if they're worth saving.
     fn take(&mut self, news: &News, weighed: &Weighed, is_first: bool) -> bool {
-        let heard = Instant::now();
+        let heard = Moment::now();
         // Compared as they're kept: without what `store` leaves out, or a machine with a field that this build doesn't
         // know would have news worth saving in every line.
         let is_new = |window: &Window| {
@@ -1032,7 +1038,7 @@ impl Machine {
 
     /// Keeps a pane that is valid, together with what isn't saved. `clock` is what the clock of its machine said when
     /// it told this, and when that was heard here.
-    fn store(&mut self, mut window: Window, clock: Option<(u64, Instant)>) {
+    fn store(&mut self, mut window: Window, clock: Option<(u64, Moment)>) {
         window.pane.name = readable(&window.pane.name);
         // What this build doesn't know of a pane is of no use here, and the machine chose it: nested deep enough, it
         // would be read from its line and not from the file, and the next app would know no machine at all.
@@ -1435,11 +1441,11 @@ mod tests {
         let timed = format!(r#""status":null,{details},"since":40000"#);
         let said = |with: &str| window(7, 1, "/").replacen(r#""status":null"#, with, 1);
         let since = |machine: &Machine| machine.all_details().next().unwrap().1.unwrap().5;
-        let before = Instant::now();
+        let before = Moment::now();
         machine.hear(&News { clock: Some(45_000), ..news(&[said(&timed)], &[]) }, true);
         let so = since(&machine).unwrap();
         assert_eq!((so.at, so.lasted), (40_000, Duration::from_secs(5)), "by its clock alone");
-        assert!(so.heard >= before && so.is_before(before, Duration::from_secs(4)));
+        assert!(so.heard.steady >= before.steady && so.is_before(&before, Duration::from_secs(4)));
         machine.hear(&News { clock: Some(30_000), ..news(&[said(&timed)], &[]) }, false);
         assert_eq!(since(&machine).unwrap().lasted, Duration::ZERO, "its clock went back: nothing says for how long");
         machine.hear(&news(&[said(&timed)], &[]), false);

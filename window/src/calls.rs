@@ -38,7 +38,7 @@ use std::{
 };
 
 use asked::Brings;
-pub use follower::{Heard, Since, follow};
+pub use follower::{Heard, Moment, Since, follow};
 use sofya_cli::Question;
 use sofya_panes::agents::AGENTS;
 use sofya_wire::{Activity, Details, Doing, Past, Stop};
@@ -220,6 +220,8 @@ struct Agent {
     /// Whose it was, and whether it was lent, before that Enter changed it: news from before the Enter is taken with
     /// these, as if the Enter hadn't come yet.
     was: Option<(Owner, bool)>,
+    /// What the clock said at their last Enter, which also counts the time that this machine slept since.
+    clock: Option<SystemTime>,
     /// It was heard to work since that Enter, by a time that its machine gave. So no stop after that is older than the
     /// Enter, whatever its time seems to say: see `Since::is_before`.
     took_it: bool,
@@ -298,6 +300,7 @@ impl Agent {
             rang: false,
             was_busy: false,
             was: None,
+            clock: None,
             took_it: false,
             given: false,
             wanted: false,
@@ -440,7 +443,13 @@ impl Agent {
         // machine: it's taken as it happened, before that Enter, or it would pass for the answer to it. One that was
         // known to work when the Enter came has `was_busy` for that.
         // By more than a moment: each of the two clocks may be off by a little.
-        let is_before = |enter: &Instant| so.is_some_and(|so| so.is_before(*enter, MOMENT));
+        let clock = self.clock;
+        let is_before = |enter: &Instant| {
+            // With no word of the clock at that Enter, by the other one alone.
+            so.is_some_and(|so| {
+                so.is_before(&Moment { steady: *enter, clock: clock.unwrap_or(so.heard.clock) }, MOMENT)
+            })
+        };
         let is_news = match &details.activity {
             Activity::Stopped(stop) => self.stop.as_ref() != Some(stop) || self.is_another(so),
             Activity::Working => {
@@ -940,17 +949,22 @@ impl Calls {
         self.agents.entry(pane).or_insert_with(|| Agent::new(Owner::Others, now))
     }
 
-    pub fn give(&mut self, pane: u32, now: Instant) {
+    pub fn give(&mut self, pane: u32, at: Moment) {
         self.marked.remove(&pane);
         self.answers.remove(&pane);
-        self.agent(pane, now).give(now);
+        let agent = self.agent(pane, at.steady);
+        agent.give(at.steady);
+        if agent.enter == Some(at.steady) {
+            agent.clock = Some(at.clock);
+        }
     }
 
     /// Its user typed this there.
-    pub fn press(&mut self, pane: u32, hand: Hand, now: Instant) {
+    pub fn press(&mut self, pane: u32, hand: Hand, at: Moment) {
         if hand == Hand::Enter {
-            return self.give(pane, now);
+            return self.give(pane, at);
         }
+        let now = at.steady;
         let Some(agent) = self.agents.get_mut(&pane) else { return };
         match hand {
             Hand::Stop => agent.halt(now),
@@ -1152,12 +1166,15 @@ mod tests {
         /// The pane that somebody has in front of them, and when they last did something there.
         eyes: HashMap<u32, Instant>,
         heard: Vec<String>,
+        /// How far the clock went on while the machine slept, and the time here stood still.
+        slept: Duration,
     }
 
     impl Stage {
         fn new() -> Self {
             let now = Instant::now();
-            let mut stage = Self { calls: Calls::default(), start: now, now, eyes: HashMap::new(), heard: vec![] };
+            let (eyes, slept) = (HashMap::new(), Duration::ZERO);
+            let mut stage = Self { calls: Calls::default(), start: now, now, eyes, heard: vec![], slept };
             stage.says(Stop::Idle);
             stage
         }
@@ -1167,7 +1184,19 @@ mod tests {
             let now = Instant::now();
             let mut calls = Calls::default();
             calls.meet(PANE, was_there, now);
-            Self { calls, start: now, now, eyes: HashMap::new(), heard: vec![] }
+            Self { calls, start: now, now, eyes: HashMap::new(), heard: vec![], slept: Duration::ZERO }
+        }
+
+        /// Now, by both clocks.
+        fn moment(&self) -> Moment {
+            let clock = UNIX_EPOCH + Duration::from_secs(1 << 30) + (self.now - self.start) + self.slept;
+            Moment { steady: self.now, clock }
+        }
+
+        /// The machine sleeps for so long: only its clock goes on.
+        fn sleeps(&mut self, seconds: u64) -> &mut Self {
+            self.slept += Duration::from_secs(seconds);
+            self
         }
 
         fn wait(&mut self, seconds: u64) -> &mut Self {
@@ -1199,7 +1228,7 @@ mod tests {
         }
 
         fn stopped(&mut self, stop: Option<Stop>, at: u64, lasted: Duration) -> &mut Self {
-            let so = Since { at, lasted, heard: self.now };
+            let so = Since { at, lasted, heard: self.moment() };
             let details =
                 Details { at_prompt: Some(false), activity: stop.map_or(Activity::Working, Activity::Stopped) };
             self.calls.hear(PANE, Heard::Does(details, Some(true), Some(so)), self.now);
@@ -1243,19 +1272,19 @@ mod tests {
 
         /// Their Enter alone, before its server says what came of it.
         fn enters(&mut self) -> &mut Self {
-            self.calls.give(PANE, self.now);
+            self.calls.give(PANE, self.moment());
             self
         }
 
         /// Their Escape.
         fn halts(&mut self) -> &mut Self {
-            self.calls.press(PANE, Hand::Stop, self.now);
+            self.calls.press(PANE, Hand::Stop, self.moment());
             self
         }
 
         /// Any other key of theirs.
         fn types(&mut self) -> &mut Self {
-            self.calls.press(PANE, Hand::Other, self.now);
+            self.calls.press(PANE, Hand::Other, self.moment());
             self
         }
 
@@ -1356,7 +1385,7 @@ mod tests {
     fn news_from_before_an_enter_does_not_take_it_back() {
         let mut stage = Stage::again(true);
         stage.calls = Calls::default(); // nothing was heard of it
-        stage.calls.give(PANE, stage.now);
+        stage.calls.give(PANE, stage.moment());
         let says = |stage: &mut Stage, by_hand, stop| {
             stage.calls.hear(PANE, Heard::Past(Past { by_hand, seen: true }), stage.now);
             stage.told(None, Activity::Stopped(stop), Some(true));
@@ -1547,6 +1576,23 @@ mod tests {
             };
             assert_eq!(run(true), run(false), "{stop:?}, of their own agent: {is_theirs}, it rings: {rings}");
         }
+    }
+
+    /// Another machine goes on while this one sleeps, and the time here stands still: an answer that began there
+    /// meanwhile would seem older than the Enter. The clock tells that this machine slept, and that nothing is old.
+    #[test]
+    fn an_answer_from_while_this_machine_slept_is_the_answer_to_the_enter() {
+        let mut stage = Stage::new();
+        stage.stops(Some(Stop::Idle), 5, 0).wait(60);
+        stage.touch().enters().leave().sleeps(600).wait(1).stopped(Some(done()), 900, Duration::from_secs(200));
+        assert_eq!((stage.wait(30).heard(), stage.sign()), (vec!["Done".to_owned()], Some(Sign::Ended)));
+        // A clock that somebody set back says nothing: the time here still does.
+        let mut stage = Stage::new();
+        stage.stops(Some(Stop::Idle), 5, 0).wait(60);
+        stage.touch().enters().leave().wait(5);
+        stage.start += Duration::from_secs(3600);
+        stage.stopped(Some(done()), 900, Duration::from_secs(2));
+        assert_eq!((stage.wait(30).heard(), stage.sign()), (vec!["Done".to_owned()], Some(Sign::Ended)));
     }
 
     /// An app that starts doesn't know whose the work of an agent is until its server says who began it, which comes
@@ -2140,7 +2186,7 @@ mod tests {
         assert_eq!((stage.heard(), stage.sign()), (vec![], None));
         assert!(!stage.calls.takes_words(PANE), "what it has to say itself still comes");
         // Nor does a program that doesn't report, such as an ssh.
-        stage.calls.give(PANE, stage.now);
+        stage.calls.give(PANE, stage.moment());
         stage.hear(None, Activity::Untold).wait(600);
         assert_eq!((stage.heard(), stage.sign()), (vec![], None));
     }
@@ -2171,7 +2217,7 @@ mod tests {
         // Nor does an Enter in a shell with no marks, long before the agent.
         let mut stage = Stage::new();
         stage.hear(None, Activity::Untold).wait(9);
-        stage.calls.give(PANE, stage.now);
+        stage.calls.give(PANE, stage.moment());
         stage.wait(61).works().wait(9).says(done()).works().wait(300).says(asks()).wait(300);
         assert_eq!((stage.heard(), stage.sign()), (vec![], Some(Sign::OtherAsks)));
     }
@@ -2325,7 +2371,7 @@ mod tests {
     fn an_enter_right_as_it_ends_is_for_what_comes_next() {
         let mut stage = Stage::new();
         stage.touch().give().wait(300).says(done()).wait(1);
-        stage.calls.give(PANE, stage.now);
+        stage.calls.give(PANE, stage.moment());
         stage.touch().works().leave().wait(300).says(done());
         assert_eq!(stage.heard(), ["Done"]);
     }
@@ -2379,7 +2425,7 @@ mod tests {
             let at_work = || {
                 let mut stage = Stage::new();
                 stage.told(Some(true), Activity::Stopped(Stop::Ended(0)), Some(false));
-                stage.calls.give(PANE, stage.now);
+                stage.calls.give(PANE, stage.moment());
                 stage.told(Some(false), Activity::Working, Some(false)).wait(slow);
                 stage.told(Some(false), Activity::Working, Some(true)).wait(2);
                 stage
@@ -2545,11 +2591,11 @@ mod tests {
     fn an_agent_that_left_an_ssh_works_no_more_and_the_bells_there_are_of_something_else() {
         let mut stage = Stage::new();
         stage.touch().give().wait(100).says(done()).touch();
-        stage.calls.give(PANE, stage.now); // to leave the agent
+        stage.calls.give(PANE, stage.moment()); // to leave the agent
         assert_eq!(stage.works_again().sign(), Some(Sign::Works));
         assert_eq!(stage.clears().sign(), None);
         // As for a build, which may take long.
-        stage.calls.give(PANE, stage.now);
+        stage.calls.give(PANE, stage.moment());
         assert_eq!(stage.leave().wait(300).sign(), None);
         assert_eq!(stage.calls.take(Some(PANE), News::Bell, stage.now), Some(News::Bell), "as that of any program");
         stage.speaks("built").wait(300);
@@ -2581,7 +2627,7 @@ mod tests {
         // The same words as before, for something else: it fell silent before it was heard at work.
         let mut stage = Stage::new();
         stage.give().wait(100).says(done()).wait(300).touch().heard();
-        stage.calls.give(PANE, stage.now);
+        stage.calls.give(PANE, stage.moment());
         assert_eq!(stage.leave().clears().wait(300).says(done()).heard(), ["Done"]);
         for gap in [0, 5, 300] {
             let mut stage = Stage::new();

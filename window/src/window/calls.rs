@@ -8,7 +8,7 @@ use winit::event::{Ime, WindowEvent};
 
 use super::TerminalWindow;
 use crate::{
-    calls::{Hand, Told},
+    calls::{Hand, Moment, Told},
     keys::{self, Shortcut},
     notice,
     prefix::is_modifier,
@@ -24,7 +24,7 @@ impl TerminalWindow {
     }
 
     /// What was typed for the programs, and when.
-    pub fn take_typed_for_programs(&mut self) -> Vec<(u32, Hand, Instant)> {
+    pub fn take_typed_for_programs(&mut self) -> Vec<(u32, Hand, Moment)> {
         mem::take(&mut self.typed)
     }
 
@@ -60,11 +60,11 @@ impl TerminalWindow {
 }
 
 /// Adds what this request is for the program of that pane, if it was typed.
-pub(super) fn note_hand(typed: &mut Vec<(u32, Hand, Instant)>, pane: u32, request: &Request) {
+pub(super) fn note_hand(typed: &mut Vec<(u32, Hand, Moment)>, pane: u32, request: &Request) {
     let Some(hand) = keys::hand(request) else { return };
     // A line of letters is one thing.
     if hand != Hand::Other || typed.last().is_none_or(|last| (last.0, last.1) != (pane, hand)) {
-        typed.push((pane, hand, Instant::now()));
+        typed.push((pane, hand, Moment::now()));
     }
 }
 
@@ -119,6 +119,6 @@ mod tests {
         }
         let hands: Vec<_> = typed.iter().map(|(pane, hand, _)| (*pane, *hand)).collect();
         assert_eq!(hands, [(7, Hand::Other), (7, Hand::Enter)]);
-        assert!(typed.iter().all(|(.., at)| (before..=Instant::now()).contains(at)));
+        assert!(typed.iter().all(|(.., at)| (before..=Instant::now()).contains(&at.steady)));
     }
 }

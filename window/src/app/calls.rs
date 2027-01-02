@@ -9,7 +9,7 @@ use winit::window::WindowId;
 use super::{App, TerminalWindow};
 use crate::{
     Outcome,
-    calls::{Calls, Hand, Heard, Sign, count_calls},
+    calls::{Calls, Hand, Heard, Moment, Sign, count_calls},
     far::{self, Does, machine_of},
     notice::{self, Notice, Room},
     system,
@@ -31,7 +31,7 @@ fn said((details, reports, doing, past, asked, since): Does) -> impl Iterator<It
 
 /// Tells the rules what was typed for the programs, each key at its own time: it went to its server before this, and
 /// an agent may have answered by now.
-fn press_all(calls: &mut Calls, typed: Vec<(u32, Hand, Instant)>) {
+fn press_all(calls: &mut Calls, typed: Vec<(u32, Hand, Moment)>) {
     for (pane, hand, at) in typed {
         calls.press(pane, hand, at);
     }
@@ -192,7 +192,7 @@ impl App {
 
 #[cfg(test)]
 mod tests {
-    use std::time::{Duration, Instant};
+    use std::time::Duration;
 
     use sofya_wire::{Activity, Details, Doing};
 
@@ -202,7 +202,7 @@ mod tests {
 
     use super::{press_all, said};
     use crate::{
-        calls::{Calls, Hand, Heard, Since},
+        calls::{Calls, Hand, Heard, Moment, Since},
         tab::place,
     };
 
@@ -210,12 +210,15 @@ mod tests {
     /// answer began after the key, so it's the answer to it.
     #[test]
     fn an_enter_has_the_time_of_its_key_and_not_of_when_the_app_noted_it() {
-        let (mut calls, now) = (Calls::default(), Instant::now());
+        let (mut calls, heard) = (Calls::default(), Moment::now());
+        let now = heard.steady;
         let details = |activity| Details { at_prompt: Some(false), activity };
-        let since = |at, lasted| Some(Since { at, lasted: Duration::from_secs(lasted), heard: now });
+        let since = |at, lasted| Some(Since { at, lasted: Duration::from_secs(lasted), heard });
         calls.hear(7, Heard::Does(details(Activity::Stopped(Stop::Idle)), Some(true), since(5, 9)), now);
         // The key was three seconds ago, and it was done two seconds ago.
-        press_all(&mut calls, vec![(7, Hand::Enter, now.checked_sub(Duration::from_secs(3)).unwrap())]);
+        let ago = Duration::from_secs(3);
+        let key = Moment { steady: now.checked_sub(ago).unwrap(), clock: heard.clock.checked_sub(ago).unwrap() };
+        press_all(&mut calls, vec![(7, Hand::Enter, key)]);
         calls.hear(7, Heard::Does(details(Activity::Stopped(Stop::Done(String::new()))), Some(true), since(9, 2)), now);
         let called = calls.look(&HashMap::new(), now + Duration::from_secs(60));
         assert_eq!(called, [(7, "Done".into())]);
@@ -225,7 +228,7 @@ mod tests {
     #[test]
     fn how_a_window_of_another_machine_is_comes_last_and_with_since_when() {
         let details = Details { at_prompt: Some(false), activity: Activity::Working };
-        let since = Since { at: 40, lasted: Duration::from_secs(5), heard: Instant::now() };
+        let since = Since { at: 40, lasted: Duration::from_secs(5), heard: Moment::now() };
         let doing = Doing { words: "Tests".into(), since: 90 };
         let heard: Vec<_> =
             said((details.clone(), Some(true), Some(doing.clone()), None, vec![], Some(since))).collect();

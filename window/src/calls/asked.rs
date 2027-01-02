@@ -115,8 +115,10 @@ mod tests {
 
     use sofya_wire::{Activity, Details, Doing};
 
+    use std::time::UNIX_EPOCH;
+
     use super::{
-        super::{CHAT, Heard, Sign},
+        super::{CHAT, Heard, Moment, Sign},
         *,
     };
 
@@ -147,7 +149,7 @@ mod tests {
             for pane in [FIRST, WORKER] {
                 stage.says(pane, Some(Stop::Idle));
             }
-            stage.calls.give(FIRST, stage.now);
+            stage.calls.give(FIRST, Moment { steady: stage.now, clock: UNIX_EPOCH });
             stage.works(FIRST).passes(SECOND).works(WORKER).waits(FIRST);
             assert_eq!(stage.takes(), ["Answered, and something of it still runs"]);
             stage
@@ -297,7 +299,7 @@ mod tests {
         const THIRD: u32 = 3;
         let mut stage = Stage::new();
         stage.says(THIRD, Some(Stop::Idle));
-        stage.calls.give(THIRD, stage.now);
+        stage.calls.give(THIRD, Moment { steady: stage.now, clock: UNIX_EPOCH });
         stage.works(THIRD).passes(2 * CHAT).asks("approve rm").is_told();
         let asked = stage.calls.agents[&FIRST].asked.clone();
         stage.calls.hear(THIRD, Heard::Asked(asked), stage.now);

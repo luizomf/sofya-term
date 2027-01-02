@@ -12,6 +12,28 @@ use sofya_cli::{Question, asked};
 use sofya_panes::List;
 use sofya_wire::{COMMANDS, Details, Doing, Inbox, Notice, Past, Reply, Request, Status, pack};
 
+/// A moment here, by both clocks of this machine: the first stands still while it sleeps, and somebody may set the
+/// second.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Moment {
+    pub steady: Instant,
+    pub clock: SystemTime,
+}
+
+impl Moment {
+    pub fn now() -> Self {
+        Self { steady: Instant::now(), clock: SystemTime::now() }
+    }
+
+    /// How long after `then` this is, by the clock that says more: the second through a sleep, and the first when
+    /// somebody set the other back meanwhile. Set forward, it says too much, and then nothing passes for older than
+    /// it is.
+    pub fn after(&self, then: &Self) -> Duration {
+        let steady = self.steady.saturating_duration_since(then.steady);
+        steady.max(self.clock.duration_since(then.clock).unwrap_or_default())
+    }
+}
+
 /// Since when a pane is as its details say.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Since {
@@ -21,20 +43,20 @@ pub struct Since {
     /// For how long it had been so when its machine said it, by that same clock.
     pub lasted: Duration,
     /// When that was heard here.
-    pub heard: Instant,
+    pub heard: Moment,
 }
 
 impl Since {
     /// `clock` is what the clock of its machine said when it told this, which was `heard` here.
-    pub const fn new(at: u64, clock: u64, heard: Instant) -> Self {
+    pub const fn new(at: u64, clock: u64, heard: Moment) -> Self {
         Self { at, lasted: Duration::from_millis(clock.saturating_sub(at)), heard }
     }
 
     /// Whether it was already so at that moment here, by more than `margin`. What a machine says takes time to come,
-    /// so something may have begun a little before and not count. And the time here stands still while this machine
-    /// sleeps, which that of another one doesn't: what began there meanwhile seems older than it is.
-    pub fn is_before(&self, then: Instant, margin: Duration) -> bool {
-        self.lasted > self.heard.saturating_duration_since(then) + margin
+    /// so something may have begun a little before and not count. Another machine goes on while this one sleeps, so
+    /// the moments here are compared by both clocks.
+    pub fn is_before(&self, then: &Moment, margin: Duration) -> bool {
+        self.lasted > self.heard.after(then) + margin
     }
 }
 
@@ -99,7 +121,7 @@ fn hear(
     let mut at = None;
     let since = |at: Option<u64>| {
         let clock = SystemTime::now().duration_since(UNIX_EPOCH).ok()?.as_millis().try_into().ok()?;
-        Some(Since::new(at?, clock, Instant::now()))
+        Some(Since::new(at?, clock, Moment::now()))
     };
     loop {
         let reply = inbox.take()?;
