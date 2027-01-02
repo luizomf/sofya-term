@@ -1,0 +1,139 @@
+{
+  "claude": {
+    "version": "2.1.358",
+    "accepted": {
+      "leaves a command": {
+        "shown": "working",
+        "why": "it says that it works for as long as what it left goes on, though its turn is over"
+      },
+      "leaves an agent": {
+        "shown": "working",
+        "why": "it says that it works for as long as what it left goes on, though its turn is over"
+      }
+    }
+  },
+  "pi": {
+    "version": "1.12.0",
+    "accepted": {
+      "asks": {
+        "true": "ran it unasked",
+        "why": "it asks nothing before it runs a command"
+      },
+      "leaves an agent": {
+        "true": "has no tool for one",
+        "why": "it has no tool that starts another agent"
+      }
+    }
+  },
+  "qwen": {
+    "version": "0.31.1",
+    "accepted": {
+      "leaves an agent": {
+        "true": "has no tool for one",
+        "why": "it has no tool that starts another agent"
+      }
+    }
+  },
+  "grok": {
+    "version": "1.0.120",
+    "accepted": {
+      "leaves an agent": {
+        "shown": "working",
+        "why": "it says that it works for as long as what it left goes on, though its turn is over"
+      }
+    }
+  },
+  "crush": {
+    "version": "1.2.1",
+    "accepted": {
+      "trusts": {
+        "shown": "idle",
+        "why": "it says that it's idle while it asks whether to look at the project"
+      }
+    }
+  },
+  "codex": {
+    "version": "0.180.0"
+  },
+  "copilot": {
+    "version": "1.0.129",
+    "accepted": {
+      "trusts": {
+        "shown": "idle",
+        "why": "it says that it's idle while it asks whether to trust the folder"
+      },
+      "leaves an agent": {
+        "shown": "working",
+        "why": "it says that it works for as long as what it left goes on, though its turn is over"
+      }
+    }
+  },
+  "kimi": {
+    "version": "2.11.0",
+    "accepted": {
+      "leaves an agent": {
+        "shown": "working",
+        "why": "it says that it works for as long as what it left goes on, though its turn is over"
+      }
+    }
+  },
+  "opencode": {
+    "version": "2.6.7",
+    "accepted": {
+      "fails": {
+        "shown": "done",
+        "why": "it only says that it's idle after a request that failed, as after an answer"
+      },
+      "back": {
+        "shown": "no line",
+        "why": "it doesn't report its way back"
+      },
+      "leaves an agent": {
+        "shown": "working",
+        "why": "it says that it works for as long as what it left goes on, though its turn is over"
+      }
+    }
+  },
+  "agy": {
+    "version": "1.6.7",
+    "accepted": {
+      "back": {
+        "shown": "no line",
+        "why": "it doesn't report its way back"
+      },
+      "leaves a command": {
+        "shown": "working",
+        "why": "it says that it works for as long as what it left goes on, though its turn is over"
+      },
+      "leaves an agent": {
+        "true": "couldn't be tried",
+        "why": "its tool takes a kind of agent that has to be defined first"
+      }
+    }
+  },
+  "gemini": {
+    "version": "0.74.1",
+    "accepted": {
+      "asks": {
+        "shown": "blocked",
+        "why": "its title doesn't say what it needs its user for"
+      },
+      "fails": {
+        "shown": "done",
+        "why": "its title says that it is ready after a request that failed, as after an answer"
+      },
+      "back": {
+        "shown": "no line",
+        "why": "it doesn't report its way back"
+      },
+      "trusts": {
+        "shown": "idle",
+        "why": "its title says that it is ready while it asks whether to trust the folder"
+      },
+      "leaves an agent": {
+        "true": "waits for the other",
+        "why": "it waits for an agent that it starts, and its turn goes on"
+      }
+    }
+  }
+}

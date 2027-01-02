@@ -72,7 +72,8 @@ could open the same socket by itself, or change the files that your shell reads.
 - Another user of the computer can't type in your windows: only you can enter that folder.
 
 **What looks like an agent may not be one.** Any output can have the codes by which an agent says how it's doing (OSC 7501), a file that you
-`cat` included. After an Enter of yours, it can make Sofya call you with a text of its choice. A click there only goes to that window. It can also
+`cat` included. The title of a window says the same for an agent that only speaks so, as Gemini CLI, but only while that agent is the
+program in front: then whatever prints in that window can set it too, such as a job that the shell left in the background. After an Enter of yours, it can make Sofya call you with a text of its choice. A click there only goes to that window. It can also
 draw something like Claude Code's input box, and so hold `sofya type` back, or let it type where you have a line begun. And a message that an
 agent writes to another is then typed for whatever program is in front, which does with it what it does with any line: a Python that waits, or
 the other end of an `ssh`. Not when what began the program in front is a shell of this computer that Sofya knows by its name and that may

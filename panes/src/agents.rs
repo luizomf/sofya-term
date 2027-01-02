@@ -5,6 +5,7 @@ mod claude;
 mod codex;
 mod copilot;
 mod crush;
+mod gemini;
 mod grok;
 mod kimi;
 mod pi;
@@ -22,6 +23,9 @@ use crate::Running;
 /// All of them. The first is of whatever was written down before there was more than one.
 pub const AGENTS: [&Agent; 8] =
     [&claude::CLAUDE, &pi::PI, &qwen::QWEN, &grok::GROK, &crush::CRUSH, &codex::CODEX, &copilot::COPILOT, &kimi::KIMI];
+
+/// Those that report nothing, and say how they are in the title that they give their window.
+pub const TITLED: [&Titled; 1] = [&gemini::GEMINI];
 
 pub struct Agent {
     /// Its name in its reports, and in what is written down of its conversations.
@@ -63,6 +67,41 @@ pub struct Agent {
     pub only_left_commands: fn(&str) -> bool,
     /// The lines of its sign, in a square of 14.
     pub sign: fn() -> Vec<[[f32; 2]; 2]>,
+}
+
+/// An agent that says how it is only in the title of its window.
+///
+/// Any program can set a title, and so can whatever prints in the window of this one: its title counts only while a
+/// process of it is the one in front.
+pub struct Titled {
+    /// Its name, as in a report.
+    pub app: &'static str,
+    /// Whether a process with these arguments is this agent.
+    pub is: fn(&[OsString]) -> bool,
+    /// What a title of it says. None for one that says nothing of how it is.
+    pub says: fn(&str) -> Option<Says>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Says {
+    Rests,
+    Works,
+    /// It needs its user, and doesn't say for what.
+    Asks,
+}
+
+impl Titled {
+    /// The one that sets such a title, and what that says.
+    #[must_use]
+    pub fn of(title: &str) -> Option<(&'static Self, Says)> {
+        TITLED.into_iter().find_map(|titled| Some((titled, (titled.says)(title)?)))
+    }
+}
+
+impl Debug for Titled {
+    fn fmt(&self, to: &mut Formatter<'_>) -> fmt::Result {
+        to.write_str(self.app)
+    }
 }
 
 /// How to find its conversations in the files that it keeps, by their IDs.

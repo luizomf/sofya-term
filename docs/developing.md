@@ -42,12 +42,45 @@ On a Mac the tests know which letter comes from which font: `brew install --cask
 | `just test-packages` | what `just packages` made, installed in each Debian, Ubuntu and Fedora that it's for |
 | `just test-kits` | what the app puts on other machines, on each system people have there |
 | `just test-slow` | with your tmux and vim, 200 MB of output, and 500 waits of each kind |
+| `just test-agents` | after a change to `turn.rs`, `resume.rs` or `panes/src/agents/`, and every week: [each agent in the real Sofya](#the-agents-as-they-are-this-week) |
 
 What keys and commands do to the tabs is tested in the app itself (`window/tests/tabs`), with a window that never reaches the screen:
 `hide.m` is loaded into the app, hides it and types. Its other machines are folders, and `machines.c` stands for `ssh`.
 
 For letters, run `bench/letters.zsh` here and in another terminal, side by side. `python3 bench/widths.py FILE` says where the cursor ends after
 each character: diff two terminals.
+
+## The agents, as they are this week
+
+Agents change every week, and Sofya's signs are only as true as what each of them says of itself. `just test-agents` installs each one at its
+current version, the newest that is a week old, and has it work in the real Sofya on Linux: it asks whether to trust the folder, starts, works,
+answers, asks before a command, goes on, is stopped, fails, ends its turn with a command still running and with another agent still at work, and
+comes back after its shell died. For each step it prints how the agent truly was beside what Sofya showed:
+
+```
+Codex 0.180.0
+  starts            at rest                   idle
+  works             works                     working
+  asks              asks                      blocked permission
+  leaves a command  answered, a command runs  done
+  back              its shell died            came back
+```
+
+It takes Docker and some fifteen minutes, and costs nothing: a made-up model (`tools/agents/model.py`) answers, and only when the round says so,
+which is how the round knows how the agent truly is. Each agent runs in a container with no network, no key and none of your folders.
+
+`tools/agents/tried.json` has the version of each that was tried last, and what is accepted though it isn't right, with the reason, such as an
+agent that says nothing of its failures. When anything else differs, the command names the agent, both versions and the step, and fails:
+
+```
+Not as it was when last tried:
+Codex 0.180.0 → 0.181.0, asks: asks, and Sofya showed `working`. Before: `blocked permission`
+```
+
+Then mend Sofya, or accept it in `tried.json` with its reason, and [say so](agents.md#what-was-tried) where people read it. With `--accept` it
+writes the new versions there for the agents whose signs are as before, `--as-tried` takes the versions of that file, to try a change of yours
+against what is known, and a name or more tries only those: `just test-agents --built codex pi`, where `--built` keeps the Linux build that is
+there. A new agent is an entry in `tools/agents/agents.py`, with the files that point it at the model.
 
 ## Measure
 
