@@ -26,6 +26,10 @@ STAYS = 1.5
 PATIENCE = 30.0
 
 
+# How a step truly was when its agent didn't do what the round needs of it.
+UNTRIED = "couldn't be tried"
+
+
 class DriveError(Exception):
     """The agent didn't do what the round needs of it, so nothing can be said of Sofya's sign."""
 
@@ -70,6 +74,11 @@ class Window:
         """How Sofya says that it is, without what the agent itself says of why."""
         words = sofya("display", "-p", "-t", self.id, "#{pane_status}").split()
         return " ".join(words[:2] if words[:1] == ["blocked"] else words[:1])
+
+    def words(self) -> str:
+        """What follows the sign: the agent's own words for what it does."""
+        status = sofya("display", "-p", "-t", self.id, "#{pane_status}").split()
+        return " ".join(status[2:] if status[:1] == ["blocked"] else status[1:])
 
     def watch(self) -> None:
         while True:

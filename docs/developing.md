@@ -53,19 +53,20 @@ each character: diff two terminals.
 ## The agents, as they are this week
 
 Agents change every week, and Sofya's signs are only as true as what each of them says of itself. `just test-agents` installs each one at its
-current version, the newest that is a week old, and has it work in the real Sofya on Linux: it starts, works, answers, asks before a
-command, goes on, is stopped, fails, and comes back after its shell died. For each step it prints how the agent truly was beside what Sofya
-showed:
+current version, the newest that is a week old, and has it work in the real Sofya on Linux: it asks whether to trust the folder, starts, works,
+answers, asks before a command, goes on, is stopped, fails, ends its turn with a command still running and with another agent still at work, and
+comes back after its shell died. For each step it prints how the agent truly was beside what Sofya showed:
 
 ```
 Codex 0.180.0
-  starts   at rest         idle
-  works    works           working
-  asks     asks            blocked permission
-  back     its shell died  came back
+  starts            at rest                   idle
+  works             works                     working
+  asks              asks                      blocked permission
+  leaves a command  answered, a command runs  done
+  back              its shell died            came back
 ```
 
-It takes Docker and some ten minutes, and costs nothing: a made-up model (`tools/agents/model.py`) answers, and only when the round says so,
+It takes Docker and some fifteen minutes, and costs nothing: a made-up model (`tools/agents/model.py`) answers, and only when the round says so,
 which is how the round knows how the agent truly is. Each agent runs in a container with no network, no key and none of your folders.
 
 `tools/agents/tried.json` has the version of each that was tried last, and what is accepted though it isn't right, with the reason, such as an

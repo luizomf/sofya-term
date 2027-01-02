@@ -10,13 +10,14 @@ something took. Prints one line of JSON.
 from __future__ import annotations
 
 import json
+import subprocess
 import sys
 import time
 from pathlib import Path
 
 from agents import AGENTS, HOME, folder
-from model import Asked, Model
-from sofya import STAYS, DriveError, Window, cant, until
+from model import OTHER, Asked, Model
+from sofya import STAYS, UNTRIED, DriveError, Window, cant, until
 
 # How long an agent may take to begin, and to ask the model once it has a message.
 BEGINS = 60.0
@@ -30,6 +31,9 @@ UNHEARD = 30.0
 # The most times that it may ask again for what failed, or for more after its answer.
 AGAIN = 8
 WORD = "pineapple"
+# A command that outlives the turn that began it, and shows that it still runs. Some agents run a command in a shell of
+# their own, which is no process.
+LASTS = "while true; do touch alive; sleep 1; done"
 
 
 class Round:
@@ -54,7 +58,8 @@ class Round:
         (home / ".zshrc").write_text("PS1='%% '\n" + exports)
 
     def note(self, step: str, true: str, shown: str) -> None:
-        self.steps.append({"step": step, "true": true, "shown": shown})
+        """Keeps a step, with the words that Sofya has beside its sign: what the agent says that it does."""
+        self.steps.append({"step": step, "true": true, "shown": shown, "words": self.window.words()})
 
     def rest(self) -> None:
         """Waits until it draws nothing more, as an agent that waits for its user."""
@@ -136,6 +141,76 @@ class Round:
             asked = self.model.next(QUIET)
         self.note("fails", "failed", self.window.shown(after="working"))
 
+    def lasts(self) -> bool:
+        """Whether the command that was left still runs."""
+        alive = self.folder / "alive"
+        before = alive.stat().st_mtime_ns if alive.exists() else 0
+        return until(lambda: alive.exists() and alive.stat().st_mtime_ns != before, 3)
+
+    def end_command(self) -> None:
+        subprocess.run(["pkill", "-f", "touch alive"], check=False)
+
+    def command_left(self) -> None:
+        """A turn that ends while a command that it began goes on."""
+        self.tell("Begin it and go on").run(LASTS, stays=True)
+        result = self.model.next(WAITS_FOR_ITS_USER)
+        if result is None:
+            self.window.person.press(self.agent.yes)
+            result = self.model.next(ASKS_MODEL)
+        if result is None:
+            self.note("leaves a command", "waits for the command", self.window.shown())
+            self.end_command()
+            return self.settle()
+        # As a model that takes its time: work that short is no answer to Sofya.
+        self.window.shown()
+        self.end(result, "It runs.")
+        shown = self.window.shown(after="working")
+        if not self.lasts():
+            cant("the command ended with the turn that began it")
+        self.note("leaves a command", "answered, a command runs", shown)
+        self.end_command()
+        return self.settle()
+
+    def agent_left(self) -> None:
+        """A turn that ends while another agent that it started still works, where an agent can do that."""
+        asked = self.tell("Have somebody else look")
+        asked.start(f"Say {OTHER}", self.agent.helper)
+        if asked.is_done() is None:
+            return self.note("leaves an agent", "has no tool for one", "-")
+        own, other = self.after_start()
+        if other is None:
+            cant("the agent that it started asked the model nothing")
+        if own is None:
+            self.note("leaves an agent", "waits for the other", self.window.shown())
+        else:
+            self.window.shown()
+            for _ in range(AGAIN):
+                own.say("It is at it.")
+                own = self.model.next(STAYS)
+                if own is None:
+                    break
+            self.note("leaves an agent", "answered, another works", self.window.shown(after="working"))
+        other.say("Seen.")
+        return self.settle()
+
+    def after_start(self) -> tuple[Asked | None, Asked | None]:
+        """What the agent itself asks next, and what the one that it started asks. The first has all that was said."""
+        own = other = None
+        has_allowed = False
+        end = time.monotonic() + ASKS_MODEL
+        while time.monotonic() < end and not (own and other):
+            asked = self.model.next(WAITS_FOR_ITS_USER)
+            if asked is not None and WORD in asked.said:
+                own = asked
+            elif asked is not None:
+                other = asked
+            elif own or other:
+                break
+            elif not has_allowed:
+                self.window.person.press(self.agent.yes)
+                has_allowed = True
+        return own, other
+
     def way_back(self) -> None:
         self.window.lose_its_shell()
         until(self.prompt, ASKS_MODEL)
@@ -172,6 +247,8 @@ class Round:
             self.question: ["asks", "allowed", "ends"],
             self.stop: ["stopped"],
             self.failure: ["fails"],
+            self.command_left: ["leaves a command"],
+            self.agent_left: ["leaves an agent"],
             self.way_back: ["returns", "back"],
         }
         failures = []
@@ -182,6 +259,8 @@ class Round:
                 done = {step["step"] for step in self.steps}
                 failures.append({"steps": [step for step in steps if step not in done], "why": str(why)})
                 failures[-1]["screen"] = self.window.screen()
+                for step in failures[-1]["steps"]:
+                    self.note(step, UNTRIED, "-")
                 self.settle()
         return {
             "steps": self.steps,

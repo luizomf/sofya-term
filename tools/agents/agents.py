@@ -40,6 +40,8 @@ class Agent:
     trust: str = ""
     # Whether it asks that again each time it begins.
     trusts_again: bool = False
+    # The kind of agent that it can start for any task, where its tool wants that said.
+    helper: str = "general-purpose"
 
 
 def folder(name: str) -> str:
@@ -149,6 +151,7 @@ QWEN = Agent(
 )
 
 KIMI = Agent(
+    helper="coder",
     title="Kimi Code",
     source="npm:@moonshot-ai/kimi-code",
     start="kimi",
@@ -226,6 +229,7 @@ context_window = 100000
 )
 
 OPENCODE = Agent(
+    helper="general",
     title="OpenCode",
     source="github:anomalyco/opencode",
     start="opencode",
@@ -258,6 +262,7 @@ GEMINI_SETTINGS = {
 }
 
 GEMINI = Agent(
+    helper="generalist",
     title="Gemini CLI",
     source="npm:@google/gemini-cli",
     start="gemini",

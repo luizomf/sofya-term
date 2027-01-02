@@ -31,6 +31,7 @@ from pathlib import Path
 from typing import Any
 
 from agents import AGENTS
+from sofya import UNTRIED
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
@@ -52,6 +53,8 @@ USUAL = {
     "ends": "answered",
     "stopped": "stopped",
     "fails": "failed",
+    "leaves a command": "answered, a command runs",
+    "leaves an agent": "answered, another works",
     "returns": "at rest",
     "back": "its shell died",
 }
@@ -63,6 +66,13 @@ RIGHT = {
     "ran it unasked": "working",
     "stopped": "idle",
     "failed": "error",
+    # Whose turn it is: what still runs is told in words, and is no work that somebody waits for.
+    "answered, a command runs": "done",
+    "answered, another works": "done",
+    "waits for the other": "working",
+    "waits for the command": "working",
+    "has no tool for one": "-",
+    UNTRIED: "-",
     "its shell died": "came back",
 }
 Result = dict[str, Any]
@@ -132,24 +142,28 @@ def round_of(name: str, image: str, volume: str) -> Result:
     try:
         return json.loads(in_container(image, "none", volume, "python3", "/lab/round.py", name))
     except TryError as why:
-        return {"steps": [], "untried": [{"steps": list(USUAL), "why": f"the round broke:\n{why}"}]}
+        steps = [{"step": step, "true": UNTRIED, "shown": "-"} for step in USUAL]
+        return {"steps": steps, "untried": [{"steps": list(USUAL), "why": f"the round broke:\n{why}"}]}
 
 
 def differences(name: str, result: Result, tried: Tried) -> dict[str, str]:
     """For each step that isn't as `tried.json` has it, what to say of it."""
     accepted = tried.get(name, {}).get("accepted", {})
     shown = {step["step"]: step for step in result["steps"]}
-    found = {step: f"couldn't be tried: {part['why']}" for part in result["untried"] for step in part["steps"]}
+    whys = {step: part["why"] for part in result["untried"] for step in part["steps"]}
+    found = {}
     for step, usual in USUAL.items():
         true = accepted.get(step, {}).get("true", usual)
         expected = accepted.get(step, {}).get("shown", RIGHT[true])
         now = shown.get(step)
         unasked = step == "allowed" and shown.get("asks", {}).get("true") == "ran it unasked"
         no_way = step == "returns" and shown.get("back", {}).get("shown") in {"no line", "ran by itself"}
-        if step in found or unasked or no_way or (step == "trusts" and not AGENTS[name].trust):
+        if unasked or no_way or (step == "trusts" and not AGENTS[name].trust):
             continue
         if now is None:
             found[step] = "wasn't tried"
+        elif (now["true"], now["shown"]) != (true, expected) and step in whys:
+            found[step] = f"{UNTRIED}: {whys[step]}"
         elif (now["true"], now["shown"]) != (true, expected):
             before = f"`{expected}`" if now["true"] == true else f"{true}: `{expected}`"
             found[step] = f"{now['true']}, and Sofya showed `{now['shown']}`. Before: {before}"
@@ -178,7 +192,7 @@ def table(name: str, version: str, result: Result, tried: Tried, found: dict[str
             note = "CHANGED"
         elif step["step"] in accepted:
             note = "accepted: " + accepted[step["step"]]["why"]
-        lines.append(f"  {step['step']:9}{step['true']:16}{step['shown']:20}{note}".rstrip())
+        lines.append(f"  {step['step']:18}{step['true']:26}{step['shown']:20}{note}".rstrip())
     return "\n".join(lines)
 
 

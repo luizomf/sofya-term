@@ -1,6 +1,16 @@
 {
   "claude": {
-    "version": "2.1.358"
+    "version": "2.1.358",
+    "accepted": {
+      "leaves a command": {
+        "shown": "working",
+        "why": "it says that it works for as long as what it left goes on, though its turn is over"
+      },
+      "leaves an agent": {
+        "shown": "working",
+        "why": "it says that it works for as long as what it left goes on, though its turn is over"
+      }
+    }
   },
   "pi": {
     "version": "1.12.0",
@@ -8,11 +18,21 @@
       "asks": {
         "true": "ran it unasked",
         "why": "it asks nothing before it runs a command"
+      },
+      "leaves an agent": {
+        "true": "has no tool for one",
+        "why": "it has no tool that starts another agent"
       }
     }
   },
   "qwen": {
-    "version": "0.31.1"
+    "version": "0.31.1",
+    "accepted": {
+      "leaves an agent": {
+        "true": "has no tool for one",
+        "why": "it has no tool that starts another agent"
+      }
+    }
   },
   "grok": {
     "version": "1.0.120"
@@ -35,11 +55,21 @@
       "trusts": {
         "shown": "idle",
         "why": "it says that it's idle while it asks whether to trust the folder"
+      },
+      "leaves an agent": {
+        "shown": "working",
+        "why": "it says that it works for as long as what it left goes on, though its turn is over"
       }
     }
   },
   "kimi": {
-    "version": "2.11.0"
+    "version": "2.11.0",
+    "accepted": {
+      "leaves an agent": {
+        "shown": "working",
+        "why": "it says that it works for as long as what it left goes on, though its turn is over"
+      }
+    }
   },
   "opencode": {
     "version": "2.6.7",
@@ -51,6 +81,10 @@
       "back": {
         "shown": "no line",
         "why": "it doesn't report its way back"
+      },
+      "leaves an agent": {
+        "shown": "working",
+        "why": "it says that it works for as long as what it left goes on, though its turn is over"
       }
     }
   },
@@ -60,6 +94,14 @@
       "back": {
         "shown": "no line",
         "why": "it doesn't report its way back"
+      },
+      "leaves a command": {
+        "shown": "working",
+        "why": "it says that it works for as long as what it left goes on, though its turn is over"
+      },
+      "leaves an agent": {
+        "true": "couldn't be tried",
+        "why": "its tool takes a kind of agent that has to be defined first"
       }
     }
   },
@@ -81,6 +123,10 @@
       "trusts": {
         "shown": "idle",
         "why": "its title says that it is ready while it asks whether to trust the folder"
+      },
+      "leaves an agent": {
+        "true": "waits for the other",
+        "why": "it waits for an agent that it starts, and its turn goes on"
       }
     }
   }

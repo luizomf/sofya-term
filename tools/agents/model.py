@@ -35,6 +35,28 @@ REFUSAL = {
     "type": "error",
     "error": {"type": "invalid_request_error", "code": 400, "status": "INVALID_ARGUMENT", "message": "It fails."},
 }
+# How a tool that starts another agent is called.
+STARTS_AGENTS = re.compile(
+    r"agent|task|subagent|spawn_subagent|spawn_agent|invoke_subagent|invoke_agent|agent_dispatch", re.IGNORECASE
+)
+# What has a command go on after its call came back, for a tool that takes one of these.
+BEHIND = {
+    "run_in_background": True,
+    "is_background": True,
+    "background": True,
+    "detach": True,
+    "mode": "async",
+    "block_until_ms": 0,
+    "yield_time_ms": 1000,
+    "WaitMsBeforeAsync": 1000,
+}
+# In what an agent asks a model about a tool that it's about to run, and the answer that lets it.
+REVIEW = "shouldBlock"
+MAY_RUN = json.dumps({"thinking": "", "shouldBlock": False, "reason": ""})
+# Between the name of a group of tools and that of one of them.
+OF = "::"
+# A request with this word in it is of an agent that another one started, and waits for its answer as a turn does.
+OTHER = "mango"
 Json = dict[str, Any]
 # How much of the last thing said is kept of each request.
 LAST = 400
@@ -44,6 +66,11 @@ LAST = 400
 class Answer:
     words: str = ""
     command: str = ""
+    # Whether the command should go on after its call came back.
+    stays: bool = False
+    # What another agent is started for, and which kind of agent, where that has to be said.
+    task: str = ""
+    kind: str = ""
     fails: bool = False
 
 
@@ -59,12 +86,23 @@ class Asked:
     answer: Queue[Answer] = field(default_factory=Queue)
     dropped: threading.Event = field(default_factory=threading.Event)
     answered: threading.Event = field(default_factory=threading.Event)
+    # The tool that the answer called, and with what. None if the agent has no tool for what was asked.
+    called: tuple[str, Json] | None = None
 
     def say(self, words: str) -> None:
         self.answer.put(Answer(words=words))
 
-    def run(self, command: str) -> None:
-        self.answer.put(Answer(command=command))
+    def run(self, command: str, *, stays: bool = False) -> None:
+        self.answer.put(Answer(command=command, stays=stays))
+
+    def start(self, task: str, kind: str) -> None:
+        """Has it start another agent of this kind, with this to do."""
+        self.answer.put(Answer(task=task, kind=kind))
+
+    def is_done(self) -> tuple[str, Json] | None:
+        """Waits until the answer went, and says which tool it called."""
+        self.answered.wait()
+        return self.called
 
     def fail(self) -> None:
         self.answer.put(Answer(fails=True))
@@ -94,27 +132,71 @@ def tools_of(body: Json) -> list[Json]:
     tools = body.get("tools") or []
     if tools and "functionDeclarations" in tools[0]:
         return [function for tool in tools for function in tool.get("functionDeclarations", [])]
-    return [tool.get("function", tool) for tool in tools]
+    plain = [tool.get("function", tool) for tool in tools]
+    # Some come in a group, and are called by its name and their own.
+    grouped = [
+        inner | {"name": f"{tool['name']}{OF}{inner['name']}"} for tool in plain for inner in tool.get("tools", [])
+    ]
+    return plain + grouped
 
 
-def call_for(tools: list[Json], command: str) -> tuple[str, Json] | None:
+def schema_of(tool: Json) -> Json:
+    return tool.get("parameters") or tool.get("input_schema") or tool.get("parametersJsonSchema") or {}
+
+
+def call_for(tools: list[Json], command: str, *, stays: bool) -> tuple[str, Json] | None:
     """The name and the arguments that have the agent run this command."""
     for tool in tools:
         name = tool.get("name") or tool.get("type") or ""
         if not RUNS_COMMANDS.fullmatch(name):
             continue
-        schema = tool.get("parameters") or tool.get("input_schema") or tool.get("parametersJsonSchema") or {}
-        required = schema.get("required", [])
+        schema = schema_of(tool)
+        kinds = schema.get("properties", {})
+        behind = {key: value for key, value in BEHIND.items() if stays and is_taken(kinds.get(key), value)}
+        # Where the tool has no word for it, the shell has.
+        line = f"({command} > /dev/null 2>&1 &)" if stays and not behind else command
         arguments = {}
-        for key, kind in schema.get("properties", {}).items():
+        for key, kind in kinds.items():
             if key in {"command", "cmd", "CommandLine"}:
-                arguments[key] = command.split() if kind.get("type") == "array" else command
+                arguments[key] = ["sh", "-c", line] if kind.get("type") == "array" else line
+            elif key == "description":
+                arguments[key] = "A command"
             elif key == "sandbox_permissions":
                 arguments[key] = "require_escalated"
             elif key == "justification":
                 arguments[key] = "May I?"
-            elif key in required:
+            elif key in behind:
+                arguments[key] = behind[key]
+            elif key in schema.get("required", []):
                 arguments[key] = any_value(kind)
+        return name, arguments
+    return None
+
+
+def is_taken(kind: Json | None, value: object) -> bool:
+    """Whether a tool has this argument, and takes this for it."""
+    return kind is not None and value in kind.get("enum", [value])
+
+
+def start_for(tools: list[Json], task: str, kind_of_agent: str) -> tuple[str, Json] | None:
+    """The name and the arguments that have the agent start another one for this, and not wait for it where it can."""
+    for tool in tools:
+        name = tool.get("name") or tool.get("type") or ""
+        if not STARTS_AGENTS.fullmatch(name.split(OF)[-1]) or "tools" in tool:
+            continue
+        schema = schema_of(tool)
+        arguments = {}
+        for key, kind in schema.get("properties", {}).items():
+            if key.lower() in {"prompt", "message", "task", "instructions"}:
+                arguments[key] = task
+            elif key in {"run_in_background", "background"}:
+                arguments[key] = True
+            elif key == "mode" and "background" in kind.get("enum", []):
+                arguments[key] = "background"
+            elif key in {"agent", "agent_name", "agent_type", "subagent_type", "TypeName"} and not kind.get("enum"):
+                arguments[key] = kind_of_agent
+            elif key in schema.get("required", []):
+                arguments[key] = kind.get("default") or any_value(kind)
         return name, arguments
     return None
 
@@ -152,19 +234,23 @@ class Handler(BaseHTTPRequestHandler):
         items = body.get("messages") or body.get("input") or body.get("contents") or []
         last = json.dumps(items[-1]) if isinstance(items, list) and items else ""
         has_result = any(word in last for word in RESULTS)
-        self.heard.append({"at": time.time(), "path": self.path, "tools": len(tools), "result": has_result})
-        self.heard[-1]["last"] = last[-LAST:]
-        if not tools:
-            return self.reply(body, Answer(words="A few words."), tools)
+        heard = {"at": time.time(), "path": self.path, "tools": len(tools), "result": has_result, "last": last[-LAST:]}
+        self.heard.append(heard)
+        if not tools and (REVIEW in last or OTHER not in last):
+            # One asks a model whether a tool may run. To start an agent, yes. A command is left for its user to allow,
+            # as it is after an answer that says nothing.
+            words = MAY_RUN if REVIEW in last and "tool: task" in last else "A few words."
+            self.reply(body, Answer(words=words), tools)
+            return None
         for tool in tools:
-            schema = tool.get("parameters") or tool.get("input_schema") or tool.get("parametersJsonSchema") or {}
-            self.tools[tool.get("name") or tool.get("type") or ""] = list(schema.get("properties", {}))
+            self.tools[tool.get("name") or tool.get("type") or ""] = list(schema_of(tool).get("properties", {}))
         asked = Asked(self.path, body, json.dumps(items), has_result=has_result)
         self.asked.put(asked)
         answer = self.wait_for(asked)
         if answer:
             try:
-                self.reply(body, answer, tools)
+                asked.called = self.reply(body, answer, tools)
+                heard["called"] = asked.called
             except OSError:
                 asked.dropped.set()
         asked.answered.set()
@@ -190,10 +276,13 @@ class Handler(BaseHTTPRequestHandler):
         except OSError:
             return False
 
-    def reply(self, body: Json, answer: Answer, tools: list[Json]) -> None:
+    def reply(self, body: Json, answer: Answer, tools: list[Json]) -> tuple[str, Json] | None:
+        """Sends the answer, and says which tool it called."""
         if answer.fails:
-            return self.whole(REFUSAL, status=400)
-        call = call_for(tools, answer.command) if answer.command else None
+            self.whole(REFUSAL, status=400)
+            return None
+        call = call_for(tools, answer.command, stays=answer.stays) if answer.command else None
+        call = start_for(tools, answer.task, answer.kind) if answer.task else call
         words = answer.words or "It has no tool for that."
         number = uuid.uuid4().hex[:12]
         if "/messages" in self.path:
@@ -206,7 +295,7 @@ class Handler(BaseHTTPRequestHandler):
             self.as_completions(body, words, call, number)
         else:
             self.whole({})
-        return None
+        return call
 
     def whole(self, answer: Json, status: int = 200) -> None:
         data = json.dumps(answer).encode()
@@ -265,7 +354,9 @@ class Handler(BaseHTTPRequestHandler):
         text = {"type": "output_text", "text": words, "annotations": []}
         item: Json = {"type": "message", "id": "msg_" + number, "role": "assistant", "content": [text]}
         if call:
-            item = {"type": "function_call", "id": "fc_" + number, "call_id": "call_" + number, "name": call[0]}
+            group, _, name = call[0].rpartition(OF)
+            item = {"type": "function_call", "id": "fc_" + number, "call_id": "call_" + number, "name": name}
+            item |= {"namespace": group} if group else {}
             item["arguments"] = json.dumps(call[1])
         item["status"] = "completed"
         usage: Json = {"input_tokens": 5, "output_tokens": 5, "total_tokens": 10}
