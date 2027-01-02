@@ -389,6 +389,14 @@ impl Shape {
         }
     }
 
+    fn forget_the_rest(&mut self) {
+        if let Self::Two(two) = self {
+            two.rest.clear();
+            two.first.forget_the_rest();
+            two.second.forget_the_rest();
+        }
+    }
+
     fn read(value: Value, depth: usize) -> Result<Self, String> {
         let mut two = match value {
             Value::Number(number) => {
@@ -492,6 +500,18 @@ impl Splits {
 
     pub fn shapes(&self) -> impl Iterator<Item = &Shape> {
         self.windows.iter().map(|window| &window.shape)
+    }
+
+    /// The same, with only what this build knows. For what another machine says: the rest is of no use here, and that
+    /// machine chose it, as deep and as large as it liked.
+    #[must_use]
+    pub fn known(mut self) -> Self {
+        self.rest.clear();
+        for window in &mut self.windows {
+            window.rest.clear();
+            window.shape.forget_the_rest();
+        }
+        self
     }
 
     /// Adds those of another machine, whose panes have other numbers here. One with none is left out. If either can't

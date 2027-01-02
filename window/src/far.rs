@@ -973,7 +973,7 @@ impl Machine {
                 before.pane != pane
             })
         };
-        let changed = is_first || !news.gone.is_empty() || news.windows.iter().any(is_new) || news.splits.is_some();
+        let mut changed = is_first || !news.gone.is_empty() || news.windows.iter().any(is_new);
         if is_first {
             self.home = news.home.clone().filter(|home| home.is_absolute() && home.as_os_str().len() <= LONGEST_HOME);
             self.windows.clear();
@@ -983,8 +983,11 @@ impl Machine {
             self.splits = None;
         }
         if let Some(splits) = &news.splits {
-            self.splits =
-                Some(if weighed.splits <= MOST_SHAPES { splits.clone() } else { Splits::unknown("it's too long") });
+            // Kept with only what this build knows, as the panes are, and for the same two reasons.
+            let said =
+                if weighed.splits <= MOST_SHAPES { splits.clone().known() } else { Splits::unknown("it's too long") };
+            changed |= self.splits.as_ref() != Some(&said);
+            self.splits = Some(said);
         }
         let stays = |number: &u32| !weighed.gone.contains(number);
         self.windows.retain(|number, _| stays(number));
@@ -1678,5 +1681,57 @@ mod tests {
         let known: Vec<_> = next.machines().iter().map(|machine| machine.id.clone()).collect();
         assert!(known.contains(&"honest".to_owned()), "{depth} deep, and the next app knows {known:?}");
         assert!(next.went(&way("honest")), "and a tab went there before");
+    }
+
+    /// The same for what it says of its windows, wherever a later build may add a field to that.
+    #[test]
+    fn the_shapes_that_a_machine_says_are_read_again_at_the_next_start_with_all_the_others() {
+        let places = [
+            r#"{"windows":[{"shape":{"across":0.5,"first":1,"second":2,"later":LATER}}]}"#,
+            r#"{"windows":[{"shape":{"across":0.5,"first":1,"second":2},"later":LATER}]}"#,
+            r#"{"windows":[{"shape":{"across":0.5,"first":1,"second":2}}],"later":LATER}"#,
+        ];
+        for shapes in places {
+            let folder = Folder::new();
+            let list = List::at(&folder).unwrap();
+            let far = Far::new(&list, |_| ()).unwrap();
+            let mut honest = Machine { slot: 1, id: "honest".into(), way: way("honest"), ..Machine::default() };
+            honest.hear(&news(&[window(1, 0, "/")], &[]), true);
+            far.machines().push(honest);
+            let line = |depth: usize| {
+                let later = format!("{}1{}", "[".repeat(depth), "]".repeat(depth));
+                let shapes = shapes.replace("LATER", &later);
+                let windows = [window(1, 0, "/"), window(2, 0, "/")].join(",");
+                format!(r#"{{"machine":"c","windows":[{windows}],"gone":[],"splits":{shapes}}}"#)
+            };
+            let depth = (1..200).rev().find(|depth| serde_json::from_str::<News>(&line(*depth)).is_ok()).unwrap();
+            let heard: News = serde_json::from_str(&line(depth)).unwrap();
+            let mut other = Machine { slot: 2, id: "other".into(), way: way("other"), ..Machine::default() };
+            other.hear(&heard, true);
+            let kept = serde_json::to_string(&other.splits).unwrap();
+            assert_eq!(kept, TWO, "the two are one window, {depth} deep, and the rest is gone");
+            far.machines().push(other);
+            far.save(true);
+            let next = Far::new(&list, |_| ()).unwrap();
+            let known: Vec<_> = next.machines().iter().map(|machine| machine.id.clone()).collect();
+            assert_eq!(known, ["honest", "other"], "{depth} deep in {shapes}");
+        }
+    }
+
+    /// A machine says how its windows are whenever one changes, and a newer one may say more of them than this build
+    /// reads. The file is written for what changed here.
+    #[test]
+    fn the_same_shapes_again_are_no_news_worth_saving() {
+        let folder = Folder::new();
+        let all = [window(1, 0, "/"), window(2, 0, "/")];
+        let later = TWO.replace(r#""first""#, r#""later":{"more":1},"first""#);
+        let far = with_machine(&folder, &shapes(news(&all, &[]), &later));
+        let hear = |said: &str| far.with(3, |machine| machine.hear(&shapes(news(&[], &[]), said), false));
+        assert_eq!(hear(&later), Some(false));
+        assert_eq!(hear(TWO), Some(false), "what this build doesn't read is no difference");
+        assert_eq!(hear(&TWO.replace("0.5", "0.25")), Some(true), "the line between them moved");
+        let long = format!(r#"{{"windows":[],"later":"{}"}}"#, "a".repeat(MOST_SHAPES));
+        assert_eq!(hear(&long), Some(true), "nothing is known of them now");
+        assert_eq!(hear(&long), Some(false));
     }
 }
