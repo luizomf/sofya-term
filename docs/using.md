@@ -79,7 +79,8 @@ sofya new -s notes             # a session called notes, in this tab
 sofya attach -t notes          # go to that session
 sofya a                        # to the last one you were in
 sofya --help                   # all the commands
-sofya list-keys                # all the keys
+sofya list-keys                # all the keys, in groups
+sofya list-keys split          # only those for a word
 ```
 
 A tab from `sofya -e` starts in the folder where you typed it, with the same variables. If its command fails, the tab stays with
@@ -361,8 +362,12 @@ paste there.
 does, and `docs.rs/x` doesn't, since it looks like a file.
 
 **The path of a file** is a link too, if the file is there: `/tmp/plot.png`, `~/notes.md`, `src/main.rs:12`. One without a folder in front is
-looked for where the program in front is, and then where the shell is. A name with spaces works in quotes, or after a `/`, `~/` or `./`. The file
-is only shown in its folder, since opening it might run it. In a tab of another machine the file isn't here, so it can't be shown.
+looked for where the program in front is, and then where the shell is. A name with spaces works in quotes, or after a `/`, `~/` or `./`.
+
+**The click opens the file beside your shell,** on the machine of that tab, and `q` closes it. A picture is drawn: PNG, JPEG, GIF or WebP. A text
+opens at that line in your editor, the one in `VISUAL` or `EDITOR`, or in `less` if you have none there. Of anything else you read what it is, and
+in which folder. The next file takes the place of a picture, and never that of an editor, which may have something you didn't save. `sofya look FILE`
+does the same where you type it.
 
 At the end of an `ssh` that you typed, paths are no links, since the files are on the other machine. Sofya can't tell that in a tmux, in a
 `docker exec`, or with an `ssh` that runs a command or is in a script. There a path of the other side is a link if this machine has it too, and
@@ -372,7 +377,8 @@ it leads to the file of this one.
 
 ## Keys and mouse
 
-`sofya list-keys` prints the keys of the machine where you type it. On Linux, `Ctrl+Shift` takes the place of `Cmd`, and
+`sofya list-keys` prints the keys of the machine where you type it, under the titles of this table, and
+`sofya list-keys split` only those that answer to a word: a title, or what a key does. On Linux, `Ctrl+Shift` takes the place of `Cmd`, and
 `Ctrl+Shift+Alt` that of `Shift+Cmd`. Where the table has two keys for Linux, both work.
 
 | | Mac | Linux |
@@ -388,7 +394,7 @@ it leads to the file of this one.
 | go to tab 1 to 8, to the last | `Cmd+1` to `8`, `Cmd+9` | `Alt+1` to `8`, `Alt+9` |
 | next tab | `Ctrl+Tab`, `Shift+Cmd+]`, `Shift+Cmd+L` | `Ctrl+Tab`, `Ctrl+Shift+→` |
 | previous tab | `Ctrl+Shift+Tab`, `Shift+Cmd+[`, `Shift+Cmd+H` | `Ctrl+Shift+Tab`, `Ctrl+Shift+←` |
-| **Shells side by side** | | |
+| **Splits** | | |
 | one more at the right, below | `Cmd+D`, `Shift+Cmd+D` | `Ctrl+Shift+D`, `Ctrl+Shift+Alt+D` |
 | to the one at a side; the program's when there's only one | `Option+Cmd` and an arrow | `Ctrl+Alt` and an arrow |
 | to the next one, to the one before; the program's when there's only one | `Cmd+]`, `Cmd+[` | `Ctrl+Shift+]`, `Ctrl+Shift+[` |

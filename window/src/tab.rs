@@ -126,6 +126,8 @@ pub enum AppEvent {
     Fetched(WindowId, Asked, Use, Fetched),
     /// The transfer with this number is over: the paths on the other machine, or why it failed.
     Sent(u64, Result<Vec<String>, String>),
+    /// The user clicked in this pane on the path of a file, which is on the machine of that pane.
+    Look { pane: u32, path: std::path::PathBuf, line: Option<u32> },
     /// A page of the machine of this pane didn't open, for this reason.
     Unopened(u32, String),
     /// The user agreed to end a pane. `process` was its server, or on another machine its shell, when they were asked.

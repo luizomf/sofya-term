@@ -37,7 +37,7 @@ in the app.
 - **[rustix](https://github.com/bytecodealliance/rustix)**, **[libc](https://github.com/rust-lang/libc)** and **[pty-process](https://git.tozt.net/pty-process)**: the
   way to the system, and to the terminal that each shell gets.
 - **[Serde](https://serde.rs)** and **[postcard](https://github.com/jamesmunns/postcard)**: what's written to the disk, and what the window and the server say to each other.
-- **[png](https://github.com/image-rs/image-png)**, **[compact_str](https://github.com/ParkMyCar/compact_str)**, **[memmap2](https://github.com/RazrFalcon/memmap2-rs)**,
+- **[image](https://github.com/image-rs/image)**, **[png](https://github.com/image-rs/image-png)**, **[compact_str](https://github.com/ParkMyCar/compact_str)**, **[memmap2](https://github.com/RazrFalcon/memmap2-rs)**,
   **[bytemuck](https://github.com/Lokathor/bytemuck)**, **[pollster](https://github.com/zesterer/pollster)** and **[unicode-rs](https://github.com/unicode-rs)**: small, and each does one
   thing well.
 

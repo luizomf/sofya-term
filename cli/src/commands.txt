@@ -118,6 +118,15 @@ also display
 
 <formats>
 ---
+sofya look [-l LINE] FILE
+
+  -l LINE               the line to go to, in a text
+  FILE                  a picture is drawn: PNG, JPEG, GIF or WebP. A text opens
+                        in your editor, the one in VISUAL or EDITOR, or else in
+                        less. Of anything else it says what it is, and where
+
+q closes a picture. Nothing here runs the file.
+---
 sofya list-windows [-a] [-t SESSION] [-F FORMAT]
 also lsw
 
@@ -342,8 +351,16 @@ also set
 It shows or hides the status line, which lists the windows of the session. The
 only option of tmux that Sofya has is this one.
 ---
-sofya list-keys
+sofya list-keys [WORD]
 also lsk
+
+  WORD                  only the keys that answer to it: those of a group, as in
+                        sofya list-keys split, or those that say it, as in
+                        sofya list-keys copy
+
+It prints the keys of the app under a title for each group, and then those after
+Control B under the same titles. A word that nothing answers to gets the names
+of the groups.
 ---
 sofya --host HOST install
 

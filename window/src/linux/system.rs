@@ -53,7 +53,6 @@ pub use recorded::recorded;
 use crate::{
     Outcome,
     keys::Shortcut,
-    open::Target,
     painter::{Gpu, Mark},
     reserve, settings, signs,
     tab::AppEvent,
@@ -318,19 +317,10 @@ fn file() -> Option<PathBuf> {
     Some(sofya_panes::state().ok()?.join("font.json"))
 }
 
-/// Opens this with the default program for it, which comes to the front, and waits for that. A file is only shown in
-/// its folder, since opening it may run it.
-pub fn open(target: Target) -> io::Result<ExitStatus> {
+/// Opens a site or an email address with the default program for it, which comes to the front, and waits for that.
+pub fn open(address: &str) -> io::Result<ExitStatus> {
     let word = DESKTOP.get().and_then(Desktop::word).unwrap_or_default();
-    match target {
-        Target::Address(address) => {
-            sofya_kernel::start(Command::new("xdg-open").arg(address).env(WORD, word).stdin(Stdio::null()))?.wait()
-        }
-        Target::File(file) => match desktop::show_file(file.as_ref(), &word) {
-            Ok(()) => Ok(ExitStatus::default()),
-            Err(error) => Err(io::Error::other(error.message().to_owned())),
-        },
-    }
+    sofya_kernel::start(Command::new("xdg-open").arg(address).env(WORD, word).stdin(Stdio::null()))?.wait()
 }
 
 /// Opens a file with text in the program that the user has for those, as `open` does with an address.

@@ -950,8 +950,15 @@ impl Session<'_> {
     pub(super) fn link_at(&mut self, at: [u16; 2]) -> Outcome<Option<Link>> {
         let address = words::link(&self.terminal, at)?;
         let front = self.in_front();
-        if address.is_some() || front.and_then(sofya_panes::ssh::login_of).is_some() {
-            return Ok(address);
+        let (site, file) = match address {
+            Some(link) if link.address.starts_with("file:") => (None, Some(link)),
+            site => (site, None),
+        };
+        if site.is_some() || front.and_then(sofya_panes::ssh::login_of).is_some() {
+            return Ok(site);
+        }
+        if let Some(link) = file {
+            return Ok(self.looker.vetted(&link)); // `ls --hyperlink` writes these
         }
         // Whoever printed it comes first: a program may have gone to another folder by itself, as an agent does to
         // another worktree, and the same file may be in both.
