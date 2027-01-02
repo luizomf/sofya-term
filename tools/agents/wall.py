@@ -257,19 +257,21 @@ def holds_on(network: str, here: list[str], near: list[str], known: frozenset[IP
 
 
 def clears() -> None:
-    """Raises unless what a dead run left goes, and stays if its number is of another place."""
+    """Raises unless what a dead run left goes, and the rest stays: of the living, and of another place."""
     dead = subprocess.Popen(["true"])
     dead.wait()
     label = f"{OWNER}.{os.getpid()}"  # no other run clears these
     # On Linux the name of the machine alone doesn't say where a number counts.
     other = socket.gethostname() if sys.platform == "linux" else "elsewhere"
-    made = [docker("create", "--label", f"{label}={place}:{dead.pid}", BASE).strip() for place in (PLACE, other)]
+    # The first process is there, and of somebody else.
+    owners = [f"{PLACE}:{dead.pid}", f"{other}:{dead.pid}", f"{PLACE}:{os.getpid()}", f"{PLACE}:1"]
+    made = [docker("create", *LABEL, "--label", f"{label}={owner}", BASE).strip() for owner in owners]
     try:
         clear(label)
         left = docker("ps", "-aq", "--no-trunc", "--filter", f"label={label}").split()
     finally:
         docker("rm", "-f", *made)
-    if left != made[1:]:
+    if set(left) != set(made[1:]):
         why = "What killed runs left isn't cleared as it should"
         raise TryError(why)
 
