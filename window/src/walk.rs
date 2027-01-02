@@ -67,6 +67,12 @@ impl Walk {
         others.into_iter().find(|pane| is_awake(*pane))
     }
 
+    /// The same where the order of the panel is known at each step. A pane that it lists no more is no stop then: a
+    /// window with several shells is there by one of them, which may be another by now.
+    pub fn step(&mut self, now: &[u32], here: Option<u32>, way: Way, is_awake: impl Fn(u32) -> bool) -> Option<u32> {
+        self.next(now, here, way, |pane| now.contains(&pane) && is_awake(pane))
+    }
+
     pub fn order(&self) -> &[u32] {
         &self.order
     }
@@ -169,6 +175,25 @@ mod tests {
         assert_eq!(walk.next(&order, Some(3), Way::Down, |pane| pane == 3), None, "they're there already");
         assert_eq!([Way::Down, Way::Up].map(|way| walk.next(&order, None, way, |_| true)), [Some(1), Some(4)]);
         assert_eq!(Walk::default().next(&[], None, Way::Down, |_| true), None);
+    }
+
+    /// The panel lists a window with several shells by the one where its user was last. A command may end that one
+    /// during a walk, or put it in another window.
+    #[test]
+    fn a_window_is_one_stop_whichever_of_its_shells_stands_for_it() {
+        let mut walk = Walk::default();
+        let mut steps = |now: &[u32], mut here: u32, ways: &[Way]| -> Vec<u32> {
+            let step = |way: &Way| {
+                here = walk.step(now, Some(here), *way, |_| true).unwrap();
+                here
+            };
+            ways.iter().map(step).collect()
+        };
+        assert_eq!(steps(&[1, 2, 4], 1, &[Way::Down]), [2]);
+        assert_eq!(steps(&[1, 3, 4], 4, &[Way::Down; 4]), [1, 3, 4, 1], "3 is there for the window of 2 now");
+        assert_eq!(steps(&[1, 3, 4], 2, &[Way::Up; 2]), [3, 1], "from the one that stood for it before");
+        // The card has one order for as long as it shows, and asks with none.
+        assert_eq!(walk.next(&[], Some(4), Way::Down, |_| true), Some(1));
     }
 
     #[test]

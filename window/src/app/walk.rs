@@ -21,7 +21,7 @@ impl App {
         let from = window.view().pane.number;
         let (order, here) = window.order(listed);
         let walk = self.walk.get_or_insert_default();
-        let Some(next) = walk.next(&order, here, way, is_awake) else {
+        let Some(next) = walk.step(&order, here, way, is_awake) else {
             window.remark(NOWHERE.into());
             return Ok(());
         };

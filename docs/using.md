@@ -248,6 +248,9 @@ Keep `Ctrl` down and a card in the middle of the window lists the awake windows,
 `Esc` or a click beside the card leaves you where you are, and so does going to another app. Until you let go, no window counts as seen
 or used.
 
+A window with [several shells](#side-by-side) is one of them, and you arrive in the shell where you were last. Going from one of its shells
+to the one beside it is no change of window, so the window that you used before is still another one.
+
 A quick tap shows no card at all. The panel stays as it is meanwhile, so a pinned one has every window in its own place, also while the
 card shows them in another order.
 
@@ -263,6 +266,9 @@ letter. In the menus of a Mac, *Window*, *Last Used Window* shows the key as you
 
 `Shift+Cmd+J` goes to the next window down the panel, and `Shift+Cmd+K` to the one above, whether the panel is open or not. They go
 through every window that is awake, in all sessions and on all machines, and round at the ends. What sleeps is left asleep.
+
+A window with [several shells](#side-by-side) is one stop, in the shell where you were last. If one of its shells sleeps, the whole window is
+left out here and in [the card](#back-and-forth), since going there wakes it. The panel, a click on its tab and `Cmd+J` still take you there.
 
 While you go from one to the next, every window keeps its place, even if an agent begins to need you. Once you type or click, or stay in
 one for ten seconds, the panel is in order again.

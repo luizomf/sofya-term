@@ -425,6 +425,36 @@ fn a_control_that_goes_up_unheard_leaves_nobody_waiting() {
     assert_eq!(written(), "%3\n");
 }
 
+/// The card lists windows. Inside one, the keys for its shells are the way.
+#[test]
+fn a_tap_goes_to_a_window_with_several_shells_by_the_one_used_last_and_never_to_the_shell_beside() {
+    let mut app = App::with_two("recent-two");
+    app.say("focus");
+    app.say(&format!("prefix {}", split::RIGHT));
+    app.until("the shell beside", &["garden"], 3);
+    app.open_tab();
+    app.until_at("another tab", 4);
+    app.until_the_shell_answers();
+    app.tap();
+    app.until_at("the window before, by the shell where they were", 3);
+    app.tap();
+    app.until_at("and back", 4);
+    app.tap();
+    app.until_at("there again", 3);
+    app.say(&format!("prefix {}", split::LEFT));
+    app.until_at("the other shell of it", 2);
+    app.tap();
+    app.until_at("the window before is another one, and not the shell beside", 4);
+
+    // Going to a window wakes every shell that it shows, and the card wakes none.
+    app.run(&["sleep-window", "-t", "%3"]);
+    until("a shell of it sleeps", || app.list.process(3).unwrap().is_none(), String::new);
+    app.tap();
+    app.until_at("so it's left out", 1);
+    thread::sleep(LONG_ENOUGH);
+    assert_eq!(app.list.process(3).unwrap(), None, "and still sleeps");
+}
+
 #[test]
 fn a_tap_goes_to_another_machine_and_back() {
     let (mut near, _machines) = App::with_machines("recalls", &[]);
