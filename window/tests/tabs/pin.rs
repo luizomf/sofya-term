@@ -6,7 +6,7 @@ use std::{fs, thread, time::Duration};
 use super::{App, far::until, three_tabs};
 
 /// On the icon, with tabs and with none.
-const ICON: &str = "click 945 12";
+const ICON: &str = "click 939 12";
 
 impl App {
     /// The pane of each tab, in their order, as saved.
@@ -40,7 +40,7 @@ fn a_click_on_the_icon_shows_the_panel_beside_the_terminal_as_its_key_does_and_a
     let narrow = app.columns();
     assert!(narrow < wide, "it's beside the terminal: {narrow} of {wide}");
 
-    app.say("right-click 945 12");
+    app.say("right-click 939 12");
     app.until_the_shell_answers();
     assert_eq!(app.columns(), narrow, "the other button is for nothing there");
     app.say(ICON);
@@ -78,14 +78,14 @@ fn the_icon_takes_no_click_from_a_tab_and_no_tab_takes_one_from_it() {
     app.say(ICON);
     app.until_pinned(false);
     assert_eq!(app.shown(), Some(1), "no tab is there");
-    app.say("click 931 15");
+    app.say("click 925 15");
     app.until_shown("the last tab ends right before it", 3);
 
     // A tab that the mouse leaves there goes to the end, and the icon does nothing.
     app.say("grab 160 15");
     app.say("drag 400 15");
-    app.say("drag 945 15");
-    app.say("release 945 15");
+    app.say("drag 939 15");
+    app.say("release 939 15");
     until("the first one is the last", || app.order() == [2, 3, 1], || format!("{:?}", app.order()));
     app.until_pinned(false);
     app.say(ICON);
@@ -104,12 +104,12 @@ fn the_icon_is_there_in_a_window_with_hardly_any_room_for_its_tabs_and_none_besi
     app.until_the_shell_answers();
     app.press("18 1", "command");
     app.until_shown("the first tab", 1);
-    app.say("click 245 12");
+    app.say("click 239 12");
     app.until_pinned(true);
-    app.say("click 245 12");
+    app.say("click 239 12");
     app.until_pinned(false);
     app.until_the_shell_answers();
     assert_eq!(app.shown(), Some(1), "no tab is there");
-    app.say("click 231 15");
+    app.say("click 225 15");
     app.until_shown("the last tab ends right before it", 3);
 }

@@ -515,7 +515,7 @@ fn a_shell_goes_to_another_tab_or_to_one_of_its_own() {
     until_drawn(&app.list, "below the one that is alone", &["(2 - 3)", "1", "4"]);
     app.until("and there is the keyboard", &["garden", &own], 3);
 
-    app.carry([700, 332], [480, 15]);
+    app.carry([700, 332], [466, 15]); // the row ends before the icon of the panel, and this is its middle
     app.until_tabs("a tab between the two", &["garden", &format!("{own}-2"), &own]);
     app.until_at("with it", 3);
     until_drawn(&app.list, "all alone", &["2", "1", "4", "3"]);
@@ -970,10 +970,10 @@ fn keys_go_to_the_next_shell_and_to_the_one_before_in_a_ring() {
 #[test]
 fn a_shell_that_the_mouse_leaves_on_the_icon_of_the_panel_gets_a_tab_at_the_end() {
     let mut app = App::with_two("carried-to-icon");
-    app.carry([700, 22], [945, 12]);
+    app.carry([700, 22], [939, 12]);
     until_drawn(&app.list, "a window of its own", &["2", "1", "3"]);
     app.until_at("which is in front", 3);
     app.until_pinned(false);
-    app.say("click 945 15");
+    app.say("click 939 15");
     app.until_pinned(true);
 }

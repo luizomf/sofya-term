@@ -25,6 +25,9 @@ use crate::{
 /// In logical pixels: the side of its drawing, and the space between the last tab and it.
 const DRAWING: f32 = 14.0;
 const BEFORE: f32 = 8.0;
+/// How much further from the right edge it is than the tabs were: a Mac keeps the corner of a window with no title bar
+/// too, about 16 points around, and a click there never arrives.
+const CORNER: f32 = 6.0;
 /// What it has of the top of a window with no tabs, where it's as low as it can be: a Mac keeps the first 7 points of
 /// a window with no title bar for whoever resizes it, and a click there never arrives.
 const LOW: f32 = 18.0;
@@ -61,7 +64,7 @@ pub fn band(row: i16, scale: f32) -> i16 {
 /// How much of a window this wide the tabs have, with this much for a panel beside the terminal: up to that panel, or
 /// up to the icon, which ends where the last tab did.
 pub fn before(width: u32, aside: u32, scale: f32) -> u32 {
-    width.saturating_sub(aside.max(whole((DRAWING + BEFORE) * scale).unsigned_abs().into()))
+    width.saturating_sub(aside.max(whole((DRAWING + BEFORE + CORNER) * scale).unsigned_abs().into()))
 }
 
 /// Whether it shows. Where it has no room of its own, a terminal alone that begins at the top of the window, it's over
@@ -82,7 +85,7 @@ impl Place {
 
     /// The corner of the drawing: in the middle of a tab if there are tabs, and at the end of what it has if not.
     fn drawing(&self) -> [i32; 2] {
-        let left = self.right() - row::end(self.scale) - self.long(DRAWING);
+        let left = self.right() - row::end(self.scale) - self.long(CORNER) - self.long(DRAWING);
         let top =
             if self.row > 0 { row::middle(self.scale) - self.long(DRAWING) / 2 } else { self.long(LOW - DRAWING) };
         [left, top]
@@ -250,26 +253,38 @@ mod tests {
 
     #[test]
     fn it_stands_at_the_right_end_of_the_top_with_tabs_or_with_none() {
-        assert_eq!(WITH_TABS.drawing(), [978, 8], "where the last tab ended, in the middle of a tab");
-        assert_eq!(ALONE.drawing(), [978, 4], "below what a Mac keeps of the top of a window");
-        assert_eq!(WITH_TABS.area(), [974, 0, 26, 26]);
-        assert_eq!(ALONE.area(), [974, 0, 26, 18]);
+        assert_eq!(WITH_TABS.drawing(), [972, 8], "after the last tab, in the middle of a tab");
+        assert_eq!(ALONE.drawing(), [972, 4], "below what a Mac keeps of the top of a window");
+        assert_eq!(WITH_TABS.area(), [968, 0, 32, 26]);
+        assert_eq!(ALONE.area(), [968, 0, 32, 18]);
         let plate = Look::plate(&ALONE, [0; 3]);
-        assert_eq!((plate.at, plate.size), ([975, 1], [25, 20]), "to the edge of the window, and no further down");
+        assert_eq!((plate.at, plate.size), ([969, 1], [31, 20]), "to the edge of the window, and no further down");
         let above = Look::above(&ALONE, [392, 18, 600, 300], [0; 3]);
         assert_eq!((above.at, above.size), ([392, 0], [608, 18]), "what a panel over the terminal leaves above it");
         assert_eq!(
             Place { scale: 2.0, width: 2000, row: 52 }.area(),
-            [1948, 0, 52, 52],
+            [1936, 0, 64, 52],
             "on a screen with more pixels"
         );
     }
 
     #[test]
     fn a_click_counts_up_to_the_corner_of_the_window_and_not_over_a_tab_or_a_letter() {
-        assert!(WITH_TABS.has([999.0, 0.0]) && WITH_TABS.has([974.0, 25.0]));
-        assert!(!WITH_TABS.has([973.0, 10.0]) && !WITH_TABS.has([990.0, 26.0]));
+        assert!(WITH_TABS.has([999.0, 0.0]) && WITH_TABS.has([968.0, 25.0]));
+        assert!(!WITH_TABS.has([967.0, 10.0]) && !WITH_TABS.has([990.0, 26.0]));
         assert!(ALONE.has([990.0, 17.0]) && !ALONE.has([990.0, 18.0]));
+    }
+
+    /// Real clicks on a Mac, in a window with no title bar: none arrives in the first 7 points of the top, nor up to
+    /// about 16 points from the corner. The tests that drive the app can't see that, so the numbers are here.
+    #[test]
+    fn its_lines_are_out_of_the_corner_that_a_mac_keeps() {
+        for place in [WITH_TABS, ALONE] {
+            let [left, top] = place.drawing();
+            // The corner of its frame at the right of its top, and the first row of pixels that a click reaches.
+            let (across, down) = (f64::from(place.right() - left) - 12.5, (f64::from(top) + 2.5).max(7.0));
+            assert!(across.hypot(down) > 16.5, "{across} from the right and {down} from the top");
+        }
     }
 
     #[test]
@@ -284,8 +299,8 @@ mod tests {
     #[test]
     fn the_tabs_leave_it_its_room() {
         let tabs = row::Row { tabs: 40, width: before(1000, 0, 1.0), scale: 1.0 };
-        assert_eq!(tabs.find([973.0, 10.0]), Some(39), "the last tab, right before it");
-        assert_eq!(tabs.find([978.0, 10.0]), None);
+        assert_eq!(tabs.find([967.0, 10.0]), Some(39), "the last tab, right before it");
+        assert_eq!(tabs.find([972.0, 10.0]), None);
         assert_eq!(
             before(1000, 368, 1.0),
             632,
