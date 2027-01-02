@@ -7,7 +7,7 @@ const GREETING: &str = "what runs in it goes on";
 #[test]
 fn only_the_first_window_of_all_says_how_sofya_works() {
     let listen = |folder: &Path| fs::write(folder.join("labels"), "").unwrap();
-    let mut app = App::open_with("newcomer", listen);
+    let mut app = App::open_first("newcomer", listen);
     app.until_it_says(GREETING);
     app.until_the_shell_answers();
     app.close_tab(); // with the last one the app ends, and the next time it has no tab to bring back
@@ -113,6 +113,10 @@ fn the_menu_says_show_or_hide_by_how_the_window_in_front_is() {
     app.until_lines("no row", plain);
     app.say("menu View/Show Tabs");
     app.until_lines("the row again", below);
+    app.press("11 b", "option+command");
+    app.until_lines("by its key", plain);
+    app.say("menu View/Show Tabs");
+    app.until_lines("the menu heard of the key", below);
 
     // With one tab there's no row to show, so that item is dim too: the row stays hidden for the next tab.
     app.say("menu View/Hide Tabs");

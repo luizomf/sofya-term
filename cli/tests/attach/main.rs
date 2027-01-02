@@ -28,6 +28,7 @@ use sofya_panes::{List, Pane, Shape, Side, Spot, Start};
 use sofya_wire::{Colors, Frame, Inbox, Reply, Request, Rgb, Size, pack};
 
 mod candle;
+mod colors;
 mod ends;
 mod keys;
 mod links;
@@ -125,7 +126,7 @@ impl Home {
         pty.resize(pty_process::Size::new(size[1], size[0])).unwrap();
         let own = self.folder.join(format!("outer{}", OUTERS.fetch_add(1, Ordering::Relaxed)));
         let mut command = Command::new("/bin/sh").args(["-c", SHELL, program]).args(line).current_dir(&self.folder);
-        for name in ["TMUX", "SOFYA_PANE", "SOFYA_LIST", "COLORTERM"] {
+        for name in ["TMUX", "SOFYA_PANE", "SOFYA_LIST", "COLORTERM", "NO_COLOR"] {
             command = command.env_remove(name);
         }
         let command = command

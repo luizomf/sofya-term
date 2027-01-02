@@ -52,6 +52,7 @@ pub use recorded::recorded;
 
 use crate::{
     Outcome,
+    keys::Shortcut,
     painter::{Gpu, Mark},
     reserve, settings, signs,
     tab::AppEvent,
@@ -60,6 +61,8 @@ use crate::{
 pub const MACHINE: &str = "this computer";
 /// Whether a window opens with its title bar. Here the desktop's bar moves the window, and its edges resize it.
 pub const BAR: bool = true;
+/// The same for the first window of somebody who never had one.
+pub const FIRST_BAR: bool = BAR;
 /// The id of the app, which is also the name of its desktop file.
 const APP: &str = "io.github.luizomf.sofya-term";
 
@@ -112,9 +115,13 @@ pub fn attributes(attributes: WindowAttributes) -> WindowAttributes {
     }
 }
 
-/// Nobody hears `pin`: see `show_pin`.
-pub fn dress_new(window: &Window, take_drop: impl Fn(Vec<Piece>, [f64; 2]) + Send + 'static, pin: impl Fn() + 'static) {
-    drop(pin);
+/// Nobody hears `click`: see `show_pin`.
+pub fn dress_new(
+    window: &Window,
+    take_drop: impl Fn(Vec<Piece>, [f64; 2]) + Send + 'static,
+    click: impl Fn(Shortcut) + 'static,
+) {
+    drop(click);
     let take = move |dropped, at| {
         let pieces = match dropped {
             Dropped::Addresses(list) => listed(&list),

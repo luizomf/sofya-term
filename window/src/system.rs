@@ -33,14 +33,20 @@ pub use sofya_notify::{notify, when_clicked};
 
 use crate::{
     Outcome,
+    keys::Shortcut,
+    kit,
     menu::{Bars, Choice, menus, titles},
     painter::{Gpu, Mark, Part},
-    pin, reserve, settings, signs,
+    reserve, settings, signs,
     tab::AppEvent,
 };
 
 pub const MACHINE: &str = "this Mac";
+/// Whether a window has its title bar where what's written down of it says nothing else.
 pub const BAR: bool = false;
+/// The same for the first window of somebody who never had one: with the bar it has its lights, its name and
+/// something to click, and without it's a black rectangle that they look for on the screen.
+pub const FIRST_BAR: bool = true;
 
 pub fn event_loop() -> Outcome<EventLoop<AppEvent>> {
     // The menu of the app has this name in it, and it would be that of the program: "Quit sofya".
@@ -87,14 +93,19 @@ pub fn attributes(attributes: WindowAttributes) -> WindowAttributes {
         .with_accepts_first_mouse(false)
 }
 
-/// `pin` hears each click on the button of the title bar that shows and hides the panel.
-pub fn dress_new(window: &Window, take_drop: impl Fn(Vec<Piece>, [f64; 2]) + Send + 'static, pin: impl Fn() + 'static) {
+/// `click` hears each click on a button of the title bar, as the key that does the same.
+pub fn dress_new(
+    window: &Window,
+    take_drop: impl Fn(Vec<Piece>, [f64; 2]) + Send + 'static,
+    click: impl Fn(Shortcut) + 'static,
+) {
     let Some(native) = native(window) else { return };
     native.setBackgroundColor(Some(&background()));
-    if sofya_app::add_button(&native, pin) {
+    let tell = move |which: usize| kit::DOES.get(which).copied().map_or((), &click);
+    if sofya_app::add_buttons(&native, kit::DOES.len(), tell) {
         show_pin(window, false);
     } else {
-        eprintln!("the title bar will have no button for the panel");
+        eprintln!("the title bar will have no buttons");
     }
     // Otherwise the system would still drag the window by where the bar was, which is now the first rows of text.
     native.setMovable(false);
@@ -180,19 +191,21 @@ pub fn set_bar(window: &Window, shows: bool) -> bool {
             button.setHidden(!shows);
         }
     }
-    sofya_app::show_button(&native, shows);
+    sofya_app::show_buttons(&native, shows);
     // A new style takes the keyboard from the contents.
     native.makeFirstResponder(native.contentView().as_deref().map(|view| &**view));
     true
 }
 
-/// Draws the button of the title bar for a panel that is beside the terminal, or for none there. It's in the bar, and
-/// hides with it.
+/// Draws the buttons of the title bar, the one of the panel for one that is beside the terminal, or for none there.
+/// They are in the bar, and hide with it.
 pub fn show_pin(window: &Window, is_open: bool) {
     let Some(native) = native(window) else { return };
-    let (lines, says) = (pin::lines(is_open), pin::says(is_open));
-    let face = sofya_app::Face { lines: &lines, side: pin::SIDE, thick: pin::THICK, says: &says };
-    sofya_app::draw_button(&native, &face);
+    for (which, does) in kit::DOES.into_iter().enumerate() {
+        let (lines, says) = (kit::lines(does, is_open), kit::says(does, is_open));
+        let face = sofya_app::Face { lines: &lines, side: kit::SIDE, thick: kit::THICK, says: &says };
+        sofya_app::draw_button(&native, which, &face);
+    }
 }
 
 /// How the mouse moves and resizes a window. On a Mac the system handles its edges, with a bar or without.

@@ -19,7 +19,9 @@ use crate::{
     is_from_afar,
     keys::key,
     options::Given,
-    owed, own_number, parse, parse_with, suggested,
+    owed, own_number,
+    paint::{self, Tone},
+    parse, parse_with, suggested,
     talk::Talk,
     unsaid,
 };
@@ -94,18 +96,14 @@ pub fn type_in(list: &List, arguments: &[OsString]) -> Done {
     if enter {
         let sends = pair.send() || is_message;
         if sends && given.has_word("no-wait") && agent == Some(Activity::Working) {
-            eprintln!(
-                "sofya: the agent in %{} has that, and was at work: it may take it up only later, and nothing tells when",
-                pane.number
-            );
+            let later = "has that, and was at work: it may take it up only later, and nothing tells when";
+            paint::complain(&format!("the agent in %{} {later}", pane.number), None);
         }
         account(&pair, agent.filter(|_| sends).as_ref());
     } else if is_message {
         pair.begin();
-        eprintln!(
-            "sofya: that's typed and not sent yet: send-keys -t %{} Enter sends it, as --enter does",
-            pane.number
-        );
+        let sends = format!("send-keys -t %{} Enter sends it, as --enter does", pane.number);
+        paint::complain(&format!("that's typed and not sent yet: {sends}"), None);
     }
     if is_round {
         return Err(format!("that was typed, so don't type it again. {}", round(pane.number)).into());
@@ -331,6 +329,16 @@ pub fn activity(activity: &Activity) -> String {
     }
 }
 
+/// How a list shows an agent to a person, in the colors of the panel: one that works, has answered or waits for somebody.
+pub const fn tone(activity: &Activity) -> Tone {
+    match activity {
+        Activity::Working => Tone::Works,
+        Activity::Stopped(Stop::Done(_)) => Tone::Done,
+        Activity::Stopped(Stop::Blocked { .. }) => Tone::Needs,
+        Activity::Stopped(_) | Activity::Untold => Tone::Plain,
+    }
+}
+
 /// `ended 1`, or `blocked permission approve Bash: rm -r build`.
 pub fn describe(stop: &Stop) -> String {
     let words = match stop {
@@ -495,7 +503,7 @@ pub fn capture_pane(list: &List, arguments: &[OsString]) -> Done {
     match talk.answer(Request::Capture(Capture { part, joined, colored: given.has('e') }))? {
         Reply::Captured { text, is_cut } => {
             if is_cut {
-                eprintln!("sofya: the beginning is lost: it's more than a window keeps, or something erased it");
+                paint::complain("the beginning is lost: it's more than a window keeps, or something erased it", None);
             }
             let mut out = io::stdout().lock();
             let end = if text.is_empty() || text.ends_with('\n') { "" } else { "\n" };
@@ -507,10 +515,8 @@ pub fn capture_pane(list: &List, arguments: &[OsString]) -> Done {
                 && suggested::is_in(&text, &colored)
             {
                 // Whoever reads the text may take no errors, and has what it asked for.
-                let _ = writeln!(
-                    io::stderr(),
-                    "sofya: nobody typed what is in the input box there: the agent suggests it, in faint letters, and the box is empty"
-                );
+                let suggests = "the agent suggests it, in faint letters, and the box is empty";
+                paint::complain(&format!("nobody typed what is in the input box there: {suggests}"), None);
             }
             Ok(None)
         }

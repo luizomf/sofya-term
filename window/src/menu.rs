@@ -336,6 +336,28 @@ const NAMED: [(NamedKey, char); 9] = [
     (NamedKey::PageDown, '\u{f72d}'),
 ];
 
+/// What a menu calls this in a window whose panel is so, for something else that does the same: a button of the
+/// title bar says what its item says. Nothing here asks it of an item that follows another part of the window.
+pub fn name(shortcut: Shortcut, panel: Panel) -> Option<&'static str> {
+    fn among(rows: &'static [Row], shortcut: Shortcut) -> Option<&'static str> {
+        rows.iter().find_map(|row| match row {
+            Press(name, its) if *its == shortcut => Some(*name),
+            Menu(_, rows) => among(rows, shortcut),
+            _ => None,
+        })
+    }
+    let bars = Bars { bar: Part::Absent, tabs: Part::Absent, status: Part::Absent, panel };
+    let follows = said(shortcut, bars).map(|(name, _)| name);
+    follows.or_else(|| MENUS.iter().find_map(|(_, rows)| among(rows, shortcut)))
+}
+
+/// Its key as a menu shows it, such as `⇧⌘S`. Empty if it has none with Command.
+pub fn hint(shortcut: Shortcut) -> String {
+    let Keys::Command { key, shift, option, control } = key(shortcut) else { return String::new() };
+    let held = [(control, '⌃'), (option, '⌥'), (shift, '⇧'), (true, '⌘')];
+    held.into_iter().filter(|(is_held, _)| *is_held).map(|(_, sign)| sign).chain([key.to_ascii_uppercase()]).collect()
+}
+
 /// The key with Command that does this. Of two, the one with fewer modifiers, and of two letters the later one: S for
 /// the panel at the side, and not P.
 fn key(shortcut: Shortcut) -> Keys {
@@ -358,6 +380,15 @@ fn key(shortcut: Shortcut) -> Keys {
 mod tests {
     use super::*;
     use crate::listing::{COMMANDS, SHORTCUTS};
+
+    /// The three that show or hide a part of the window are found together.
+    #[test]
+    fn the_title_bar_the_tabs_and_the_status_line_have_option_and_command() {
+        for (shortcut, letter) in [(Shortcut::Bar, 't'), (Shortcut::Row, 'b'), (Shortcut::Status, '/')] {
+            let keys = Keys::Command { key: letter, shift: false, option: true, control: false };
+            assert_eq!(key(shortcut), keys, "{shortcut:?}");
+        }
+    }
 
     /// What no menu has, and why.
     const LEFT_OUT: [Shortcut; 9] = [

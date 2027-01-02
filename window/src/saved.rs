@@ -15,7 +15,7 @@ use serde_json::Value;
 use sofya_panes::{Former, List, Pane, Spot as Place, Window, Windows, replace};
 use winit::dpi::{PhysicalPosition, PhysicalSize};
 
-use crate::Outcome;
+use crate::{Outcome, system};
 
 /// How long an app that quits may take to release the file.
 const PATIENCE: Duration = Duration::from_millis(500);
@@ -209,6 +209,13 @@ pub struct SavedWindow {
     pub tabs: Vec<SavedTab>,
 }
 
+impl SavedWindow {
+    /// How a window is that has no other to be like: the first one of somebody who never had any.
+    pub fn first() -> Self {
+        Self { other_bar: system::FIRST_BAR != system::BAR, ..Self::default() }
+    }
+}
+
 /// Tabs that were closed together: one of a window, or all of them.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -293,7 +300,7 @@ impl Saved {
 
     /// What to open at the start. Each tab keeps a pane that still exists, and no pane is in two tabs. Closed tabs are
     /// back in place if something still runs in them. With nothing saved, there's a tab for each session that is
-    /// `awake`.
+    /// `awake`. When every window lost its tabs, the next one is as the last of them was.
     pub fn begin(found: Option<Self>, windows: &Windows<'_>, awake: impl Fn(u32) -> bool) -> Self {
         let runs =
             |session: &str| windows.panes().any(|pane| pane.session == session && !pane.covered && awake(pane.number));
@@ -305,8 +312,14 @@ impl Saved {
             return Self { windows, ..Self::default() };
         };
         let mut seen = HashSet::new();
-        let mut open: Vec<_> =
-            found.windows.into_iter().filter_map(|window| still_there(window, windows, &mut seen, false)).collect();
+        let (mut open, mut ended) = (vec![], None);
+        for window in found.windows {
+            let look = SavedWindow { tabs: vec![], front: 0, ..window };
+            match still_there(window, windows, &mut seen, false) {
+                Some(window) => open.push(window),
+                None => ended = Some(look),
+            }
+        }
         let mut closed = vec![];
         for Closed { window, left, split } in found.closed.into_iter().rev() {
             // What showed beside it may have to come back first.
@@ -328,6 +341,8 @@ impl Saved {
         }
         closed.reverse();
         let Self { marked, answers, waiting, speaking, last, .. } = found;
+        // Somebody chose how that window was, and a first window is only for who never had one.
+        let last = last.or_else(|| ended.filter(|_| open.is_empty()));
         Self { windows: open, closed, marked, answers, waiting, speaking, last }
     }
 }
@@ -574,6 +589,26 @@ mod tests {
         );
         let named = begin(Some(Saved { windows: vec![ended(1)], ..Saved::default() }), |_| true);
         assert_eq!(named.windows[0].tabs[0].folder, None, "somebody gave it a name meanwhile");
+    }
+
+    /// A first window is for who never had one. Somebody whose windows all ended with their sessions had one, and chose
+    /// how it was.
+    #[test]
+    fn the_look_of_a_window_whose_tabs_are_all_gone_is_kept_for_the_next_one() {
+        let gone = SavedWindow { other_bar: true, no_status: true, ..window(7, 1, &[("x", 8), ("y", 9)]) };
+        let look = SavedWindow { other_bar: true, no_status: true, born: 7, ..SavedWindow::default() };
+        let found = Saved { windows: vec![window(6, 0, &[("z", 7)]), gone.clone()], ..Saved::default() };
+        let saved = begin(Some(found), |_| true);
+        assert_eq!((shown(&saved.windows), saved.last), (vec![], Some(look)));
+
+        // What was written down as the last one comes first, and a window that is still there needs neither.
+        let last = Some(SavedWindow { pinned: true, ..SavedWindow::default() });
+        let saved =
+            begin(Some(Saved { windows: vec![gone.clone()], last: last.clone(), ..Saved::default() }), |_| true);
+        assert_eq!(saved.last, last);
+        let saved = begin(Some(Saved { windows: vec![gone, window(8, 0, &[("a", 1)])], ..Saved::default() }), |_| true);
+        assert_eq!((shown(&saved.windows), saved.last), (vec!["a%1 0".to_owned()], None));
+        assert_eq!(begin(Some(Saved::default()), |_| true).last, None, "and a file with nothing says nothing");
     }
 
     #[test]

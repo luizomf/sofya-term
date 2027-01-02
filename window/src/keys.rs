@@ -185,9 +185,10 @@ fn find_shortcut(key: &Logical, modifiers: ModifiersState) -> Option<Shortcut> {
         Logical::Character("d") if modifiers == ModifiersState::SUPER | ModifiersState::SHIFT => {
             Shortcut::Split(Toward::Down)
         }
-        // T as in toolbar, which other apps hide with it.
+        // T as in toolbar, which other apps hide with it. What shows or hides a part of the window has these two: B as
+        // in the bar of tabs, and the status line further down.
         Logical::Character("t") if modifiers == ModifiersState::SUPER | ModifiersState::ALT => Shortcut::Bar,
-        Logical::Character("b") if command && modifiers.shift_key() => Shortcut::Row,
+        Logical::Character("b") if modifiers == ModifiersState::SUPER | ModifiersState::ALT => Shortcut::Row,
         Logical::Character("t") if command && modifiers.shift_key() => Shortcut::Reopen,
         // S as in sidebar.
         Logical::Character("s" | "p") if modifiers == ModifiersState::SUPER | ModifiersState::SHIFT => Shortcut::Pin,
@@ -328,6 +329,8 @@ fn find_elsewhere(key: &Logical, modifiers: ModifiersState) -> Option<Shortcut> 
         (Logical::Character("," | "<"), BOTH) => Shortcut::Reload,
         (Logical::Character("q"), BOTH) => Shortcut::Quit,
         (Logical::Character("/" | "?"), BOTH) => Shortcut::Status,
+        // A Mac has Option for this, which `with_command` gives to no key here.
+        (Logical::Character("b"), modifiers) if modifiers == BOTH | ALT => Shortcut::Row,
         (Logical::Character(digit), ALT) if matches!(digit.as_bytes(), [b'1'..=b'9']) => {
             return find_shortcut(key, ModifiersState::SUPER);
         }
@@ -567,6 +570,11 @@ mod tests {
         assert_eq!(find("d", command), Some(Shortcut::Split(Toward::Right)));
         assert_eq!(find("d", ModifiersState::CONTROL), None, "which ends a shell");
         assert_eq!(find("/", command | ModifiersState::ALT), Some(Shortcut::Status));
+        assert_eq!(find("b", command | ModifiersState::ALT), Some(Shortcut::Row), "the three that show or hide a part");
+        assert_eq!(find("b", command | ModifiersState::SHIFT), None, "where it was before, which is free again");
+        for more in [ModifiersState::SHIFT, ModifiersState::CONTROL] {
+            assert_eq!(find("b", command | ModifiersState::ALT | more), None, "only these two: {more:?}");
+        }
         assert_eq!(find("/", command), None, "a program may want it");
         assert_eq!(find(",", command), Some(Shortcut::Settings));
         assert!(!may_repeat(Shortcut::Settings), "a key that is held opens them once");
@@ -619,6 +627,7 @@ mod tests {
         ] {
             assert_eq!(find(key, BOTH), Some(shortcut), "{key}");
         }
+        assert_eq!(find("b", BOTH | ALT), Some(Shortcut::Row), "whatever key a Mac has for it");
         assert_eq!(
             find("[", CONTROL | ModifiersState::SUPER),
             Some(Shortcut::PreviousShell),
@@ -672,7 +681,6 @@ mod tests {
         assert_eq!(Shortcut::Even.with_one_shell(), Some(Shortcut::Bigger), "as it was before there were several");
         assert_eq!(find("h", command | shift), Some(Shortcut::PreviousTab), "Command H alone hides the app");
         assert_eq!(find("l", command | shift), Some(Shortcut::NextTab));
-        assert_eq!(find("b", command | shift), Some(Shortcut::Row));
         for letter in ["h", "l", "b"] {
             assert_eq!((find(letter, command), find(letter, control)), (None, None), "{letter}");
         }

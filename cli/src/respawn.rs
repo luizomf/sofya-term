@@ -6,7 +6,7 @@
 
 use std::{
     ffi::OsString,
-    io::{self, Write as _},
+    io,
     process::{Command, Stdio},
     thread,
     time::{Duration, Instant},
@@ -15,7 +15,7 @@ use std::{
 use rustix::process::{getpgrp, setsid};
 use sofya_panes::{List, Windows, own_program};
 
-use crate::{Done, Failure, SIZE, check_alone, check_read, drive::start, pane, parse_with, settle};
+use crate::{Done, Failure, SIZE, check_alone, check_read, drive::start, paint, pane, parse_with, settle};
 
 /// An option for the process that finishes the job, with the process group of the one that asked.
 const APART: &str = "apart=";
@@ -36,8 +36,7 @@ pub fn respawn_window(list: &List, arguments: &[OsString]) -> Done {
         let rests = if given.has('k') { Ok(()) } else { wait_for_rest(list, pane.number, own.parse().ok()) };
         return rests.and_then(|()| renew(list, pane.number)).map(|()| None).map_err(|failure| {
             if let Failure::Other(why) = &failure {
-                // The terminal may be gone by now, so an error is ignored.
-                let _ = writeln!(io::stderr(), "sofya: {why}");
+                paint::complain(why, None); // the terminal may be gone by now
             }
             Failure::Unheard
         });

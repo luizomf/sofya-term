@@ -268,6 +268,21 @@ impl List {
         })
     }
 
+    /// The same, and whether it's a program there that says so about itself, as agents do.
+    ///
+    ///  # Errors
+    ///  As above.
+    pub fn reported(&self, pane: u32) -> io::Result<Option<(Details, bool)>> {
+        if self.version(pane)?.is_none_or(|version| version < COMMANDS) {
+            return Ok(None);
+        }
+        self.ask(pane, &Request::Follow, PATIENCE, |reply| match reply {
+            Reply::Details(details) => Some((*details, false)),
+            Reply::Reported { details, reports, .. } => Some((*details, reports)),
+            _ => None,
+        })
+    }
+
     /// What a program there says about itself, as agents do. None if none does, and as in `details`.
     ///
     ///  # Errors

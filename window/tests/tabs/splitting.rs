@@ -524,6 +524,12 @@ fn a_shell_goes_to_another_tab_or_to_one_of_its_own() {
 /// A later version may write which are split in a way that this one doesn't know.
 const LATER: &str = r#"{"windows":[{"shape":{"tabs":[2,3]}}]}"#;
 
+/// For a while after the mouse moved, the rows at the edges keep their places, so that nobody clicks on one that just
+/// came there: see `still.rs`. A press goes to what they show, and a fast run pressed before they changed.
+fn rest_the_mouse() {
+    thread::sleep(Duration::from_millis(400)); // that while is 300, for a mouse that isn't on one of them
+}
+
 pub fn spoil(list: &List) {
     let file = list.folder().join("splits");
     let _ = fs::remove_file(file.with_extension("unread"));
@@ -569,14 +575,63 @@ fn whoever_splits_or_carries_a_shell_begins_again_a_file_that_makes_no_sense() {
     until_drawn(&app.list, "and again", &["2", "4", "3", "1"]);
     until_alone(&mut app);
     app.until_the_shell_answers();
+    rest_the_mouse();
     app.say("grab 40 628");
-    app.until_at("what was pressed", 2);
+    app.until_at("what was pressed, which is first once the mouse has rested", 2);
     for to in ["40 400", "800 15"] {
         app.say(&format!("drag {to}"));
     }
     app.say("release 800 15");
     until("a tab of its own", || app.tabs().len() == 2, || format!("{:?}", app.tabs()));
     until_kept(&app.list);
+}
+
+#[test]
+fn a_window_goes_along_the_row_below_with_the_mouse_even_in_one_far_move() {
+    let mut app = App::with_two("row-drag");
+    app.say("prefix 8 c");
+    app.until("another window", &["garden"], 4);
+    app.until_the_shell_answers();
+    until_drawn(&app.list, "two windows", &["(2 | 3)", "4", "1"]);
+    app.say("grab 40 628");
+    app.say("drag 260 628");
+    app.say("release 260 628");
+    until_drawn(&app.list, "the first is after the second", &["4", "(2 | 3)", "1"]);
+}
+
+/// The row of windows keeps its places while the mouse is on its way there. A press gets what is on the screen then, and
+/// not what comes next. It also shows what waited, with another window under the mouse, and is a click all the same.
+#[test]
+fn a_press_while_the_row_below_keeps_its_places_gets_the_window_that_is_there_and_moves_none() {
+    let mut app = App::with_two("row-waits");
+    app.say("prefix 8 c");
+    app.until("another window", &["garden"], 4);
+    app.until_the_shell_answers();
+    app.say("click 40 628");
+    app.until_at("the first", 2);
+    app.until_the_shell_answers();
+    until_drawn(&app.list, "the second place is of the other window", &["(2 | 3)", "4", "1"]);
+
+    let half = app.size()[1];
+    spoil(&app.list);
+    let mut moves = (130..140).cycle();
+    let mut is_alone = || {
+        app.say(&format!("point {} 628", moves.next().unwrap())); // on the second all the time
+        app.size()[1] > half * 3 / 2
+    };
+    until("the app knows that each is alone", &mut is_alone, String::new);
+    until_drawn(&app.list, "the second place will be of what was beside", &["2", "3", "4", "1"]);
+    app.say("grab 130 628");
+    app.until_at("what was there when it was pressed", 4);
+    app.say("drag 131 628"); // no hand is still
+    app.say("release 131 628");
+    thread::sleep(Duration::from_millis(500)); // for what must not come
+    until_drawn(&app.list, "each stays where it was", &["2", "3", "4", "1"]);
+
+    app.say("point 300 300");
+    rest_the_mouse();
+    app.say("click 130 628");
+    app.until_at("and now what came there", 3);
 }
 
 #[test]
@@ -619,8 +674,9 @@ fn whoever_splits_on_another_machine_begins_its_file_again_too() {
 
     spoil(&there.list);
     until_alone(&mut app);
+    rest_the_mouse();
     app.say("grab 40 628");
-    app.until_at("what was pressed", far(1, 2));
+    app.until_at("what was pressed, which is first once the mouse has rested", far(1, 2));
     for to in ["40 400", "955 15"] {
         app.say(&format!("drag {to}"));
     }
