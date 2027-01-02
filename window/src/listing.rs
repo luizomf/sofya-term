@@ -464,8 +464,9 @@ mod tests {
         assert!(!ends(&under("Splits", app), "a page up"));
         assert!(ends(&under("Splits", then), "make this split a window of its own"));
         assert!(ends(&under("Sessions and windows", then), "name the session"));
-        let columns: Vec<_> =
-            under("Tabs", app).iter().chain(&under("The app", app)).map(|line| line.rfind("  ")).collect();
+        // In letters: the name of a key may be an arrow, which is more than one byte.
+        let column = |line: &String| line.rfind("  ").map(|at| line[..at].chars().count());
+        let columns: Vec<_> = under("Tabs", app).iter().chain(&under("The app", app)).map(column).collect();
         assert!(columns.windows(2).all(|two| two[0] == two[1]), "what the keys do starts in one column: {columns:?}");
     }
 
@@ -496,8 +497,11 @@ mod tests {
             tab.contains("to the last tab") && tab.contains("hide the row of tabs"),
             "a group, and a line of another"
         );
-        assert_eq!(titles(&said(&["next", "tab"])), ["Tabs"], "all the words");
-        assert!(said(&["next tab"]).ends_with("  to the next tab\n"), "{}", said(&["next tab"]));
+        // Where quitting has a key in the list, its line has both words too.
+        let next = said(&["next", "tab"]);
+        assert!(next.contains("  to the next tab\n"), "{next}");
+        assert!(!next.contains("to the last tab") && !next.contains("to the next split"), "all the words: {next}");
+        assert_eq!(said(&["next tab"]), next, "also when they come as one");
         let copy = said(&["copy"]);
         assert!(copy.contains("paste") && copy.contains("look for something") && !copy.contains("a new tab"));
     }
