@@ -3,7 +3,7 @@
 use super::{ALONE, TerminalWindow};
 use crate::{
     app::Wish,
-    menu::{Bars, Choice, Panel},
+    menu::{Bars, Choice, Panel, Part},
     panel,
     prefix::Command,
 };
@@ -20,7 +20,18 @@ impl TerminalWindow {
             (false, true) => Panel::Card,
             (false, false) => Panel::Closed,
         };
-        Bars { bar: self.chrome.has_bar(), tabs: self.chrome.in_row() > 1, status: self.chrome.has_strip(), panel }
+        // Whether something could show at all, and whether it does.
+        let part = |could: bool, shows: bool| match (could, shows) {
+            (false, _) => Part::Absent,
+            (true, true) => Part::Shown,
+            (true, false) => Part::Hidden,
+        };
+        Bars {
+            bar: part(self.window.fullscreen().is_none(), self.chrome.has_bar()),
+            tabs: part(self.tabs.len() > 1, self.chrome.in_row() > 1),
+            status: part(self.chrome.lists_windows(), self.chrome.has_strip()),
+            panel,
+        }
     }
 
     pub fn choose(&mut self, choice: Choice) -> Option<Wish> {

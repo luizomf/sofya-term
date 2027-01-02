@@ -317,6 +317,12 @@ impl Chrome {
         self.status && !self.rows.shown().windows.is_empty()
     }
 
+    /// Whether the session in front has what a status line lists.
+    #[cfg(target_os = "macos")]
+    pub const fn lists_windows(&self) -> bool {
+        !self.rows.shown().windows.is_empty()
+    }
+
     pub const fn wants_status(&self) -> bool {
         self.status
     }

@@ -95,16 +95,39 @@ fn the_menu_says_show_or_hide_by_how_the_window_in_front_is() {
     app.until_lines("hidden", plain);
     app.say("menu View/Show Status Line");
     app.until_lines("and back", plain - 1);
+    app.say("menu View/Hide Status Line");
+    app.until_lines("hidden again", plain);
+    until("that's written down", || app.without_status() == [true], || format!("{:?}", app.without_status()));
 
     app.say("menu File/New Tab");
     until("a second tab", || app.tabs().len() == 2, || format!("{:?}", app.tabs()));
     app.until_the_shell_answers();
     let below = app.size()[0];
     assert!(below < plain, "the row of tabs takes room: {below} of {plain}");
+    // Nobody named the session of this tab, so no line would show: the item is dim, and a click asks for nothing.
+    app.rest();
+    app.say("menu View/Show Status Line");
+    app.rest();
+    assert_eq!(app.without_status(), [true], "a dim item does nothing");
     app.say("menu View/Hide Tabs");
     app.until_lines("no row", plain);
     app.say("menu View/Show Tabs");
     app.until_lines("the row again", below);
+
+    // With one tab there's no row to show, so that item is dim too: the row stays hidden for the next tab.
+    app.say("menu View/Hide Tabs");
+    app.until_lines("no row", plain);
+    app.close_tab();
+    until("one tab", || app.tabs() == ["a"], || format!("{:?}", app.tabs()));
+    app.rest();
+    app.say("menu View/Show Tabs");
+    app.rest();
+    app.say("menu File/New Tab");
+    until("two again", || app.tabs().len() == 2, || format!("{:?}", app.tabs()));
+    app.until_the_shell_answers();
+    app.until_lines("nobody asked for the row meanwhile", plain);
+    app.say("menu View/Show Tabs");
+    app.until_lines("with two tabs it's there to click", below);
 
     // The second window has the keyboard, since no window here is ever told so, and the app takes the last.
     app.press("45 n", "command");
@@ -143,7 +166,7 @@ fn the_menu_says_what_a_click_does_to_the_panel_as_it_is() {
     app.until("what was typed was for the panel", &["garden"], 2);
     app.until_the_shell_answers();
     app.rest();
-    app.say("menu View/Unpin Panel");
+    app.say("menu View/Hide Panel"); // the key that pinned it, as the button there
     app.until_pinned(false);
     assert_eq!(app.columns(), wide, "it's closed");
 
@@ -163,7 +186,7 @@ fn the_menu_says_what_a_click_does_to_the_panel_as_it_is() {
     app.say("menu View/Pin Panel"); // the one that is open
     app.until_pinned(true);
     app.rest();
-    app.say("menu View/Unpin Panel"); // also from the panel
+    app.say("menu View/Hide Panel"); // also from the panel
     app.until_pinned(false);
     assert_eq!(app.columns(), wide, "closed from there");
 }

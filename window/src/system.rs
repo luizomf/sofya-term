@@ -65,12 +65,13 @@ pub fn show_menus(tell: impl Fn(Choice, bool) + 'static) {
     }
 }
 
-/// Has the items that show or hide something say what a click would do to a window that is so.
+/// Has the items that show or hide something say what a click would do to a window that is so, and dims those where
+/// that is nothing.
 pub fn name_menus(bars: Bars) {
     thread_local!(static SAID: Cell<Option<Bars>> = const { Cell::new(None) });
     if SAID.replace(Some(bars)) != Some(bars) {
-        for (place, title) in titles(bars) {
-            sofya_app::name_item(place, title);
+        for (place, title, is_of_use) in titles(bars) {
+            sofya_app::name_item(place, title, is_of_use);
         }
     }
 }

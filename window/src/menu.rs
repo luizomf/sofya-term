@@ -51,12 +51,31 @@ impl Choice {
 /// How the window in front is, for the items that say what a click would do to it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Bars {
-    pub bar: bool,
-    /// Whether the row of tabs and the status line are there: a window with one tab has no row, and a session that
-    /// nobody named no line.
-    pub tabs: bool,
-    pub status: bool,
+    pub bar: Part,
+    pub tabs: Part,
+    pub status: Part,
     pub panel: Panel,
+}
+
+/// Something that a window shows or hides.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Part {
+    Shown,
+    Hidden,
+    /// Nothing would show now, whatever its user asks for: the tabs of a window with one, the status line of a session
+    /// that nobody named, and the title bar in full screen.
+    Absent,
+}
+
+impl Part {
+    /// The title of its item, and whether a click there does anything now.
+    const fn says(self, show: &'static str, hide: &'static str) -> (&'static str, bool) {
+        match self {
+            Self::Shown => (hide, true),
+            Self::Hidden => (show, true),
+            Self::Absent => (show, false),
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -70,28 +89,27 @@ pub enum Panel {
     },
 }
 
-/// What an item is called in a window that is so, if that changes: it says what a click would do, as in other apps.
-const fn said(shortcut: Shortcut, bars: Bars) -> Option<&'static str> {
+/// What an item is called in a window that is so, if that changes, and whether a click does anything there: it says
+/// what a click would do, as in other apps, and is dim if that is nothing.
+const fn said(shortcut: Shortcut, bars: Bars) -> Option<(&'static str, bool)> {
     Some(match (shortcut, bars.panel) {
-        (Shortcut::Bar, _) if bars.bar => "Hide Title Bar",
-        (Shortcut::Bar, _) => "Show Title Bar",
-        (Shortcut::Row, _) if bars.tabs => "Hide Tabs",
-        (Shortcut::Row, _) => "Show Tabs",
-        (Shortcut::Status, _) if bars.status => "Hide Status Line",
-        (Shortcut::Status, _) => "Show Status Line",
-        (Shortcut::Panel, Panel::Closed) => "Show Panel with Every Session",
-        (Shortcut::Panel, Panel::Card) => "Hide Panel",
-        // A pinned one stays, and the key takes the keyboard there and back.
-        (Shortcut::Panel, Panel::Beside { typing: false }) => "Go to Panel",
-        (Shortcut::Panel, Panel::Beside { typing: true }) => "Leave Panel",
-        (Shortcut::Pin, Panel::Closed | Panel::Card) => "Pin Panel",
-        (Shortcut::Pin, Panel::Beside { .. }) => "Unpin Panel",
+        (Shortcut::Bar, _) => bars.bar.says("Show Title Bar", "Hide Title Bar"),
+        (Shortcut::Row, _) => bars.tabs.says("Show Tabs", "Hide Tabs"),
+        (Shortcut::Status, _) => bars.status.says("Show Status Line", "Hide Status Line"),
+        (Shortcut::Panel, Panel::Closed) => ("Show Panel with Every Session", true),
+        // Only one of the two hides it: its own key while it's over the terminal, and the key that pins it once it's
+        // pinned, as its button there. Its own key then takes the keyboard there and back, and the panel stays.
+        (Shortcut::Panel, Panel::Card) | (Shortcut::Pin, Panel::Beside { .. }) => ("Hide Panel", true),
+        (Shortcut::Panel, Panel::Beside { typing: false }) => ("Go to Panel", true),
+        (Shortcut::Panel, Panel::Beside { typing: true }) => ("Leave Panel", true),
+        (Shortcut::Pin, Panel::Closed | Panel::Card) => ("Pin Panel", true),
         _ => return None,
     })
 }
 
-/// The titles that follow the window, each with the place of its item among all, as `menus` counts them.
-pub fn titles(bars: Bars) -> Vec<(usize, &'static str)> {
+/// What follows the window: for each such item, its place among all as `menus` counts them, its title, and whether a
+/// click there does anything.
+pub fn titles(bars: Bars) -> Vec<(usize, &'static str, bool)> {
     static PLACES: OnceLock<Vec<(usize, Shortcut)>> = OnceLock::new();
     let places = PLACES.get_or_init(|| {
         let (_, _, choices) = menus();
@@ -101,7 +119,11 @@ pub fn titles(bars: Bars) -> Vec<(usize, &'static str)> {
         };
         choices.iter().enumerate().filter_map(place).collect()
     });
-    places.iter().filter_map(|(place, shortcut)| Some((*place, said(*shortcut, bars)?))).collect()
+    let title = |(place, shortcut): &(usize, Shortcut)| {
+        let (title, is_of_use) = said(*shortcut, bars)?;
+        Some((*place, title, is_of_use))
+    };
+    places.iter().filter_map(title).collect()
 }
 
 enum Row {
@@ -351,7 +373,12 @@ mod tests {
     ];
 
     /// A new window: one tab, and a session that nobody named.
-    const NEW: Bars = Bars { bar: crate::system::BAR, tabs: false, status: false, panel: Panel::Closed };
+    const NEW: Bars = Bars {
+        bar: if crate::system::BAR { Part::Shown } else { Part::Hidden },
+        tabs: Part::Absent,
+        status: Part::Absent,
+        panel: Panel::Closed,
+    };
 
     /// The title of each item, in the order of the choices.
     fn written(lines: &[Line]) -> Vec<&'static str> {
@@ -368,25 +395,48 @@ mod tests {
         let with = |panel| Bars { panel, ..NEW };
         let pinned = |typing| with(Panel::Beside { typing });
         let all = [
-            (Shortcut::Bar, Bars { bar: false, ..NEW }, "Show Title Bar"),
-            (Shortcut::Bar, Bars { bar: true, ..NEW }, "Hide Title Bar"),
-            (Shortcut::Row, Bars { tabs: true, ..NEW }, "Hide Tabs"),
-            (Shortcut::Row, Bars { tabs: false, ..NEW }, "Show Tabs"),
-            (Shortcut::Status, Bars { status: false, ..NEW }, "Show Status Line"),
-            (Shortcut::Status, Bars { status: true, ..NEW }, "Hide Status Line"),
+            (Shortcut::Bar, Bars { bar: Part::Hidden, ..NEW }, "Show Title Bar"),
+            (Shortcut::Bar, Bars { bar: Part::Shown, ..NEW }, "Hide Title Bar"),
+            (Shortcut::Row, Bars { tabs: Part::Shown, ..NEW }, "Hide Tabs"),
+            (Shortcut::Row, Bars { tabs: Part::Hidden, ..NEW }, "Show Tabs"),
+            (Shortcut::Status, Bars { status: Part::Hidden, ..NEW }, "Show Status Line"),
+            (Shortcut::Status, Bars { status: Part::Shown, ..NEW }, "Hide Status Line"),
             (Shortcut::Panel, with(Panel::Closed), "Show Panel with Every Session"),
             (Shortcut::Panel, with(Panel::Card), "Hide Panel"),
             (Shortcut::Panel, pinned(false), "Go to Panel"), // it's there already, and stays
             (Shortcut::Panel, pinned(true), "Leave Panel"),
             (Shortcut::Pin, with(Panel::Closed), "Pin Panel"),
             (Shortcut::Pin, with(Panel::Card), "Pin Panel"),
-            (Shortcut::Pin, pinned(false), "Unpin Panel"),
-            (Shortcut::Pin, pinned(true), "Unpin Panel"),
+            (Shortcut::Pin, pinned(false), "Hide Panel"),
+            (Shortcut::Pin, pinned(true), "Hide Panel"),
         ];
         for (shortcut, bars, title) in all {
-            assert_eq!(said(shortcut, bars), Some(title), "{shortcut:?} with {bars:?}");
+            assert_eq!(said(shortcut, bars), Some((title, true)), "{shortcut:?} with {bars:?}");
         }
         assert_eq!(said(Shortcut::FullScreen, NEW), None, "the others are called the same however the window is");
+    }
+
+    /// Nobody clicks for nothing, or looks for what changed.
+    #[test]
+    fn an_item_is_dim_where_nothing_would_show_whatever_is_asked_for() {
+        let absent = Bars { bar: Part::Absent, ..NEW };
+        for (shortcut, title) in
+            [(Shortcut::Bar, "Show Title Bar"), (Shortcut::Row, "Show Tabs"), (Shortcut::Status, "Show Status Line")]
+        {
+            assert_eq!(said(shortcut, absent), Some((title, false)), "{shortcut:?}");
+        }
+        let dim = |bars| titles(bars).iter().filter(|(_, _, is_of_use)| !is_of_use).count();
+        assert_eq!([dim(absent), dim(NEW)], [3, 2], "a new window has a title bar to show");
+    }
+
+    /// Two of them would leave whoever looks for one to guess.
+    #[test]
+    fn only_one_item_hides_the_panel_however_it_is() {
+        for panel in [Panel::Closed, Panel::Card, Panel::Beside { typing: false }, Panel::Beside { typing: true }] {
+            let titles = titles(Bars { panel, ..NEW });
+            let hide = titles.iter().filter(|(_, title, _)| *title == "Hide Panel").count();
+            assert_eq!(hide, usize::from(panel != Panel::Closed), "{panel:?}: {titles:?}");
+        }
     }
 
     #[test]
@@ -395,13 +445,14 @@ mod tests {
         let lines = menus.iter().flat_map(|(_, lines)| written(lines));
         let written: Vec<_> = written(&first).into_iter().chain(lines).collect();
         assert_eq!(written.len(), choices.len());
-        let other = Bars { bar: !NEW.bar, tabs: true, status: true, panel: Panel::Beside { typing: false } };
+        let shown = if NEW.bar == Part::Shown { Part::Hidden } else { Part::Shown };
+        let other = Bars { bar: shown, tabs: Part::Shown, status: Part::Shown, panel: Panel::Beside { typing: false } };
         let keys = [Shortcut::Panel, Shortcut::Pin, Shortcut::Row, Shortcut::Status, Shortcut::Bar];
         for bars in [NEW, other] {
             let titles = titles(bars);
-            let items: Vec<_> = titles.iter().map(|(place, _)| choices[*place]).collect();
+            let items: Vec<_> = titles.iter().map(|(place, ..)| choices[*place]).collect();
             assert_eq!(items, keys.map(Choice::Press), "each with the place of what does it, for {bars:?}");
-            let same = titles.iter().filter(|(place, title)| written[*place] == *title).count();
+            let same = titles.iter().filter(|(place, title, _)| written[*place] == *title).count();
             assert_eq!(same, if bars == NEW { keys.len() } else { 0 }, "the menus are made for a new window");
         }
         assert!(written.iter().all(|title| !title.contains(" or ")), "none says two things: {written:?}");
