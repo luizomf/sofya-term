@@ -49,6 +49,7 @@
 //
 // If there's a file `stays`, the app runs as if it was opened from the Dock, and goes on without a window.
 // If there's a file `less-motion`, its user asked the system for that.
+// While there's a file `slow`, the app waits wherever it makes a window.
 #import <Cocoa/Cocoa.h>
 #import <UserNotifications/UserNotifications.h>
 #import <notify.h>
@@ -477,6 +478,12 @@ __attribute__((constructor)) static void start(void) {
     replace(NSWorkspace.class, @selector(accessibilityDisplayShouldReduceMotion), ^BOOL(id workspace) {
         NSString *less = [@(getenv("SOFYA_STATE_DIR")) stringByAppendingPathComponent:@"less-motion"];
         return access(less.fileSystemRepresentation, F_OK) == 0;
+    });
+    NSString *slow = [@(getenv("SOFYA_STATE_DIR")) stringByAppendingPathComponent:@"slow"];
+    void (*title)(id, SEL, id) = (void *)[NSWindow instanceMethodForSelector:@selector(setTitle:)];
+    replace(NSWindow.class, @selector(setTitle:), ^(id window, NSString *text) {
+        while (access(slow.fileSystemRepresentation, F_OK) == 0) usleep(10000);
+        title(window, @selector(setTitle:), text);
     });
     replace(NSWindow.class, @selector(makeKeyAndOrderFront:), ^(NSWindow *window, id sender) {
         NSUInteger first = [NSApp.windows indexOfObjectPassingTest:^BOOL(NSWindow *one, NSUInteger at, BOOL *stop) { return takes_keys(one); }];

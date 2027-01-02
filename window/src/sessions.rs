@@ -1,6 +1,6 @@
 //! Creates sessions and panes for the app.
 
-use std::{ffi::OsString, path::PathBuf};
+use std::{ffi::OsString, os::unix::net::UnixStream, path::PathBuf};
 
 use rustix::system::uname;
 use serde::{Deserialize, Serialize};
@@ -38,7 +38,9 @@ pub enum Named {
 
 /// Creates a session with a pane that is awake. Its command runs again when it wakes, which is fine, since only its
 /// user makes it wake.
-pub fn begin(list: &List, request: SpawnRequest, named: Named) -> Outcome<Pane> {
+///
+/// Its server waits for a window for as long as somebody has the connection that comes with it, and a few seconds more.
+pub fn begin(list: &List, request: SpawnRequest, named: Named) -> Outcome<(Pane, UnixStream)> {
     let SpawnRequest { command, folder, environment } = request;
     let folder = folder.or_else(|| std::env::current_dir().ok());
     let is_automatic = named == Named::Automatically;
@@ -51,11 +53,13 @@ pub fn begin(list: &List, request: SpawnRequest, named: Named) -> Outcome<Pane> 
         Ok::<_, std::io::Error>(Pane { session, automatic, folder, command: command.clone(), rerun, ..Pane::default() })
     })?;
     let environment = (!environment.is_empty()).then_some(environment.as_slice());
-    if let Err(error) = list.start(&pane, Start { command: &command, environment, ..Start::default() }) {
-        list.kill(pane.number)?; // it may only be slow, and would go on with nobody to find it
-        return Err(error.into());
+    match list.start(&pane, Start { command: &command, environment, ..Start::default() }) {
+        Ok(server) => Ok((pane, server)),
+        Err(error) => {
+            list.kill(pane.number)?; // it may only be slow, and would go on with nobody to find it
+            Err(error.into())
+        }
     }
-    Ok(pane)
 }
 
 /// Adds a pane to a session. It sleeps until it's shown.

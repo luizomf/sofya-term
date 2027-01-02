@@ -52,6 +52,8 @@ pub struct Client {
     /// The next frame has to have every line, and not only the changes.
     pub fresh: bool,
     pub watches: bool,
+    /// When it said so.
+    watched: Option<Instant>,
     status: Option<(Status, Option<Pid>)>,
     pub errand: Option<Errand>,
     pub asked: Option<u64>,
@@ -97,6 +99,7 @@ impl Client {
             attached: None,
             fresh: true,
             watches: false,
+            watched: None,
             status: None,
             errand: None,
             asked: None,
@@ -159,7 +162,7 @@ impl Client {
                     return Err(io::Error::new(ErrorKind::InvalidData, "it didn't say which version it speaks"));
                 }
                 Some(Request::Seen) => self.note_seen(),
-                Some(Request::Watch) => self.watches = true,
+                Some(Request::Watch) => (self.watches, self.watched) = (true, Some(Instant::now())),
                 Some(Request::Ahead) => self.ahead = true,
                 request => return Ok(request),
             }
@@ -209,6 +212,11 @@ impl Client {
     /// Whether it may become a window that shows the shell: it hasn't asked for anything else, nor only to watch.
     pub const fn may_attach(&self) -> bool {
         !self.watches && self.early.is_none()
+    }
+
+    /// Since when it has only watched. A window says that first, and attaches a moment later.
+    pub fn only_watches_since(&self) -> Option<Instant> {
+        self.watched.filter(|_| self.early.is_none())
     }
 
     pub fn put_back(&mut self, request: Request) {

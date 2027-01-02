@@ -36,6 +36,7 @@ mod respawn;
 mod rings;
 mod said;
 mod sizes;
+mod slow;
 mod split;
 mod splitting;
 mod trust;
@@ -59,6 +60,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use rustix::process::{Pid, WaitId, WaitIdOptions, waitid};
 use sofya_panes::{List, Pane};
 
 const SOFYA: &str = env!("CARGO_BIN_EXE_sofya");
@@ -337,6 +339,17 @@ impl App {
         window["tabs"][usize::try_from(window["front"].as_u64()?).unwrap()]["pane"].as_u64()
     }
 
+    /// What the server of this pane said went wrong.
+    fn log(&self, pane: u32) -> String {
+        fs::read_to_string(self.list.place(pane).log).unwrap_or_default()
+    }
+
+    fn runs(&self) -> bool {
+        let process = Pid::from_raw(self.process.id().try_into().unwrap()).unwrap();
+        let how = WaitIdOptions::EXITED | WaitIdOptions::NOHANG | WaitIdOptions::NOWAIT;
+        waitid(WaitId::Pid(process), how).is_ok_and(|ended| ended.is_none())
+    }
+
     /// Waits until these are the tabs, and somebody is in this pane, which is awake. When the shell of another pane
     /// ends, the list knows that before the app does, and until then what is typed goes to the one that ended.
     fn until(&self, what: &str, tabs: &[&str], pane: u32) {
@@ -348,7 +361,10 @@ impl App {
             if self.tabs() == tabs && is_here && is_awake {
                 return;
             }
-            let seen = || format!("{:?}, in {last:?} and {:?}, awake: {is_awake}", self.tabs(), self.shown());
+            let seen = || {
+                let [tabs, shown, log] = [format!("{:?}", self.tabs()), format!("{:?}", self.shown()), self.log(pane)];
+                format!("{tabs}, in {last:?} and {shown}, awake: {is_awake}, app runs: {}, log: {log:?}", self.runs())
+            };
             assert!(Instant::now() < end, "{what}: {}", seen());
             thread::sleep(Duration::from_millis(20));
         }

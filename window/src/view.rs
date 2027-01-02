@@ -441,6 +441,12 @@ impl View {
         }
     }
 
+    /// Whether it was to show here, and its server never said that it has a shell.
+    pub fn never_began(&self) -> bool {
+        let is_waiting = self.grid.is_some() && (self.owed.is_some() || self.awaited.is_some());
+        is_waiting && self.status.as_ref().is_none_or(|status| status.shell.is_none())
+    }
+
     /// Its server left, and nobody here asked for that. Another may start in a moment, as after `sofya respawn-window`.
     pub fn end_for_now(&mut self, trouble: Option<String>) {
         let shell = self.status.as_ref().and_then(|status| status.shell);
@@ -1047,6 +1053,48 @@ mod tests {
         assert!(view.notice().unwrap().starts_with("can't be shown yet"));
         view.end(None);
         assert!(view.shortage().is_none() && view.notice().unwrap().starts_with("asleep"));
+    }
+
+    #[test]
+    fn a_shell_never_began_if_its_server_left_before_it_said_so() {
+        let (mut view, _server, _told) = open();
+        assert!(!view.never_began(), "nobody asked to see it");
+        view.attach(GRID);
+        assert!(view.never_began());
+        view.note(Status::default());
+        assert!(view.never_began(), "its server only waited");
+        view.note(Status { shell: Some(1), ..Status::default() });
+        assert!(!view.never_began(), "it's over, or sleeps");
+        let (mut view, _server, _told) = open();
+        view.attach(GRID);
+        view.renew();
+        assert!(!view.never_began(), "it showed something");
+    }
+
+    /// The server would leave meanwhile if nobody was connected.
+    #[test]
+    fn whoever_starts_a_server_stays_until_its_window_comes() {
+        let (list, listener) = hang("start");
+        list.keep_start(1, list.here().knock(1).unwrap().unwrap());
+        #[expect(clippy::disallowed_methods, reason = "it never waits, and nobody holds what it returns")]
+        let (mut start, _) = listener.accept().unwrap();
+        start.set_nonblocking(true).unwrap();
+        let mut view = View::new(Pane { number: 1, ..Pane::default() });
+        view.find(&list, |_, _| ()).unwrap();
+        start.set_nonblocking(false).unwrap();
+        let mut inbox = Inbox::default();
+        assert!(inbox.fill(&mut start).unwrap(), "its window has that very connection");
+        #[expect(clippy::disallowed_methods, reason = "it never waits, and nobody holds what it returns")]
+        let others = listener.accept();
+        assert!(others.is_err());
+
+        list.keep_start(1, list.here().knock(1).unwrap().unwrap());
+        #[expect(clippy::disallowed_methods, reason = "it never waits, and nobody holds what it returns")]
+        let (mut start, _) = listener.accept().unwrap();
+        list.let_go_of_starts();
+        start.set_nonblocking(false).unwrap();
+        assert!(!Inbox::default().fill(&mut start).unwrap(), "no window came");
+        fs::remove_dir_all(list.here().state()).unwrap();
     }
 
     #[test]
