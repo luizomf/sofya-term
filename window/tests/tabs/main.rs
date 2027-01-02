@@ -344,10 +344,12 @@ impl App {
         loop {
             let last = self.list.read().unwrap().into_iter().max_by_key(|pane| pane.visited).map(|pane| pane.number);
             let is_here = last == Some(pane) && self.shown() == Some(pane.into());
-            if self.tabs() == tabs && is_here && self.list.process(pane).unwrap().is_some() {
+            let is_awake = self.list.process(pane).unwrap().is_some();
+            if self.tabs() == tabs && is_here && is_awake {
                 return;
             }
-            assert!(Instant::now() < end, "{what}: {:?}, in {last:?} and {:?}", self.tabs(), self.shown());
+            let seen = || format!("{:?}, in {last:?} and {:?}, awake: {is_awake}", self.tabs(), self.shown());
+            assert!(Instant::now() < end, "{what}: {}", seen());
             thread::sleep(Duration::from_millis(20));
         }
     }
