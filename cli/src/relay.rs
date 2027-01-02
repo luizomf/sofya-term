@@ -24,7 +24,7 @@ use std::{
     path::PathBuf,
     sync::mpsc::{self, Receiver, RecvTimeoutError, Sender},
     thread::{self, JoinHandle},
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
@@ -85,11 +85,24 @@ pub struct News {
     /// The answers to orders. What they changed is in this line, or in one before.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub answers: Vec<Answer>,
+    /// What the clock of this machine said when the line was written, in milliseconds since 1970, if a window in it
+    /// says `since` when. Whoever reads it has another clock, and knows by this for how long a window had been so.
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "known")]
+    pub clock: Option<u64>,
 }
 
 impl News {
     const fn is_empty(&self) -> bool {
         self.windows.is_empty() && self.gone.is_empty() && self.answers.is_empty() && self.splits.is_none()
+    }
+
+    /// With what the clock says now, if any of its windows says since when it's so.
+    fn timed(mut self) -> Self {
+        if self.windows.iter().any(|window| window.since.is_some()) {
+            let clock = SystemTime::now().duration_since(UNIX_EPOCH).ok();
+            self.clock = clock.and_then(|clock| clock.as_millis().try_into().ok());
+        }
+        self
     }
 }
 
@@ -108,6 +121,11 @@ pub struct Window {
     /// None if its server doesn't tell.
     #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "known")]
     pub doing: Option<Doing>,
+    /// Since when it's as `details` say, as in `Doing`. That one comes from the server before the details that it's
+    /// about, and a line may be written between the two, with the time of what the next line has. None if its server
+    /// doesn't tell.
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "known")]
+    pub since: Option<u64>,
     /// Who began what goes on there, and whether a window showed it since. None if its server doesn't tell.
     #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "known")]
     pub past: Option<Past>,
@@ -321,6 +339,7 @@ struct Heard {
     details: Option<Details>,
     reports: Option<bool>,
     doing: Option<Doing>,
+    since: Option<u64>,
     past: Option<Past>,
     asked: Vec<Question>,
     word: Option<Word>,
@@ -328,8 +347,15 @@ struct Heard {
 
 impl Heard {
     fn of(self, pane: &Pane, awake: bool, status: Option<WindowStatus>) -> Window {
-        let Self { details, reports, doing, past, asked, word } = self;
-        Window { number: pane.number, pane: pane.clone(), awake, status, details, reports, doing, past, asked, word }
+        let Self { details, reports, doing, since, past, asked, word } = self;
+        let (number, pane) = (pane.number, pane.clone());
+        Window { number, pane, awake, status, details, reports, doing, since, past, asked, word }
+    }
+
+    /// The details that its server says now. What it said last of the time was for these.
+    fn take(&mut self, details: Details, reports: Option<bool>) {
+        self.since = self.doing.as_ref().map(|doing| doing.since);
+        (self.details, self.reports) = (Some(details), reports);
     }
 }
 
@@ -426,7 +452,7 @@ fn report(list: &List, machine: &str, tell: &Sender<Event>, told: &Receiver<Even
             let now = listed.panes.iter().map(|pane| (pane.number, window(pane))).collect();
             let home = if said.is_none() { env::home_dir() } else { None };
             let (answers, splits) = (mem::take(&mut answers), listed.changed.take());
-            let news = News { splits, home, answers, ..compare(machine, said.as_ref(), &now) };
+            let news = News { splits, home, answers, ..compare(machine, said.as_ref(), &now) }.timed();
             if said.is_none() || !news.is_empty() {
                 say(&news, said.is_none())?;
                 soon = Instant::now() + PACE;
@@ -453,10 +479,7 @@ fn report(list: &List, machine: &str, tell: &Sender<Event>, told: &Receiver<Even
                     let goes_to = goes_to(&status);
                     awake.insert(number, Some(WindowStatus { goes_to, ..(*status).into() }));
                 }
-                Event::Details(number, news, reports) => {
-                    let heard = heard.entry(number).or_default();
-                    (heard.details, heard.reports) = (Some(*news), reports);
-                }
+                Event::Details(number, news, reports) => heard.entry(number).or_default().take(*news, reports),
                 Event::Doing(number, news) => heard.entry(number).or_default().doing = Some(news),
                 Event::Asked(number, news) => heard.entry(number).or_default().asked = news,
                 Event::Past(number, news) => heard.entry(number).or_default().past = Some(news),
@@ -497,6 +520,7 @@ fn compare(machine: &str, before: Option<&BTreeMap<u32, Window>>, now: &BTreeMap
         splits: None,
         home: None,
         answers: vec![],
+        clock: None,
     }
 }
 
@@ -627,6 +651,7 @@ mod tests {
             details: None,
             reports: None,
             doing: None,
+            since: None,
             past: None,
             asked: vec![],
             word: None,
@@ -673,6 +698,12 @@ mod tests {
         let told = told.replace(r#","word""#, r#","asked":[{"pane":18,"told":5}],"word""#);
         assert_eq!(serde_json::to_string(&news).unwrap(), told);
         assert_eq!(serde_json::from_str::<News>(&told).unwrap(), news);
+        (news.windows[0].since, news.clock) = (Some(40), Some(90));
+        let timed =
+            told.replace(r#","past""#, r#","since":40,"past""#).replace(r#""gone":[3]"#, r#""gone":[3],"clock":90"#);
+        assert_eq!(serde_json::to_string(&news).unwrap(), timed);
+        assert_eq!(serde_json::from_str::<News>(&timed).unwrap(), news);
+        (news.windows[0].since, news.clock) = (None, None);
         news.windows[0].asked = vec![];
         (news.windows[0].past, news.windows[0].details) = (None, None);
         let newer = line.replace("Blocked", "Asleep");
@@ -680,6 +711,30 @@ mod tests {
         news.windows[0].reports = None;
         let newer = newer.replace(r#""reports":false"#, r#""reports":{"since":1}"#);
         assert_eq!(serde_json::from_str::<News>(&newer).unwrap(), news, "and from one that says more of who reports");
+    }
+
+    /// A server says since when and then how it is, and a line may be written between the two. Whoever reads it takes
+    /// the same state since another time for another one, so the time of a state is the one that came before it.
+    #[test]
+    fn the_time_of_a_state_is_the_one_that_its_server_said_before_it() {
+        let done = || Details { at_prompt: Some(false), activity: Activity::Stopped(Stop::Done(String::new())) };
+        let mut heard = Heard::default();
+        let window = |heard: &Heard| heard.clone().of(&Pane::default(), true, None);
+        heard.doing = Some(Doing { words: String::new(), since: 40 });
+        heard.take(done(), Some(true));
+        assert_eq!(window(&heard).since, Some(40));
+        heard.doing = Some(Doing { words: "Tests".into(), since: 90 });
+        let between = window(&heard);
+        assert_eq!((between.since, between.details), (Some(40), Some(done())), "the new time is of what comes next");
+        heard.take(Details { at_prompt: Some(false), activity: Activity::Working }, Some(true));
+        assert_eq!(window(&heard).since, Some(90));
+        let mut old = Heard::default();
+        old.take(done(), None);
+        assert_eq!(window(&old).since, None, "from a server that doesn't say");
+        // A line says what its clock shows only for a time that is in it.
+        let line = |window| News { windows: vec![window], ..compare("a1", None, &BTreeMap::new()) }.timed();
+        assert_eq!(line(window(&old)).clock, None);
+        assert!(line(window(&heard)).clock.is_some_and(|clock| clock > 90));
     }
 
     #[test]

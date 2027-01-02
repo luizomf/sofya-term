@@ -17,12 +17,14 @@ use crate::{
 impl TerminalWindow {
     /// Notes what was typed for a program, in its order. The answer to an Enter is for whoever pressed it, whoever
     /// stops a program knows that it stopped, and any key may answer what it asks: see `../calls.rs`.
+    /// Before the key goes to its server: whatever comes of it there comes after this moment.
     pub(super) fn note_hand(&mut self, request: &Request) {
         let pane = self.view().pane.number;
         note_hand(&mut self.typed, pane, request);
     }
 
-    pub fn take_typed_for_programs(&mut self) -> Vec<(u32, Hand)> {
+    /// What was typed for the programs, and when.
+    pub fn take_typed_for_programs(&mut self) -> Vec<(u32, Hand, Instant)> {
         mem::take(&mut self.typed)
     }
 
@@ -58,11 +60,11 @@ impl TerminalWindow {
 }
 
 /// Adds what this request is for the program of that pane, if it was typed.
-pub(super) fn note_hand(typed: &mut Vec<(u32, Hand)>, pane: u32, request: &Request) {
+pub(super) fn note_hand(typed: &mut Vec<(u32, Hand, Instant)>, pane: u32, request: &Request) {
     let Some(hand) = keys::hand(request) else { return };
     // A line of letters is one thing.
-    if hand != Hand::Other || typed.last() != Some(&(pane, hand)) {
-        typed.push((pane, hand));
+    if hand != Hand::Other || typed.last().is_none_or(|last| (last.0, last.1) != (pane, hand)) {
+        typed.push((pane, hand, Instant::now()));
     }
 }
 
@@ -89,5 +91,34 @@ pub fn is_act(event: &WindowEvent) -> bool {
         WindowEvent::Ime(Ime::Commit(_)) => true,
         WindowEvent::MouseInput { state, .. } => state.is_pressed(),
         _ => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use sofya_wire::{Action, Key};
+
+    use super::*;
+
+    /// The rules ask whether an agent stopped before an Enter or after it. An agent may answer before the app gets to
+    /// note the key, so the key has its own time.
+    #[test]
+    fn a_key_is_noted_with_its_time_and_a_line_of_letters_once() {
+        let enter = Key {
+            code: "Enter".into(),
+            action: Action::Press,
+            shift: false,
+            ctrl: false,
+            alt: false,
+            plain: None,
+            text: None,
+        };
+        let (mut typed, before) = (vec![], Instant::now());
+        for request in [Request::Text("g".into()), Request::Text("o".into()), Request::Key(enter)] {
+            note_hand(&mut typed, 7, &request);
+        }
+        let hands: Vec<_> = typed.iter().map(|(pane, hand, _)| (*pane, *hand)).collect();
+        assert_eq!(hands, [(7, Hand::Other), (7, Hand::Enter)]);
+        assert!(typed.iter().all(|(.., at)| (before..=Instant::now()).contains(at)));
     }
 }

@@ -185,7 +185,7 @@ pub struct TerminalWindow {
     /// The same, without a mouse that only moves.
     acted: Instant,
     /// What their user typed for the programs of which panes, until the app takes it.
-    typed: Vec<(u32, Hand)>,
+    typed: Vec<(u32, Hand, Instant)>,
     /// The panes that were in front of their user and no longer are, until the app takes them.
     left: Vec<Vec<u32>>,
     /// What programs want their user to know, until the app takes it.

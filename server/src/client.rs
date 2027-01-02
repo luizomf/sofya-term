@@ -62,8 +62,9 @@ pub struct Client {
     /// A request that came before there was a shell to do it.
     early: Option<Request>,
     pub follows: bool,
-    /// The last details that it was told, and whether a program there reports, if it's told that.
-    details: Option<(Details, bool)>,
+    /// The last details that it was told, whether a program there reports, and since when it was so, each if it's
+    /// told that.
+    details: Option<(Details, bool, Option<u64>)>,
     doing: Option<Doing>,
     past: Option<Past>,
     touched: Option<bool>,
@@ -315,12 +316,16 @@ impl Client {
 
     /// Tells a follower the details, and whether a program there `reports`, if that changed. It also gets when
     /// something was last `printed`.
-    pub fn inform_of_details(&mut self, details: &Details, reports: bool, printed: u64) {
+    ///
+    /// The same details `since` another time are a change too: a program that was done, worked and is done again,
+    /// all between two of these. The time goes before, by `inform_of_doing`, and a follower takes it for the time of
+    /// the details that come next.
+    pub fn inform_of_details(&mut self, details: &Details, reports: bool, printed: u64, since: u64) {
         if !self.follows || !self.speaks(COMMANDS) || !self.outbox.is_empty() {
             return;
         }
         let hears = self.speaks(REPORTED);
-        let news = (details.clone(), reports && hears);
+        let news = (details.clone(), reports && hears, self.speaks(DOING).then_some(since));
         if self.details.as_ref() != Some(&news) {
             self.details = Some(news);
             let details = Box::new(details.clone());
@@ -379,6 +384,8 @@ pub fn write_some(stream: &mut impl Write, bytes: &mut Vec<u8>) -> io::Result<()
 mod tests {
     use std::io::Read;
 
+    use sofya_wire::{Activity, Stop};
+
     use super::*;
 
     #[test]
@@ -388,6 +395,31 @@ mod tests {
         client.attached = Some(Instant::now());
         client.tell(&Reply::Clipboard("x".repeat(200_000))).unwrap(); // the size of a large frame with many colors
         assert!(client.ready(), "for the next one, with the window yet to read it");
+    }
+
+    /// A turn that began and ended between two tellings leaves the same stop, since another time. Whoever follows
+    /// takes the time that comes before the details for theirs, so both are said.
+    #[test]
+    fn a_stop_that_is_the_same_since_another_time_is_told_again() {
+        let (stream, mut window) = UnixStream::pair().unwrap();
+        window.set_nonblocking(true).unwrap();
+        let mut client = Client::new(stream).unwrap();
+        (client.version, client.follows) = (Some(*VERSIONS.end()), true);
+        let details = Details { at_prompt: Some(false), activity: Activity::Stopped(Stop::Done(String::new())) };
+        let mut told = |client: &mut Client, since| {
+            client.inform_of_doing(&Doing { words: String::new(), since });
+            client.inform_of_details(&details, true, 0, since);
+            let mut inbox = Inbox::default();
+            let _ = inbox.fill(&mut window); // nothing to read is an error, and no news
+            let mut heard = vec![];
+            while let Ok(Some(reply)) = inbox.take::<Reply>() {
+                heard.push(matches!(reply, Reply::Reported { .. }));
+            }
+            heard
+        };
+        assert_eq!(told(&mut client, 7), [false, true], "since when, and then how it is");
+        assert_eq!(told(&mut client, 7), [false; 0], "nothing changed");
+        assert_eq!(told(&mut client, 9), [false, true], "the time alone would be of whatever comes next");
     }
 
     /// The client asks the kernel for the program's arguments, such as the host of an `ssh`.

@@ -84,8 +84,8 @@ impl TerminalWindow {
             views.iter().find(|view| view.pane.number == *pane).map(|view| (view, requests))
         }) {
             for request in requests {
-                view.send(request);
                 note_hand(&mut self.typed, view.pane.number, request); // by hand, though it waited
+                view.send(request);
             }
         }
         self.show_notice();

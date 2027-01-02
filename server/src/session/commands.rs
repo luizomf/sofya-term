@@ -1003,7 +1003,7 @@ impl Session<'_> {
             client.inform_of_touched(self.outgoing.touched);
             client.inform_of_past(past);
             client.inform_of_doing(&doing);
-            client.inform_of_details(&details, reports, printed);
+            client.inform_of_details(&details, reports, printed, doing.since);
         }
     }
 
