@@ -96,6 +96,62 @@ fn an_agent_that_dies_at_work_did_not_leave_before_it_ended() {
     }
 }
 
+/// Some agents say how they are only in the title of their window, in either screen. Anything that prints can set a
+/// title, so the same titles say nothing when a program of another name sets them. And once the agent's own title says
+/// nothing, what it said before doesn't stand.
+#[test]
+fn a_title_is_a_report_only_of_the_agent_that_speaks_so() {
+    const TITLES: &str = r#"
+say() { printf '\033]0;%-80s\a' "$1"; echo "$2"; read -r _; }
+say '◇  Ready (work)' rests; printf '\033[?1049h'; say '✦  Working… (work)' works
+say '✋  Action Required (work)' asks; say '✦  Thinking of something (work)' thinks; say '◇  Ready (work)' ended
+printf '\033]0;\a'; echo blank; read -r _
+say '✦  Working… (work)' again; say 'Gemini CLI (work)' silent; sleep 60
+"#;
+    let home = Home::new("titled");
+    let program = |name: &str| {
+        let path = home.folder.join(name);
+        std::os::unix::fs::symlink("/bin/bash", &path).unwrap();
+        path.into_os_string().into_string().unwrap()
+    };
+    let pane = home.open(&[&program("gemini"), "-c", TITLES]);
+    let mut talk = follow(&home, pane, REPORTED);
+    let enter = |pane: u32, shown: &str| {
+        home.wait_to_see(pane, shown);
+        drop(home.talk(pane).write(Typing { awaited: false, anyway: true, ..line_of("") }));
+    };
+    talk.until_reported((true, &Activity::Stopped(Stop::Idle)));
+    enter(pane, "rests");
+    talk.until_reported((true, &Activity::Working));
+    enter(pane, "works");
+    talk.until_reported((true, &Activity::Stopped(Stop::Blocked { kind: String::new(), why: String::new() })));
+    enter(pane, "asks");
+    talk.until_reported((true, &Activity::Working));
+    thread::sleep(Duration::from_millis(400)); // long enough to be an answer
+    enter(pane, "thinks");
+    talk.until_reported((true, &Activity::Stopped(Stop::Done(String::new()))));
+    enter(pane, "ended");
+    home.wait_to_see(pane, "blank");
+    thread::sleep(Duration::from_millis(100));
+    let still_reports = loop {
+        if let Reply::Reported { reports, .. } = follow(&home, pane, REPORTED).hear() {
+            break reports;
+        }
+    };
+    assert!(still_reports, "an empty title is what it leaves as it starts itself again");
+    enter(pane, "blank");
+    talk.until_reported((true, &Activity::Working));
+    enter(pane, "again");
+    talk.until_reported((false, &Activity::Working));
+
+    let pane = home.open(&[&program("other"), "-c", TITLES]);
+    enter(pane, "rests");
+    enter(pane, "works");
+    home.wait_to_see(pane, "asks");
+    thread::sleep(Duration::from_millis(100));
+    follow(&home, pane, REPORTED).until_reported((false, &Activity::Working));
+}
+
 #[test]
 fn when_something_was_last_printed_can_be_asked() {
     let home = Home::new("last-print");

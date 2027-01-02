@@ -30,6 +30,7 @@ lint:
 [private]
 agents:
     @tools/agents.sh
+    @python3 tools/agents/try.py --docs
 
 [private]
 python:
@@ -124,6 +125,10 @@ test-linux:
 # The commands on another machine, by a real ssh to a container, with the link cut on the way
 test-far:
     tools/far.sh
+
+# Each agent at its current version in the real Sofya, in Docker, with a made-up model: where a sign is no longer true
+test-agents *arguments:
+    python3 tools/agents/try.py {{ arguments }}
 
 # Memory, CPU and speed, beside another terminal: just bench sofya ghostty
 bench *terminals="sofya":
