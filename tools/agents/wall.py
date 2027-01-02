@@ -81,7 +81,10 @@ def docker(*arguments: str, given: bytes | None = None) -> str:
 
 
 def own() -> list[IPv4Network]:
-    """The networks that this machine is in, as its address may be a public one. On a Mac, Docker has a machine too."""
+    """The networks that this machine is in, as its address may be a public one. On a Mac, Docker has a machine too.
+
+    What it can't know stays open: the public address of a router, and any that a VPN takes to machines of its own.
+    """
     said = docker("run", "--rm", "--network", "host", *LIMITS, BASE, "ip", "-4", "-o", "addr")
     if sys.platform == "darwin":
         said += subprocess.run(["/sbin/ifconfig"], capture_output=True, text=True, check=True).stdout
@@ -144,9 +147,16 @@ def neighbour(network: str) -> Generator[list[str]]:
 @contextmanager
 def public_looking() -> Generator[str]:
     """A network of this machine with addresses, of both kinds, that no list of private ones has."""
-    some = random.randrange(16)  # noqa: S311, so that two runs at once seldom meet
-    subnets = ["--subnet", f"203.0.113.{some * 16}/28", "--ipv6", "--subnet", f"2001:db8:0:{some:x}::/64"]
-    network = docker("network", "create", *subnets, f"{BASE}-wall-{some}").strip()
+    # Another run may have some of them, or have left one behind when it was killed.
+    for some in random.sample(range(16), 16):
+        subnets = ["--subnet", f"203.0.113.{some * 16}/28", "--ipv6", "--subnet", f"2001:db8:0:{some:x}::/64"]
+        try:
+            network = docker("network", "create", *subnets, f"{BASE}-wall-{some}").strip()
+            break
+        except TryError as error:
+            why = error
+    else:
+        raise why
     try:
         yield network
     finally:
