@@ -95,7 +95,7 @@ use std::{
 use app::Options;
 use door::{Ask, door};
 use sessions::SpawnRequest;
-use sofya_cli::Hop;
+use sofya_cli::{Hop, paint};
 use sofya_panes::{List, files};
 use sofya_wire::name_and_version;
 use window::FONT_SIZES;
@@ -106,6 +106,10 @@ fn main() -> ExitCode {
     let arguments = sofya_cli::without_help_first(env::args_os().skip(1).collect());
     if arguments == [report::GPU] {
         let _ = writeln!(io::stdout(), "gpu: {}", report::gpu());
+        return ExitCode::SUCCESS;
+    }
+    if arguments == ["app", "--help"] {
+        let _ = paint::print(io::stdout(), OURS);
         return ExitCode::SUCCESS;
     }
     if sofya_cli::asks_for_report(&arguments) {
@@ -132,21 +136,19 @@ fn main() -> ExitCode {
         }
         Some(sofya_cli::Outcome::Keys(words)) => match listing::keys(&words) {
             Ok(keys) => {
-                let _ = io::stdout().write_all(keys.as_bytes()); // whoever reads it may stop early
+                let _ = paint::print(io::stdout(), &keys); // whoever reads it may stop early
                 return ExitCode::SUCCESS;
             }
             Err(why) => {
-                eprintln!("sofya: {why}");
+                paint::complain(&why, None);
                 return ExitCode::FAILURE;
             }
         },
         Some(sofya_cli::Outcome::Status { pane, shows }) => return show_status(pane, shows),
         Some(sofya_cli::Outcome::Visit(hop)) => {
             if sofya_cli::typed_in().is_some_and(is_elsewhere) {
-                let host = hop.host();
-                eprintln!(
-                    "sofya: this window shows somewhere else, and not in the app here: go to {host} with ssh, and type sofya there"
-                );
+                let go = format!("go to {} with ssh, and type sofya there", hop.host());
+                paint::complain(&format!("this window shows somewhere else, and not in the app here: {go}"), None);
                 return ExitCode::FAILURE;
             }
             Some(Wanted::Machine(hop))
@@ -157,7 +159,7 @@ fn main() -> ExitCode {
     let is_opened = if cfg!(target_os = "macos") { app::stays() } else { arguments.is_empty() };
     let Err(error) = run(arguments, show) else { return ExitCode::SUCCESS };
     if is_read(io::stderr(), env::var_os("SSH_CONNECTION").is_some(), is_opened) {
-        eprintln!("sofya: {error}");
+        paint::complain(&error.to_string(), None);
     } else {
         report(&*error);
     }
@@ -174,7 +176,7 @@ fn show_status(pane: Option<u32>, shows: bool) -> ExitCode {
         Ok(None) => "the status line is of the app, and none runs here, or only one from before this command".into(),
         Err(error) => error.to_string(),
     };
-    eprintln!("sofya: {why}");
+    paint::complain(&why, None);
     ExitCode::FAILURE
 }
 
@@ -201,7 +203,7 @@ fn create(path: &Path) -> Outcome<File> {
 }
 
 fn report(error: &dyn std::error::Error) {
-    eprintln!("sofya: {error}");
+    paint::complain(&error.to_string(), None);
     system::show_error(&error.to_string());
 }
 
@@ -225,7 +227,10 @@ fn run(arguments: Vec<OsString>, show: Option<Wanted>) -> Outcome<()> {
         None => parse(arguments.into_iter())?,
     };
     if let Some(text) = &options.print {
-        return Ok(io::stdout().write_all(text.as_bytes())?);
+        // The version is one line, with nothing to paint.
+        let print =
+            if *text == help() { paint::print(io::stdout(), text) } else { io::stdout().write_all(text.as_bytes()) };
+        return Ok(print?);
     }
     if let Some(path) = &options.shot {
         settings::load();
@@ -266,13 +271,24 @@ fn is_for_a_tab(arguments: &[OsString]) -> bool {
     arguments.first().is_some_and(|first| first == "-e")
 }
 
+/// What only the app takes, behind a word as the examples are: few need it, and the help has to fit in a screen.
+const OURS: &str = include_str!("usage.txt");
+const ABOUT_OURS: &str = "  sofya help app        what the app itself takes, such as -e COMMAND";
+
+/// The help of the commands, with a line for the app's own after those that say where the rest is.
+fn help() -> String {
+    let mut parts = sofya_cli::USAGE.splitn(3, "\n\n");
+    let (title, first, rest) = (parts.next().unwrap_or_default(), parts.next().unwrap_or_default(), parts.next());
+    format!("{title}\n\n{first}\n{ABOUT_OURS}\n\n{}", rest.unwrap_or_default())
+}
+
 fn parse(mut arguments: impl Iterator<Item = OsString>) -> Result<Options, String> {
     let mut options = Options::default();
     while let Some(argument) = arguments.next() {
         let mut value = || arguments.next().ok_or_else(|| format!("{} needs a value", argument.display()));
         match argument.to_str() {
             Some("--help" | "-h" | "help") => {
-                options.print = Some(format!("{}\n{}", sofya_cli::USAGE, include_str!("usage.txt")));
+                options.print = Some(help());
             }
             Some("--version" | "-V" | "-v") => {
                 options.print = Some(name_and_version("sofya", option_env!("SOFYA_COMMIT")));
@@ -289,7 +305,7 @@ fn parse(mut arguments: impl Iterator<Item = OsString>) -> Result<Options, Strin
                 let program = options.command.first_mut().ok_or("-e needs a command")?;
                 *program = find(program, &env::var_os("PATH").unwrap_or_default()).into();
             }
-            _ => return Err(format!("unknown argument {}; sofya --help lists them all", argument.display())),
+            _ => return Err(format!("unknown argument {}; sofya help app lists them all", argument.display())),
         }
     }
     Ok(options)
@@ -329,8 +345,11 @@ mod tests {
     fn help_and_version_are_answered_unless_the_command_gets_them() {
         let printed = |line: &str| parsed(line).unwrap().print;
         let help = printed("--help").unwrap();
-        assert!(help.contains("  -e COMMAND ARGS...    ") && help.contains("  new-window            "));
-        for line in include_str!("usage.txt").lines().skip(1) {
+        let ours = "  sofya help window     what a -t takes, such as %17 or notes:2\n  sofya help app        ";
+        assert!(help.contains(ours) && help.contains("\n\nSessions and windows\n  list-sessions         "), "{help}");
+        assert!(help.lines().count() == sofya_cli::USAGE.lines().count() + 1 && help.lines().count() <= 34);
+        assert!(OURS.starts_with("Of the app\n  -e COMMAND ARGS...    "));
+        for line in OURS.lines().skip(1).chain([ABOUT_OURS]) {
             let (name, does) = line.split_at(24); // the column where the descriptions begin
             assert!(line.len() <= 80 && name.ends_with("  ") && !does.starts_with(' '), "{line}");
         }

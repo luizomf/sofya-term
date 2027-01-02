@@ -1,0 +1,54 @@
+To use another window, from a script or an agent, and know how it went:
+
+  $ sofya new-window -dP -F '#{pane_id}'
+  %17
+  $ sofya type -t %17 --enter 'just test'
+  ended 0
+  $ sofya capture-pane -t %17 --output
+  12 tests passed
+
+To have several work at once, and hear of whichever ends or asks first:
+
+  $ sofya type -t %17 --enter --no-wait 'just test'
+  $ sofya type -t %18 --enter --no-wait 'claude "Fix the first typo"'
+  $ sofya wait-window -t %17 -t %18
+  %18 blocked permission approve Edit: README.md
+  $ sofya send-keys -t %18 Enter
+  $ sofya list-windows -a
+  notes:2 %17 awake just ~/notes: working
+  notes:3 %18 awake claude ~/notes: working
+
+Work in another window
+  type                  type a text in a window; --enter waits until it's done
+  send-keys             press keys in a window, such as Enter, C-c or Up
+  wait-window           wait until a window is done, or the first of several
+  capture-pane          print a window's screen, or its last command's output
+  display-message       print one thing about a window, such as how it is
+
+sofya COMMAND --help has the options of each, and how a wait ends. The commands
+that open, list and end windows are in sofya help commands.
+
+WINDOW, for -t
+  %17                   its id: it never changes, nor goes to another window
+  SESSION               the window where that session is now
+  SESSION:2             the second in its row
+  SESSION:NAME          the one with this name
+  2, :NAME              the same, in the session where you type this
+  SESSION:2.1           the first split of a window that has several. Whatever
+                        is done to one split wants this, or its %17
+
+Without -t it's the window where you type this, but type, send-keys and
+wait-window want a -t. Only wait-window takes several; what types in a window or
+ends one refuses a second -t. Names are exact. A .0 after a window with one
+shell, as tmux has for a pane, changes nothing.
+
+Exit codes
+  0                     it went well
+  1                     it failed, here or in what a wait was for
+  2                     wrong usage
+  3                     somebody was typing there, or in a menu
+  124                   the time is up, or nothing there read what you typed
+  255                   with --host, the ssh failed
+
+A shell older than fish 4 or bash 5.1, as the bash of macOS, may not say when a
+command is done: sofya type --help has what to do. zsh always does.

@@ -1,0 +1,54 @@
+Every command of sofya, by what it's for. sofya COMMAND --help says what each
+takes, and sofya help window what goes after a -t.
+
+The names are those of tmux, and its short ones work too: ls is list-sessions,
+and lsw is list-windows. The beginning of a name is enough when no other has
+it: sofya a -t notes. A command that ends a shell wants its whole name or a -t.
+
+Work in another window
+  type                  type a text in a window; --enter waits until it's done
+  send-keys             press keys in a window, such as Enter, C-c or Up
+  wait-window           wait until a window is done, or the first of several
+  capture-pane          print a window's screen, or its last command's output
+  display-message       print one thing about a window, such as how it is
+
+Windows
+  list-windows          list a session's windows and how each is; -a for all
+  new-window            open a window, in this session or another
+  attach-session        show you a window, or the last session you were in
+  rename-window         name a window; an empty name goes back to what runs
+  swap-window           have two windows of a session change places
+  sleep-window          end a window's shell, and keep its name and folder
+  respawn-window        give a window a new shell
+  kill-window           end a window's shell, and take it off the list
+
+Splits, the parts of a window that has several: tmux calls them panes
+  split-window          open a split beside this shell, or with -d without going
+  join-pane             take a split to a place beside another
+  break-pane            make a split a window of its own
+  resize-pane           give a split more of the room, or less
+  select-pane           go to another split of the window
+  list-panes            list the splits of a window, or with -a of all
+
+Sessions
+  list-sessions         list the sessions, and how many windows are awake
+  new-session           begin a session, with a window
+  rename-session        give a session another name
+  has-session           tell by the exit code whether a session is there
+  kill-session          end all the windows of a session
+
+Other machines
+  --host HOST COMMAND   any of these there, by your ssh, if it has sofya too
+  --host HOST           a tab that shows that machine
+  --host HOST install   put Sofya on a Linux there, or bring a newer one
+
+And also
+  set-option            show the status line or hide it: sofya set status off
+  list-keys             print the keys of the app, or only those for a word
+  move-pane             the same as join-pane
+  kill-pane             the same as kill-window
+  respawn-pane          the same as respawn-window
+  switch-client         the same as attach-session
+  relay                 for a program that shows windows of another machine
+  --version             which version this is
+  -v --verbose          all that a bug report needs, safe to paste in public

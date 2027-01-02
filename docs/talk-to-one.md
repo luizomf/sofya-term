@@ -9,7 +9,7 @@ see, talk to, and keep for the next job.
 Take a small project, with all your work committed. In Sofya, go to its folder and start `claude`, as always. Then paste this:
 
 ```
-You're in Sofya, a terminal where you can open other windows and give work to other agents. Read `sofya --help` first. Then open two windows in this folder, start an agent like you in each, and give each one a job:
+You're in Sofya, a terminal where you can open other windows and give work to other agents. Read `sofya help agents` first. Then open two windows in this folder, start an agent like you in each, and give each one a job:
 
 1. Find where the README and the code disagree.
 2. Find what the tests don't cover.

@@ -9,7 +9,7 @@ use std::{
 use sofya_panes::{List, Pane, agents::AGENTS};
 use sofya_wire::{Reply, Request, TELL, Typing, Until};
 
-use crate::{Failure, drive::wake, is_from_afar, talk::Talk};
+use crate::{Failure, drive::wake, is_from_afar, paint, talk::Talk};
 
 /// After how long to say that it waits for somebody.
 const SOON: Duration = Duration::from_millis(500);
@@ -41,11 +41,8 @@ impl Order {
                 return Ok(talk);
             }
             let most = seconds(whole);
-            eprintln!(
-                "sofya: somebody has begun a line in %{}, or opened a menu: waiting up to {most} for them. Control C gives up, with \
-                 nothing typed",
-                pane.number
-            );
+            let waits = format!("waiting up to {most} for them. Control C gives up, with nothing typed");
+            paint::complain(&format!("somebody has begun a line in %{}, or opened a menu: {waits}", pane.number), None);
             self.typing.patience = Some(milliseconds(whole.saturating_sub(began.elapsed())));
         }
         self.ask(list, pane, end)?.ok_or_else(|| Failure::Held(self.held(pane.number, whole)))
@@ -68,7 +65,7 @@ impl Order {
         let mut reply = talk.hear(Some(end.min(slow)));
         if slow < end && matches!(reply, Err(Failure::Late)) {
             if tells() {
-                eprintln!("sofya: waiting for %{pane} to read all of it. Control C stops the wait");
+                paint::complain(&format!("waiting for %{pane} to read all of it. Control C stops the wait"), None);
             }
             reply = talk.hear(Some(end));
         }

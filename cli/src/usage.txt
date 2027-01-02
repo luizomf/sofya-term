@@ -1,104 +1,33 @@
 Sofya Term: a terminal whose shells keep running when its window closes.
 
   sofya                 go back to where you were, or begin
-  sofya COMMAND         do one of the things below
-  sofya COMMAND --help  the options of that command, as sofya help COMMAND does
-  sofya --version       which version this is
-  sofya -v --verbose    all that a bug report needs, safe to paste in public
+  sofya COMMAND --help  what a command takes, as sofya help COMMAND does
+  sofya help commands   every command: below are the ones used most
+  sofya help agents     how a script or an agent works in another window
+  sofya help window     what a -t takes, such as %17 or notes:2
 
-The names are those of tmux, and its short ones work too: ls is list-sessions,
-and lsw is list-windows.
+Sessions and windows
+  list-sessions         list the sessions, and how many windows are awake
+  list-windows          list a session's windows and how each is; -a for all
+  new-session           begin a session, with a window
+  new-window            open a window, in this session or another
+  attach-session        show you a window, or the last session you were in
+  sleep-window          end a window's shell, and keep its name and folder
+  kill-window           end a window's shell, and take it off the list
 
-To use another window, from a script or an agent, and know how it went:
-
-  $ sofya new-window -dP -F '#{pane_id}'
-  %17
-  $ sofya type -t %17 --enter 'just test'
-  ended 0
-  $ sofya capture-pane -t %17 --output
-  12 tests passed
-
-To have several work at once, and hear of whichever ends or asks first:
-
-  $ sofya type -t %17 --enter --no-wait 'just test'
-  $ sofya type -t %18 --enter --no-wait 'claude "Fix the first typo"'
-  $ sofya wait-window -t %17 -t %18
-  %18 blocked permission approve Edit: README.md
-  $ sofya send-keys -t %18 Enter
-  $ sofya list-windows -a
-  notes:2 %17 awake just ~/notes: working
-  notes:3 %18 awake claude ~/notes: working
+Splits, the parts of a window that has several: tmux calls them panes
+  split-window          open a split beside this shell, or with -d without going
+  resize-pane           give a split more of the room, or less
+  list-panes            list the splits of a window, or with -a of all
 
 Work in another window
   type                  type a text in a window; --enter waits until it's done
   send-keys             press keys in a window, such as Enter, C-c or Up
   wait-window           wait until a window is done, or the first of several
   capture-pane          print a window's screen, or its last command's output
-  display-message       print one thing about a window, such as how it is
 
-Windows
-  list-windows          list a session's windows and how each is; -a for all
-  new-window            open a window, in this session or another
-  attach-session        show you a window, or the last session you were in
-  rename-window         name a window; an empty name goes back to what runs
-  swap-window           have two windows of a session change places
-  sleep-window          end a window's shell, and keep its name and folder
-  respawn-window        give a window a new shell
-  kill-window           end a window's shell, and take it off the list
-
-Splits, the parts of a window that has several: tmux calls them panes
-  split-window          open a split beside this shell, or with -d without going
-  join-pane             take a split to a place beside another
-  break-pane            make a split a window of its own
-  resize-pane           give a split more of the room, or less
-  select-pane           go to another split of the window
-  list-panes            list the splits of a window, or with -a of all
-
-Sessions
-  list-sessions         list the sessions, and how many windows are awake
-  new-session           begin a session, with a window
-  rename-session        give a session another name
-  has-session           tell by the exit code whether a session is there
-  kill-session          end all the windows of a session
-
-Other machines
-  --host HOST COMMAND   any of these there, by your ssh, if it has sofya too
-  --host HOST           a tab that shows that machine
-  --host HOST install   put Sofya on a Linux there, or bring a newer one
-
-And also
+The app, and other machines
+  list-keys             print the keys of the app, or only those for a word
   set-option            show the status line or hide it: sofya set status off
-  list-keys             print the keys of the app in groups, or only those for a
-                        word: sofya list-keys split
-  move-pane             the same as join-pane
-  kill-pane             the same as kill-window
-  respawn-pane          the same as respawn-window
-  switch-client         the same as attach-session
-  relay                 for a program that shows windows of another machine
-
-WINDOW, for -t
-  %17                   its id: it never changes, nor goes to another window
-  SESSION               the window where that session is now
-  SESSION:2             the second in its row
-  SESSION:NAME          the one with this name
-  2, :NAME              the same, in the session where you type this
-  SESSION:2.1           the first split of a window that has several. Whatever
-                        is done to one split wants this, or its %17
-
-Without -t it's the window where you type this, but type, send-keys and
-wait-window want a -t. Only wait-window takes several; what types in a window or
-ends one refuses a second -t. Names are exact. A .0 after a window with one
-shell, as tmux has for a pane, changes nothing.
-
-Exit codes
-  0                     it went well
-  1                     it failed, here or in what a wait was for
-  2                     wrong usage
-  3                     somebody was typing there, or in a menu
-  124                   the time is up, or nothing there read what you typed
-  255                   with --host, the ssh failed
-
-The beginning of a name is enough when no other has it: sofya a -t notes. A
-command that ends a shell wants its whole name or a -t.
-A shell older than fish 4 or bash 5.1, as the bash of macOS, may not say when a
-command is done: sofya type --help has what to do. zsh always does.
+  --host HOST           a tab that shows that machine
+  --host HOST COMMAND   any of these there, by your ssh, if it has sofya too

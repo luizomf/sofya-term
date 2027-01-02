@@ -11,6 +11,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use sofya_cli::paint::{DONE, NEEDS, WORKS};
 use sofya_wire::Rgb;
 
 use crate::{
@@ -66,9 +67,10 @@ impl State {
 
     pub fn color(self) -> Rgb {
         match self {
-            Self::Needs => on_panel(3, STANDS_OUT),
-            Self::Answered => on_panel(2, STANDS_OUT),
-            Self::Works => on_panel(4, STANDS_OUT),
+            // Where the lists of the commands take theirs.
+            Self::Needs => on_panel(NEEDS.into(), STANDS_OUT),
+            Self::Answered => on_panel(DONE.into(), STANDS_OUT),
+            Self::Works => on_panel(WORKS.into(), STANDS_OUT),
             Self::OtherAsks => dimmer(Self::Needs),
             Self::OtherAnswered => dimmer(Self::Answered),
             Self::OtherWorks => dimmer(Self::Works),

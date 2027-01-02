@@ -101,7 +101,7 @@ fn ask_within(door: &Path, ask: &Ask, [short, long]: [Duration; 2]) -> Option<Re
     };
     say(&mut stream, ask).ok()?;
     if !stirs(&stream, short) {
-        eprintln!("sofya: the app that runs is busy. Is there a question in one of its windows?");
+        sofya_cli::paint::complain("the app that runs is busy. Is there a question in one of its windows?", None);
         if !stirs(&stream, long) {
             // The app won't do it later, since it sees that nobody waits.
             return Some(Err("the app that runs doesn't answer".into()));

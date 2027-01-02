@@ -18,6 +18,7 @@ mod keys;
 mod options;
 mod orders;
 mod owed;
+pub mod paint;
 mod relay;
 mod report;
 mod respawn;
@@ -38,13 +39,14 @@ use between::Pair;
 pub use between::{Question, asked};
 pub use bring::{TO_REMOVE, There, Why, bring, can_bring, can_go, longest_wait, look_at, renew};
 pub use come::receive;
-use drive::{activity, capture_pane, send_keys, type_in, wait_window};
+use drive::{activity, capture_pane, look, send_keys, type_in, wait_window};
 pub use far::{Hop, ssh};
 pub use files::{Landed, Parcel, Ready};
 use format::Format;
 use options::Given;
 use orders::begin;
 pub use orders::{Answer, Beginning, Order, Ordered, cover, cover_again, regrow, split};
+use paint::{Line, Look};
 use relay::relay;
 pub use relay::{BEAT, Greeting, News, Window, WindowStatus, hear, shapes};
 pub use report::{asks_for_report, report};
@@ -304,13 +306,13 @@ fn is_from_afar() -> bool {
 /// Whether `sofya` was given a command, or something that is about one: the beginning of a name, or `--host`.
 #[must_use]
 pub fn is_command(name: &OsStr) -> bool {
-    name.to_str().is_some_and(|name| !commands(name).is_empty())
+    name.to_str().is_some_and(|name| !commands(name).is_empty() || help::topic(name).is_some())
         || elsewhere(name).is_some()
         || is_far(name)
         || name == CANDLE
 }
 
-/// `help type` is `type --help`.
+/// `help type` is `type --help`, and so is `help agents`, which is no command.
 #[must_use]
 pub fn without_help_first(mut words: Vec<OsString>) -> Vec<OsString> {
     let asks = words.first().is_some_and(|first| first == "help");
@@ -347,7 +349,11 @@ pub fn run(words: &[OsString]) -> Outcome {
         let typed = || typed_from(&list);
         Ok(command(&list, arguments)?.map(|pane| (pane, io::stdin().is_terminal().then(typed).flatten())))
     };
-    let done = if is_far(name) {
+    let topic =
+        name.to_str().and_then(help::topic).filter(|_| arguments.first().is_some_and(|first| first == "--help"));
+    let done = if let Some(page) = topic {
+        paint::print(io::stdout(), page).map(|()| None).map_err(Failure::from)
+    } else if is_far(name) {
         match far::run(words) {
             Ok(Some(hop)) => return Outcome::Visit(hop),
             Ok(None) => Ok(None),
@@ -462,34 +468,34 @@ fn fail(failure: Failure, command: Option<&str>) -> Outcome {
     match failure {
         Failure::Help => {
             let page = command.map_or_else(|| USAGE.into(), help::about);
-            let told = io::stdout().write_all(page.as_bytes());
+            let told = paint::print(io::stdout(), &page);
             told.map_or_else(|error| fail(error.into(), command), |()| Outcome::Over(ExitCode::SUCCESS))
         }
         Failure::Usage(why) => {
             let name = command.map_or_default(|command| format!("{command} "));
-            eprintln!("sofya: {why}; sofya {name}--help says how");
+            paint::complain(&why, Some((&format!("sofya {name}--help"), "says how")));
             Outcome::Over(ExitCode::from(2))
         }
         Failure::Unknown(why) => {
-            eprintln!("sofya: {why}; sofya --help lists what there is");
+            paint::complain(&why, Some(("sofya help commands", "lists what there is")));
             Outcome::Over(ExitCode::from(2))
         }
         Failure::Other(why) => {
-            eprintln!("sofya: {why}");
+            paint::complain(&why, None);
             Outcome::Over(ExitCode::FAILURE)
         }
         Failure::Bad | Failure::Unheard => Outcome::Over(ExitCode::FAILURE),
         Failure::Silent => Outcome::Over(ExitCode::from(CUT)),
         Failure::Held(why) => {
-            eprintln!("sofya: {why}");
+            paint::complain(&why, None);
             Outcome::Over(ExitCode::from(HELD))
         }
         Failure::Unread(why) => {
-            eprintln!("sofya: {why}");
+            paint::complain(&why, None);
             Outcome::Over(ExitCode::from(LATE))
         }
         Failure::Late => {
-            eprintln!("sofya: the time is up");
+            paint::complain("the time is up", None);
             Outcome::Over(ExitCode::from(LATE))
         }
     }
@@ -533,7 +539,7 @@ fn call(pane: Option<u32>) -> Result<Outcome, Vec<u8>> {
     match List::open().map_err(Failure::from).and_then(|list| come::come(&list, pane)) {
         Ok(come::Called::Came) => return Ok(Outcome::Over(ExitCode::SUCCESS)),
         Ok(come::Called::Nobody(said)) => return Err(said),
-        Err(Failure::Other(why)) => eprintln!("sofya: {why}"),
+        Err(Failure::Other(why)) => paint::complain(&why, None),
         Err(_) => {} // Control C
     }
     Ok(Outcome::Over(ExitCode::FAILURE))
@@ -672,11 +678,18 @@ fn unsaid(windows: &Windows<'_>, why: &str) -> Failure {
     Failure::Usage(why.into())
 }
 
+/// Prints what a command found, as it is: what a script asked for with a format has no color, even on a terminal.
 fn say(lines: impl IntoIterator<Item = String>) -> Done {
     let mut out = io::stdout().lock();
     for line in lines {
         writeln!(out, "{}", readable(&line))?;
     }
+    Ok(None)
+}
+
+/// Prints the lines of a list, painted for whoever looks at them.
+fn list_all(lines: impl Iterator<Item = io::Result<Line>>) -> Done {
+    paint::say(lines.collect::<io::Result<Vec<_>>>()?)?;
     Ok(None)
 }
 
@@ -700,9 +713,10 @@ fn list_sessions(list: &List, arguments: &[OsString]) -> Done {
             }
         }
         let windows = if all == 1 { "window" } else { "windows" };
-        Ok(format!("{name}: {all} {windows}, {awake} awake{}", if is_shown { " (attached)" } else { "" }))
+        let counts = format!(": {all} {windows}, {awake} awake");
+        Ok(Line::plain(name).and(Look::Less, counts).and(Look::Plain, if is_shown { " (attached)" } else { "" }))
     };
-    say_all(windows.sessions().into_iter().map(line))
+    list_all(windows.sessions().into_iter().map(line))
 }
 
 /// The same as `say`, or the first error.
@@ -752,13 +766,17 @@ fn list_windows(list: &List, arguments: &[OsString]) -> Done {
         let (head, _) = head(list, window.first(), (&address, is_awake))?;
         let each = window.panes().map(|pane| {
             let says = answered(list.status(pane.number))?.is_some();
-            Ok(does(list, pane, says)?.map(|does| format!("%{} {does}", pane.number)))
+            Ok(does(list, pane, says)?
+                .map(|does| Line::default().and(Look::Less, format!("%{} ", pane.number)).then(does)))
         });
-        let each = each.filter_map(Result::transpose).collect::<io::Result<Vec<_>>>()?.join(", ");
-        let each = if each.is_empty() { each } else { format!(": {each}") };
-        Ok(format!("{head} [{} panes]{each}", window.panes().count()))
+        let each = each.filter_map(Result::transpose).collect::<io::Result<Vec<_>>>()?;
+        let mut line = head.and(Look::Plain, format!(" [{} panes]", window.panes().count()));
+        for (at, one) in each.into_iter().enumerate() {
+            line = line.and(Look::Plain, if at == 0 { ": " } else { ", " }).then(one);
+        }
+        Ok(line)
     });
-    say_all(lines)
+    list_all(lines)
 }
 
 fn list_panes(list: &List, arguments: &[OsString]) -> Done {
@@ -772,7 +790,7 @@ fn list_panes(list: &List, arguments: &[OsString]) -> Done {
     let wanted = |pane: &&Pane| {
         target.is_none_or(|one| if given.has('s') { pane.session == one.session() } else { one.has(pane.number) })
     };
-    say_all(windows.panes().filter(wanted).map(|pane| {
+    list_all(windows.panes().filter(wanted).map(|pane| {
         let address = windows.address_of(pane).unwrap_or_default();
         line(list, &windows, pane, (&address, list.process(pane.number)?.is_some()), format.as_ref())
     }))
@@ -785,20 +803,24 @@ fn line(
     pane: &Pane,
     place: (&str, bool),
     format: Option<&Format<'_>>,
-) -> io::Result<String> {
+) -> io::Result<Line> {
     if let Some(format) = format {
-        return format.say(list, windows, pane);
+        return format.say(list, windows, pane).map(Line::plain);
     }
     let (head, says) = head(list, pane, place)?;
     // Last, since it may have any words, and a script may count on where the others are.
-    Ok(does(list, pane, says)?.map_or_else(|| head.clone(), |does| format!("{head}: {does}")))
+    Ok(match does(list, pane, says)? {
+        Some(does) => head.and(Look::Plain, ": ").then(does),
+        None => head,
+    })
 }
 
 /// The line without how it is, and whether its server answers. For a window that can't be read, its number and its file.
-fn head(list: &List, pane: &Pane, (address, is_awake): (&str, bool)) -> io::Result<(String, bool)> {
+fn head(list: &List, pane: &Pane, (address, is_awake): (&str, bool)) -> io::Result<(Line, bool)> {
     if let Some(damage) = &pane.damage {
         let how = if matches!(damage, Damage::Broken(_)) { "damaged" } else { "unread" };
-        return Ok((format!("- %{} {how} - {} ({damage})", pane.number, short(&list.place(pane.number).file)), false));
+        let said = format!("- %{} {how} - {} ({damage})", pane.number, short(&list.place(pane.number).file));
+        return Ok((Line::plain(said), false));
     }
     let status = answered(list.status(pane.number))?;
     let program = status.as_ref().and_then(|status| status.programs.first()).map_or("-", String::as_str);
@@ -806,13 +828,24 @@ fn head(list: &List, pane: &Pane, (address, is_awake): (&str, bool)) -> io::Resu
     let folder = folder.or_else(|| pane.folder.clone()).map_or_else(|| "-".into(), |folder| short(&folder));
     let awake = if is_awake { "awake" } else { "asleep" };
     let name = if pane.name.is_empty() { String::new() } else { format!(" ({})", pane.name) };
-    Ok((format!("{address} %{} {awake} {program} {folder}{name}", pane.number), status.is_some()))
+    // What a person looks for is where it is and what runs there.
+    let line = Line::plain(format!("{address} "))
+        .and(Look::Less, format!("%{} {awake}", pane.number))
+        .and(Look::Plain, format!(" {program} "))
+        .and(Look::Less, folder)
+        .and(Look::Plain, name);
+    Ok((line, status.is_some()))
 }
 
 /// How a shell is, in the words of `wait-window`, unless nobody knows. `says` is whether its server answers.
-fn does(list: &List, pane: &Pane, says: bool) -> io::Result<Option<String>> {
+fn does(list: &List, pane: &Pane, says: bool) -> io::Result<Option<Line>> {
     let details = if says { answered(list.details(pane.number))? } else { None };
-    Ok(details.map(|details| activity(&details.activity)).filter(|does| !does.is_empty()))
+    let said = details.map(|details| (look(&details.activity), activity(&details.activity)));
+    // The color is for the word that says how it is. What a program added may be long, and is read as it is.
+    Ok(said.filter(|(_, does)| !does.is_empty()).map(|(look, does)| {
+        let (first, rest) = does.split_at(does.find(' ').unwrap_or(does.len()));
+        Line::default().and(look, first).and(Look::Plain, rest)
+    }))
 }
 
 fn short(folder: &Path) -> String {
