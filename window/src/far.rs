@@ -402,6 +402,15 @@ impl Far {
         }
     }
 
+    /// Lists the panes of these machines too, as each said last, until `list_only` or `keep`. What was written down
+    /// may have a tab of a machine that no tab shows now, and whoever reads it has to find that pane. Nothing is
+    /// expected of them, so they go with the next `keep` unless a tab shows them by then.
+    pub fn list_too(&self, slots: &HashSet<u32>) {
+        for machine in self.machines().iter_mut() {
+            machine.is_used |= slots.contains(&machine.slot);
+        }
+    }
+
     /// Follows these machines and no others. One that hasn't answered an order to close is followed until it does, or
     /// for as long as `follower.rs` tries. What is known of the others stays, for a tab that comes back.
     pub fn keep(&self, slots: &HashSet<u32>) {
@@ -1486,6 +1495,27 @@ mod tests {
         }
         assert_eq!(machine.words.len(), MOST_WORDS);
         assert!(machine.words.iter().all(|(_, text)| text.len() <= LONGEST_WORD && text.starts_with('é')));
+    }
+
+    /// As after the last tab of a machine closed: what it said stays, for what was written down of its tabs.
+    #[test]
+    fn a_machine_that_no_tab_shows_is_listed_again_for_whoever_reads_what_was_saved_and_no_longer() {
+        let folder = Folder::new();
+        let far = with_machine(&folder, &news(&[window(1, 0, "/")], &[]));
+        far.machines().push(Machine { slot: 4, id: "d".into(), ..Machine::default() });
+        far.with(4, |machine| machine.hear(&news(&[window(1, 0, "/")], &[]), true));
+        let listed = || far.panes().iter().map(|pane| pane.number).collect::<Vec<_>>();
+        far.keep(&HashSet::new());
+        assert_eq!(listed(), [0; 0], "no tab shows it");
+        far.list_too(&HashSet::from([3]));
+        assert_eq!(listed(), [Far::pane(3, 1)], "and no other machine comes with it");
+        assert!(far.is_there(Far::pane(3, 1)));
+        far.list_only(&HashSet::new());
+        assert_eq!(listed(), [0; 0], "until the list is for the tabs again");
+        far.list_too(&HashSet::from([3]));
+        far.keep(&HashSet::new());
+        assert_eq!(listed(), [0; 0], "nothing was expected of it, so it isn't followed for that");
+        far.with(3, |machine| assert!(!machine.is_followed()));
     }
 
     /// A machine says when somebody was in each of its panes, and could make the app go to any of them.

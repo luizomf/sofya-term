@@ -1,5 +1,6 @@
 //! What happens between bringing back a closed tab of another machine and the answer of that machine: with no window
-//! open, and when the app quits meanwhile.
+//! open, and when the app quits meanwhile. And what becomes of a tab that was written down, closed or in a window of
+//! the last time, while no tab shows its machine.
 
 use super::{
     far::{Machine, until},
@@ -138,4 +139,116 @@ fn a_far_tab_on_its_way_back_is_there_once_though_a_window_opens_meanwhile() {
     assert_eq!(closed(), 1, "it has yet to come");
     fs::write(go, "").unwrap();
     until("it came", || closed() == 0, || closed().to_string());
+}
+
+/// The sessions of the tabs that can still be brought back, as saved.
+fn closed(app: &App) -> Vec<String> {
+    let saved = fs::read(app.folder.join("windows.json")).unwrap_or_default();
+    let saved: serde_json::Value = serde_json::from_slice(&saved).unwrap_or_default();
+    let tabs =
+        saved["closed"].as_array().into_iter().flatten().filter_map(|closed| closed["window"]["tabs"].as_array());
+    tabs.flatten().map(|tab| tab["session"].as_str().unwrap().to_owned()).collect()
+}
+
+/// Leaves no window, after a tab of a session with a name on the other machine was the last to close. That session
+/// goes on there, so its tab has no folder to begin in again: it comes back only if its pane is found.
+fn close_a_named_one(name: &str) -> (App, Machine, [String; 2]) {
+    let (mut app, there, [here, _]) = open(name);
+    app.type_in("new -s garden");
+    let garden = App::there(1, "garden");
+    app.until_tabs("a session there", &[&here, &garden]);
+    app.press("18 1", "command");
+    app.until("in the one of here", &[&here, &garden], 1);
+    app.close_tab();
+    app.until_tabs("the other", &[&garden]);
+    app.say("down 13 w command"); // with no window nobody hears that the key is up
+    app.until_list("nothing is left here", &[]);
+    until("both can come back", || closed(&app) == [here.clone(), garden.clone()], || format!("{:?}", closed(&app)));
+    there.until_numbers("the one with no name ends there, and the other goes on", &[2]);
+    (app, there, [here, garden])
+}
+
+#[test]
+fn a_closed_far_tab_of_a_session_with_a_name_comes_back_with_no_window() {
+    let (mut app, there, [_, garden]) = close_a_named_one("named-alone");
+    app.say("without-window t shift+command");
+    app.until_tabs("back", &[&garden]);
+    assert_eq!(there.numbers(), [2], "and nothing began there");
+}
+
+/// A click on the Dock reads again what was saved. The list no longer had the panes of that machine, since no tab
+/// showed it, and the tab was dropped as one whose session ended.
+#[test]
+fn a_closed_far_tab_of_a_session_with_a_name_comes_back_though_a_window_opened_meanwhile() {
+    let (mut app, there, [here, garden]) = close_a_named_one("named");
+    app.say("without-window dock");
+    app.until_tabs("one of here", &[&here]);
+    app.until_the_shell_answers();
+    assert_eq!(closed(&app), [here, garden.clone()], "it can still come back");
+    app.reopen_tab();
+    let shown = || [app.tabs(), app.beyond()].concat();
+    until("and does", || shown().contains(&garden), || format!("{:?}", shown()));
+    assert_eq!(there.numbers(), [2], "and nothing began there");
+}
+
+/// An app that something else started, with a window of its own: the one of the last time, with a tab of here and one
+/// of a session on the other machine, wasn't opened. No tab shows that machine, so the list has none of its panes.
+fn begin_with_another(name: &str) -> (App, Machine, [String; 2]) {
+    let (mut app, there, [here, _]) = open(name);
+    app.type_in("new -s garden");
+    let garden = App::there(1, "garden");
+    app.until_tabs("a session there", &[&here, &garden]);
+    app.quit();
+    let mut program = App::program(&app.folder);
+    app.process = sofya_kernel::start(program.args(["-e", "/bin/cat"])).unwrap();
+    // The one that wasn't opened is written down first.
+    until("a window of its own", || app.beyond().len() == 1, || format!("{:?} {:?}", app.tabs(), app.beyond()));
+    assert_eq!(app.tabs(), [here.clone(), garden.clone()], "the one of the last time waits");
+    assert_eq!(there.numbers(), [1, 2], "nothing ended there");
+    (app, there, [here, garden])
+}
+
+/// Its tab of the other machine was left out, and nothing could bring that one back.
+#[test]
+fn a_window_of_the_last_time_that_was_not_opened_comes_back_with_its_tab_of_another_machine() {
+    let (mut app, there, tabs) = begin_with_another("unopened");
+    app.reopen_tab();
+    // The one that is open is then the first that is written down.
+    until("the one before", || app.tabs().len() == 1, || format!("{:?} {:?}", app.tabs(), app.beyond()));
+    assert_eq!(app.beyond(), tabs, "whole");
+    assert_eq!(there.numbers(), [1, 2], "and nothing began there");
+}
+
+/// The same, when a click on the Dock opens it.
+#[test]
+fn so_does_one_that_opens_from_the_dock() {
+    let (mut app, there, tabs) = begin_with_another("unopened-dock");
+    app.say("down 13 w command"); // with no window nobody hears that the key is up
+    until("no window is left", || app.beyond().is_empty(), || format!("{:?}", app.beyond()));
+    app.say("without-window dock");
+    // The one that was closed comes too, since something runs in it, and both are written down at once.
+    until("they open", || app.beyond().len() == 1, || format!("{:?} {:?}", app.tabs(), app.beyond()));
+    assert_eq!(app.tabs(), tabs, "whole");
+    assert_eq!(there.numbers(), [1, 2], "and nothing began there");
+}
+
+/// Nothing of it is left to open. It's written down that it's gone, which is also when the list is for the tabs again.
+#[test]
+fn a_window_of_the_last_time_with_nothing_left_of_it_is_forgotten_once_it_is_asked_for() {
+    let mut app = App::open("nothing-left");
+    let here = sofya_panes::name_after(Some(&app.folder));
+    app.until("it opens", &[&here], 1);
+    app.until_the_shell_answers();
+    app.quit();
+    let mut program = App::program(&app.folder);
+    app.process = sofya_kernel::start(program.args(["-e", "/bin/cat"])).unwrap();
+    until("a window of its own", || app.beyond().len() == 1, || format!("{:?} {:?}", app.tabs(), app.beyond()));
+    assert_eq!(app.tabs(), std::slice::from_ref(&here), "the one of the last time waits");
+    app.run(&["kill-window", "-t", "%1"]);
+    app.until_list("its only shell ends", &[2]);
+    thread::sleep(Duration::from_millis(500));
+    assert_eq!(app.tabs(), std::slice::from_ref(&here), "and nobody asked for it yet");
+    app.reopen_tab();
+    let written = || [app.tabs(), app.beyond()].concat();
+    until("forgotten", || written().len() == 1 && written()[0] != here, || format!("{:?}", written()));
 }

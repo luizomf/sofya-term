@@ -206,6 +206,11 @@ impl Shells {
         self.far.iter().for_each(|far| far.list_only(machines));
     }
 
+    /// Lists the panes of these machines too, for whoever reads what was written down of tabs that may be theirs.
+    pub fn list_too(&self, machines: &HashSet<u32>) {
+        self.far.iter().for_each(|far| far.list_too(machines));
+    }
+
     /// Follows only these machines.
     pub fn keep(&self, machines: &HashSet<u32>) {
         self.far.iter().for_each(|far| far.keep(machines));
