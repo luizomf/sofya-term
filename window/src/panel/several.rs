@@ -267,6 +267,34 @@ fn a_window_whose_first_shell_ended_stays_in_its_place_with_the_cursor() {
     assert_eq!(several.rows().cursor(), Some(&Item::Window(5)));
 }
 
+/// A shell beside another may end by itself at any moment, and its line goes. The key that ends, and Enter, were for
+/// what their user saw there.
+#[test]
+fn a_key_is_not_for_the_line_that_took_the_place_of_a_shell_that_left_by_itself() {
+    for ends in [true, false] {
+        let mut several = Several::new("left-beside", &[3, 4, 5, 6]);
+        several.open(true);
+        several.rows().point_to(Item::Split(5));
+        several.stage.panes.retain(|pane| pane.number != 5);
+        let listed: Listed = several.stage.listed();
+        for tab in &mut several.stage.tabs {
+            tab.follow(&listed, |_| false);
+        }
+        several.stage.take();
+        several.follow();
+        let now = several.rows().cursor().cloned();
+        assert!(now.is_some() && now != Some(Item::Split(5)), "it's on another line: {now:?}");
+        let key = Key::Character("w".into());
+        let wish = if ends {
+            several.stage.panel.press_key(&key, None, ModifiersState::SUPER, Some(Shortcut::End), false)
+        } else {
+            several.stage.enter()
+        };
+        assert_eq!(wish, Wish::Nothing, "the cursor is on {now:?}");
+        assert_ne!(several.stage.enter(), Wish::Nothing, "the next key is for what is there, on {now:?}");
+    }
+}
+
 #[test]
 fn a_window_with_no_name_is_called_by_what_runs_in_it_and_each_is_said_once() {
     use super::look::each_once;
