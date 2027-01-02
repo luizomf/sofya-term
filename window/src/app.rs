@@ -57,7 +57,7 @@ use crate::{
     quit::{Ending, Fate, before_quitting, end_leftovers, end_same, is_quitting},
     report, reserve,
     saved::{Area, Closed, Keeper, Saved, SavedTab, SavedWindow},
-    sessions::{Named, SpawnRequest, begin},
+    sessions::{Named, SpawnRequest},
     settings,
     shells::{Listed, Shells},
     system,
@@ -383,7 +383,7 @@ impl App {
     }
 
     fn open_new(&mut self, events: &ActiveEventLoop, area: Option<Area>, request: SpawnRequest) -> Outcome<()> {
-        let pane = begin(self.list.here(), request, Named::Automatically)?;
+        let pane = self.list.begin(request, Named::Automatically)?;
         let tabs = vec![SavedTab::from(&pane)];
         self.open(events, SavedWindow { area, tabs, ..SavedWindow::default() }, &self.list.read()?.windows())
     }
@@ -548,7 +548,7 @@ impl App {
         let shell = tab.through.iter().rev().copied().find_map(find).or_else(|| find(tab.shell?));
         let shell = match shell {
             Some(pane) => pane.number,
-            None => begin(self.list.here(), window.spawn_request(), Named::Automatically)?.number,
+            None => self.list.begin(window.spawn_request(), Named::Automatically)?.number,
         };
         self.show(events, shell, Some(from))?;
         self.windows.iter_mut().for_each(|window| window.note_left(shell));
@@ -709,7 +709,8 @@ impl App {
                 system::note_start(&mut request.environment);
                 let from = request.pane();
                 let arrival = self.arrival_from(from);
-                begin(self.list.here(), request, Named::Automatically)
+                self.list
+                    .begin(request, Named::Automatically)
                     .and_then(|pane| self.bring(events, pane.number, Spot { from, new_tab: true }, arrival))
             }
             Ask::Show(pane) => self.bring(events, pane, Spot::default(), self.arrival_from(None)),
@@ -841,7 +842,7 @@ impl App {
     /// Begins a session for one that ended, and has everything that was closed refer to the new one.
     fn begin_again(&mut self, ended: u32, folder: &str) -> Outcome<Pane> {
         let folder = (!folder.is_empty()).then(|| folder.into());
-        let pane = begin(self.list.here(), SpawnRequest { folder, ..SpawnRequest::default() }, Named::Automatically)?;
+        let pane = self.list.begin(SpawnRequest { folder, ..SpawnRequest::default() }, Named::Automatically)?;
         self.replace_closed(ended, pane.number);
         Ok(pane)
     }
@@ -1096,6 +1097,8 @@ impl ApplicationHandler<AppEvent> for App {
     }
 
     fn about_to_wait(&mut self, events: &ActiveEventLoop) {
+        // Whatever began a shell has made its window by now, or failed to.
+        self.list.let_go_of_starts();
         self.finish_recent(events);
         let now = Instant::now();
         if self.walk.as_ref().is_some_and(|walk| walk.is_over(now)) {
@@ -1251,7 +1254,7 @@ impl App {
                 let opened = if let Some(pane) = Self::elsewhere(window) {
                     self.begin_there(pane, false, Then::Show(Spot { from: Some(pane), new_tab: true }))
                 } else {
-                    let begun = begin(self.list.here(), window.spawn_request(), Named::Automatically);
+                    let begun = self.list.begin(window.spawn_request(), Named::Automatically);
                     begun.and_then(|pane| self.show(events, pane.number, None))
                 };
                 self.settle(events, opened);

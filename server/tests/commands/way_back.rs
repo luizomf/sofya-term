@@ -64,11 +64,13 @@ fn it_is_one_enter_away_and_nothing_runs_before_that() {
     let mut hand = place.go();
     assert_eq!(place.line(), line, "however often somebody looks");
     assert_eq!(place.started().len(), 1, "nobody pressed Enter");
+    let asleep = place.known();
     hand.ask(&Request::Key(enter()));
     place.see("pi is here");
     assert_eq!(format!("pi {}", place.started()[1]), line);
     place.say(&mut hand, "hello");
-    place.until("it was forgotten", |place| place.known().is_some());
+    // The list has the one from before all along, but of a process that is gone.
+    place.until("it was forgotten", |place| place.has_another(asleep.as_ref()));
 }
 
 #[test]
@@ -133,7 +135,7 @@ fn one_with_its_own_skills_and_no_others_comes_back_with_them() {
     place.begin(&mut hand);
     let before = place.known();
     place.say(&mut hand, "skills");
-    place.until("it has them still", |place| place.known().is_some() && place.known() != before);
+    place.until("it has them still", |place| place.has_another(before.as_ref()));
     place.sleep();
     let mut hand = place.go();
     let line = place.line();
@@ -230,7 +232,7 @@ fn one_that_goes_on_in_another_window_is_not_offered() {
     hand.ask(&Request::Key(enter()));
     place.see("pi is here");
     place.say(&mut hand, "hello");
-    place.until("it has another process", |place| place.known().is_some() && place.known() != before);
+    place.until("it has another process", |place| place.has_another(before.as_ref()));
     let pane = Pane { session: "b".into(), folder: Some(place.home.folder.clone()), ..Pane::default() };
     let pane = Pane { conversation: before, ..pane };
     place.pane = place.home.list.add(|_| Ok::<_, std::io::Error>(pane)).unwrap().number;
@@ -255,8 +257,9 @@ fn no_two_starts_have_the_same_token() {
     assert!(tokens.len() == 2 && tokens.iter().all(|token| token.trim().len() == 32));
 }
 
-/// Starts this, and goes back to it after its shell has ended too. None if there was nothing to go back to.
-fn comes_back(name: &str, command: &str) -> Option<String> {
+/// Starts this, and goes back to it after its shell has ended too. None if there was nothing to go back to. The list is
+/// written a moment after the server knows, so what `comes` is waited for, and only what doesn't is given a while.
+fn comes_back(name: &str, command: &str, comes: bool) -> Option<String> {
     const ID: &str = "00000000-0000-7000-8000-";
     let place = Place::new(name);
     let agent = command.split(' ').next().unwrap();
@@ -264,18 +267,23 @@ fn comes_back(name: &str, command: &str) -> Option<String> {
     hand.ask(&Request::Text(format!("{command}\r")));
     place.see(&format!("{agent} is here"));
     place.say(&mut hand, "hello");
-    thread::sleep(Duration::from_millis(300));
+    if comes {
+        place.until("it was never written down", |place| place.known().is_some());
+    } else {
+        thread::sleep(Duration::from_millis(300));
+    }
     place.known()?;
     place.sleep();
     let mut hand = place.go();
     place.see(ID);
     thread::sleep(Duration::from_millis(600));
     let line = place.screen().trim_end().rsplit_once("% ").unwrap().1.to_owned();
+    let asleep = place.known();
     hand.ask(&Request::Key(enter()));
     place.see(&format!("{agent} is here"));
     assert_eq!(format!("{agent} {}", place.started()[1]), line.replace('\'', ""));
     place.say(&mut hand, "hello");
-    place.until("it was forgotten", |place| place.known().is_some());
+    place.until("it was forgotten", |place| place.has_another(asleep.as_ref()));
     let (before, id) = line.split_at(line.find(ID).unwrap());
     assert_eq!(id.len(), 36, "{line}");
     Some(format!("{before}ID"))
@@ -298,6 +306,6 @@ fn each_of_the_others_says_it_in_its_own_words() {
         ("codex", "codex", Some("codex resume ID")),
         ("codex-daemon", "codex --no-daemon", Some("codex --no-daemon resume ID")),
     ] {
-        assert_eq!(comes_back(name, command).as_deref(), line, "{command}");
+        assert_eq!(comes_back(name, command, line.is_some()).as_deref(), line, "{command}");
     }
 }

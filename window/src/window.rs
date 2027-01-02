@@ -914,7 +914,10 @@ impl TerminalWindow {
                 self.follow();
             }
             News::Over(result) => {
-                view.end_for_now(result.err().map(|error| one_line(&error)));
+                // Nothing else would tell its user that it failed.
+                let unbegun = || view.never_began().then(|| unbegun(&self.list.complaint(pane)));
+                let trouble = result.err().map(|error| one_line(&error)).or_else(unbegun);
+                view.end_for_now(trouble);
                 if shows {
                     self.answer = Some(Instant::now() + SILENCE); // if no other server comes by then, it's asleep
                 }
@@ -1842,6 +1845,15 @@ fn new_birth() -> u64 {
 /// scrolls a line anyway.
 fn whole_notches(notches: f32) -> f32 {
     if notches == 0.0 { 0.0 } else { notches.abs().max(1.0).copysign(notches) }
+}
+
+/// What to say over a pane whose server left before its shell began.
+fn unbegun(complaint: &str) -> String {
+    let why = complaint.lines().last().map(|line| line.strip_prefix("sofya-server: ").unwrap_or(line));
+    format!(
+        "its shell didn't start, and Enter here tries again{}",
+        why.map_or_default(|why| format!(": {}", one_line(why)))
+    )
 }
 
 /// The frame with paler colors, and without its pictures.

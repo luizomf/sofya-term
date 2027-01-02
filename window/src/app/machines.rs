@@ -9,7 +9,7 @@ use winit::event_loop::ActiveEventLoop;
 
 use super::{
     App, Arrival, Asked, Closed, Fate, Named, Outcome, SavedTab, SavedWindow, SpawnRequest, Spot, TerminalWindow,
-    WindowId, begin,
+    WindowId,
     come::{Asker, give_up},
     offer::may_offer,
 };
@@ -391,7 +391,7 @@ impl App {
             return self.go_on(events, last, wait, arrival);
         }
         let Some(machine) = machine else {
-            let begun = begin(self.list.here(), SpawnRequest::default(), Named::Automatically)?;
+            let begun = self.list.begin(SpawnRequest::default(), Named::Automatically)?;
             return self.go_on(events, Some(begun.number), wait, arrival);
         };
         match self.list.ask(Far::any_of(machine), |_| Order::Begin(Beginning::default())) {

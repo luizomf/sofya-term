@@ -106,6 +106,12 @@ impl Place {
         }
     }
 
+    /// Whether the list has a conversation, and another than this one. It reads the list once: between two reads a
+    /// conversation may go, and none would pass for another.
+    pub fn has_another(&self, before: Option<&Conversation>) -> bool {
+        self.known().is_some_and(|known| Some(&known) != before)
+    }
+
     /// Begins a conversation by hand, and waits until the list has it.
     fn converse(&self, hand: &mut Talk, line: &str) {
         hand.ask(&Request::Text(format!("{line}\r")));
@@ -113,6 +119,23 @@ impl Place {
         hand.ask(&Request::Text("hello\r".into()));
         self.see("answer to hello");
         self.until("it was never written down", |place| place.known().is_some());
+    }
+
+    /// Whether the server still has the conversation once it has looked at the agent that goes on with it. After an
+    /// Enter on the line the list has it all along, so only time tells that the server has looked, and has written down
+    /// what it found.
+    pub fn goes_on(&self) -> bool {
+        thread::sleep(Duration::from_secs(1));
+        self.known().is_some()
+    }
+
+    /// Has the agent begin another conversation, and waits for the list to have that one: then the server has seen the
+    /// agent, which the conversation from before doesn't tell.
+    fn begin_another(&self, hand: &mut Talk) {
+        let before = self.known();
+        hand.ask(&Request::Text("/clear\r".into()));
+        hand.ask(&Request::Text("more\r".into()));
+        self.until("it has the one from before", |place| place.has_another(before.as_ref()));
     }
 
     fn agent(&self) -> Pid {
@@ -165,7 +188,7 @@ fn it_is_one_enter_away_after_a_sleep_and_nothing_runs_before_that() {
     // The same conversation, though nobody said anything since, and even if it never got an answer.
     let id = line.rsplit(' ').next().unwrap();
     fs::write(place.home.folder.join(format!(".claude/projects/here/{id}.jsonl")), "{}\n").unwrap();
-    place.until("it was forgotten", |place| place.known().is_some());
+    assert!(place.goes_on(), "it was forgotten");
     place.sleep();
     drop(place.go());
     assert_eq!(place.offered(), line);
@@ -174,7 +197,7 @@ fn it_is_one_enter_away_after_a_sleep_and_nothing_runs_before_that() {
     place.offered();
     hand.ask(&Request::Key(enter()));
     place.see("claude is here");
-    place.until("it was forgotten the second time", |place| place.known().is_some());
+    assert!(place.goes_on(), "it was forgotten the second time");
 }
 
 #[test]
@@ -208,8 +231,65 @@ fn it_is_there_after_a_crash_and_after_a_mac_that_ends_one_program_after_another
         assert!(place.offered().starts_with("claude --resume "), "{pause:?}");
         hand.ask(&Request::Key(enter()));
         place.see("claude is here");
-        place.until("it was forgotten", |place| place.known().is_some());
+        place.begin_another(&mut hand);
     }
+}
+
+/// The agent takes a moment to be there, and until then nothing but the list says that somebody has a conversation.
+#[test]
+fn it_is_there_if_the_server_ends_before_the_agent_that_goes_on_with_it_is_seen() {
+    let place = Place::new("enter");
+    place.converse(&mut place.go(), "claude");
+    place.sleep();
+    for signal in [Signal::KILL, Signal::TERM] {
+        let mut hand = place.go();
+        assert!(place.offered().starts_with("claude --resume "));
+        hand.ask(&Request::Key(enter()));
+        place.see("claude is here");
+        let server = place.home.list.process(place.pane).unwrap().unwrap();
+        kill_process(Pid::from_raw(server.try_into().unwrap()).unwrap(), signal).unwrap();
+        place.until("it's still there", |place| place.home.list.process(place.pane).unwrap().is_none());
+        assert!(place.known().is_some(), "{signal:?}");
+    }
+    drop(place.go());
+    assert!(place.offered().starts_with("claude --resume "));
+}
+
+/// What the line ran left well before any agent was seen, as one does that is quit at once. That's over, as it is
+/// when an agent that was seen is quit, and the next shell has no line.
+#[test]
+fn what_the_line_ran_is_over_if_it_ends_well_before_an_agent_is_seen() {
+    let place = Place::new("left");
+    place.converse(&mut place.go(), "claude");
+    place.sleep();
+    let mut hand = place.go();
+    assert!(place.offered().starts_with("claude --resume "));
+    let turn = sofya_kernel::alone();
+    fs::write(place.home.folder.join("bin/claude"), "#!/bin/sh\necho left well\n").unwrap();
+    drop(turn);
+    hand.ask(&Request::Key(enter()));
+    place.see("\nleft well");
+    place.until("it's still there", |place| place.known().is_none());
+    place.sleep();
+    drop(place.go());
+    place.has_no_offer();
+}
+
+/// The line went on with nothing, as when its program is gone. It isn't forgotten for that, but the next line is
+/// another thing.
+#[test]
+fn whoever_sends_another_line_before_an_agent_is_there_is_done_with_it() {
+    let place = Place::new("other");
+    place.converse(&mut place.go(), "claude");
+    place.sleep();
+    let mut hand = place.go();
+    place.offered();
+    fs::remove_file(place.home.folder.join("bin/claude")).unwrap();
+    hand.ask(&Request::Key(enter()));
+    place.see("not found");
+    assert!(place.known().is_some(), "nobody sent another line");
+    hand.ask(&Request::Text("true\r".into()));
+    place.until("it's still there", |place| place.known().is_none());
 }
 
 #[test]
@@ -503,7 +583,7 @@ fn has_it(name: &str, shell: &'static str) {
     place.offered();
     hand.ask(&Request::Key(enter()));
     place.see("claude is here");
-    place.until("it was forgotten", |place| place.known().is_some());
+    assert!(place.goes_on(), "it was forgotten");
     hand.ask(&Request::Text("quit\r".into()));
     place.until("they quit a while ago", |place| place.known().is_none());
 }
@@ -517,7 +597,7 @@ fn one_that_goes_on_elsewhere_or_with_the_model_of_another_is_not_offered() {
     let line = place.offered();
     hand.ask(&Request::Key(enter()));
     place.see("claude is here");
-    place.until("it was forgotten", |place| place.known().is_some());
+    assert!(place.goes_on(), "it was forgotten");
     let pane = Pane { session: "b".into(), conversation: place.known(), ..Pane::default() };
     let other = Place { pane: place.home.list.add(|_| Ok::<_, std::io::Error>(pane)).unwrap().number, ..place };
     drop(other.go());
@@ -604,7 +684,7 @@ fn qwen_comes_back_to_what_is_open_there() {
     hand.ask(&Request::Key(enter()));
     place.see("qwen is here");
     assert_eq!(format!("qwen {}", place.started()[1]), line);
-    place.until("it was forgotten", |place| place.known().is_some());
+    assert!(place.goes_on(), "it was forgotten");
     hand.ask(&Request::Text("quit\r".into()));
     place.until("they quit", |place| place.known().is_none());
 }
@@ -669,7 +749,7 @@ fn grok_comes_back_to_the_one_where_something_was_said_last() {
     hand.ask(&Request::Key(enter()));
     place.see("grok is here");
     assert_eq!(format!("grok {}", place.started()[1]), line);
-    place.until("it was forgotten", |place| place.known().is_some());
+    assert!(place.goes_on(), "it was forgotten");
     hand.ask(&Request::Text("quit\r".into()));
     place.until("they quit", |place| place.known().is_none());
 }

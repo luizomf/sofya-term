@@ -401,8 +401,7 @@ impl List {
                 return Err(trouble);
             }
             if failed || Instant::now() > end {
-                let said = fs::read_to_string(self.place(pane.number).log).unwrap_or_default();
-                return Err(io::Error::other(format!("sofya-server didn't answer: {}", said.trim())));
+                return Err(io::Error::other(format!("sofya-server didn't answer: {}", self.complaint(pane.number))));
             }
             thread::sleep(MOMENT);
             if left.is_some() && matches!(self.has_server(pane.number), Ok(false)) {
@@ -410,6 +409,12 @@ impl List {
                 server = self.spawn(program, pane, how, helped)?;
             }
         }
+    }
+
+    /// What the last server of a pane said went wrong. Empty if nothing did.
+    #[must_use]
+    pub fn complaint(&self, pane: u32) -> String {
+        fs::read_to_string(self.place(pane).log).unwrap_or_default().trim().into()
     }
 
     /// The lock of a pane, if no server has it.

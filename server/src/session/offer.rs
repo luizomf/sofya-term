@@ -135,7 +135,13 @@ impl Session<'_> {
         self.talk.offer == Offer::Due && self.line == Line::None && bytes == b"\r"
     }
 
-    /// Somebody sent a line by hand or dropped one, unless it was such an early Enter.
+    /// Whether an Enter now sends the line as it came. Whoever does that goes on with the conversation and isn't done with
+    /// it: the agent takes a moment to be there, and if the server ends before that, the next shell has the line again.
+    pub(super) fn is_offered(&self) -> bool {
+        self.talk.offer == Offer::Shown
+    }
+
+    /// Somebody sent another line by hand or dropped one, unless it was such an early Enter.
     pub(super) fn move_on(&mut self) {
         if self.talk.offer == Offer::Due {
             return;

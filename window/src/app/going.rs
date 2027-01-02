@@ -10,7 +10,7 @@ use super::{App, HERE, Spot, Then};
 use crate::{
     Outcome,
     calls::{Sign, next_call},
-    sessions::{Named, SpawnRequest, begin},
+    sessions::{Named, SpawnRequest},
 };
 
 impl App {
@@ -27,7 +27,7 @@ impl App {
         let from = window.view().pane.number;
         let from = (!new_tab).then(|| self.tab_for(HERE, from));
         let request = SpawnRequest { folder: Some(folder), ..SpawnRequest::default() };
-        let pane = begin(self.list.here(), request, Named::ByItsUser)?;
+        let pane = self.list.begin(request, Named::ByItsUser)?;
         self.show(events, pane.number, from)
     }
 
@@ -39,7 +39,7 @@ impl App {
             let beginning = Beginning { name: Some(name), ..Beginning::default() };
             return self.begin_there_as(pane, beginning, Then::Show(Spot { from: Some(from), new_tab: false }));
         }
-        let pane = begin(self.list.here(), window.spawn_request(), Named::As(name))?;
+        let pane = self.list.begin(window.spawn_request(), Named::As(name))?;
         self.show(events, pane.number, Some(self.tab_for(HERE, from)))
     }
 

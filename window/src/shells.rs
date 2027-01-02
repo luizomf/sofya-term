@@ -4,6 +4,7 @@
 use std::{
     collections::{BTreeSet, HashMap, HashSet},
     io,
+    os::unix::net::UnixStream,
     path::PathBuf,
     sync::{
         Arc, Mutex, MutexGuard, PoisonError,
@@ -22,7 +23,7 @@ use crate::{
     far::{self, Bare, Courier, Does, Far, Known, Load, Page, Pipe, Told, Verdict, machine_of},
     link::{Link, News, Shared},
     missing::Prompt,
-    sessions::folder_in_sight,
+    sessions::{self, Named, SpawnRequest, folder_in_sight},
     visits::Visits,
 };
 
@@ -81,6 +82,9 @@ pub struct Shells {
     far: Option<Far>,
     /// The last status of each shell of this machine that is followed.
     said: Arc<Mutex<HashMap<u32, Status>>>,
+    /// The connections to servers that were just started here, each until its pane has a link, which takes it. Without
+    /// one a server gives up on a window that takes too long to open.
+    starts: Arc<Mutex<HashMap<u32, UnixStream>>>,
     visits: Arc<Mutex<Visits>>,
     /// The panes of this machine that are being closed out of a split window. They end, or go on as a window of their
     /// own, and show nowhere until that's known.
@@ -102,6 +106,7 @@ impl From<List> for Shells {
             here,
             far: None,
             said: Arc::default(),
+            starts: Arc::default(),
             visits: Arc::default(),
             split_off: Arc::default(),
             moves: Arc::default(),
@@ -476,9 +481,31 @@ impl Shells {
     /// that accepts nobody.
     pub fn start(&self, pane: &Pane) -> Outcome<()> {
         if machine_of(pane.number).is_none() && self.here.knock(pane.number)?.is_none() {
-            self.here.start(pane, Start { command: pane.runs(), ..Start::default() })?;
+            let server = self.here.start(pane, Start { command: pane.runs(), ..Start::default() })?;
+            self.keep_start(pane.number, server);
         }
         Ok(())
+    }
+
+    /// See `sessions::begin`. Its server waits until its window comes, or `let_go_of_starts`.
+    pub fn begin(&self, request: SpawnRequest, named: Named) -> Outcome<Pane> {
+        let (pane, server) = sessions::begin(&self.here, request, named)?;
+        self.keep_start(pane.number, server);
+        Ok(pane)
+    }
+
+    pub(crate) fn keep_start(&self, pane: u32, server: UnixStream) {
+        lock(&self.starts).insert(pane, server);
+    }
+
+    /// Lets go of the servers that got no window, as when it failed to open. They would wait for ever.
+    pub fn let_go_of_starts(&self) {
+        lock(&self.starts).clear();
+    }
+
+    /// See `List::complaint`. Empty for another machine, which keeps it there.
+    pub fn complaint(&self, pane: u32) -> String {
+        if machine_of(pane).is_some() { String::new() } else { self.here.complaint(pane) }
     }
 
     /// Connects to the shell of this pane. None if it sleeps, or if it's on another machine and nobody `goes` there,
@@ -493,7 +520,10 @@ impl Shells {
         if machine_of(pane).is_some() {
             return if goes { self.link_far(pane, frame, tell).map(Some) } else { Ok(None) };
         }
-        let Some(stream) = self.here.knock(pane)? else { return Ok(None) };
+        let started = lock(&self.starts).remove(&pane);
+        let Some(stream) = started.map_or_else(|| self.here.knock(pane), |stream| Ok(Some(stream)))? else {
+            return Ok(None);
+        };
         let Some(version) = self.here.version(pane)? else {
             let end = self.here.how_to_end(pane)?;
             let end = end.map_or_default(|end| format!(". To end it, and what runs in it: {end}"));
