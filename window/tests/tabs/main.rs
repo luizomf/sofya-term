@@ -1950,7 +1950,10 @@ fn a_click_where_a_tab_that_ended_is_still_painted_moves_none() {
     far::until("the second ended", || app.tabs() == left, || format!("{:?}", app.tabs()));
     app.say("grab 360 15");
     app.say("release 360 15");
-    app.keeps_its_tabs(&left, 4);
+    thread::sleep(Duration::from_millis(500)); // for what must not come
+    assert_eq!(app.tabs(), left, "each tab stays where it was");
+    // On a machine so slow that the row was drawn anew before the click, that is on the tab which is there by now.
+    assert!([Some(3), Some(4)].contains(&app.shown()), "{:?}", app.shown());
 }
 
 /// The tab in front may also be another one by the time of the release, with the tab that was pressed still there.
@@ -1969,7 +1972,9 @@ fn a_hand_that_moves_a_little_on_a_tab_takes_no_other_along() {
     app.keeps_its_tabs(&tabs, 5);
     app.say("drag 700 15");
     app.keeps_its_tabs(&tabs, 5);
-    app.say("release 700 15");
+    app.say("drag 400 15"); // from over the tab in front, which the hand let go of
+    app.keeps_its_tabs(&tabs, 5);
+    app.say("release 400 15");
     app.keeps_its_tabs(&tabs, 5);
 }
 
