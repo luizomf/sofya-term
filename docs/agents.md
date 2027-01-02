@@ -156,6 +156,8 @@ as [Pi's](#pi-where-you-left-it) is, and nothing runs before your Enter: `crush 
 - **It comes back asking.** Crush leaves `--yolo` and `--sysadmin` out of what it reports. If your settings have it ask nothing, that's still so.
 - There's no line if you began it with `--normal` or `--clean`, which would be lost, or with `--data-dir`, `--host` or `--prompt`, which may be
   anything. `crush --continue` has the conversation then.
+- In a folder that's new to it and has files, it asks whether to look at the project first, and says that it's idle meanwhile. So answer that
+  yourself before another agent gives it work: the first message would go to that question.
 
 ### Codex
 
@@ -239,16 +241,17 @@ that says which of its options may be typed for you. Sofya never types a command
 ### What was tried
 
 Each of these ran in Sofya, with a made-up model that answers and asks for a command. The signs were tried on Linux, and the way back on Linux and,
-where it says so, on macOS. "Comes back" is the whole round: the shell is killed, the line is there, Enter brings the conversation with what
-was said in it, and nothing is left after you quit. A later version may do it in another way.
+where it says so, on macOS, which may have been with the version before. "Comes back" is the whole round: the shell is killed, the line is there, Enter brings the conversation with what
+was said in it, and nothing is left after you quit. A later version may do it in another way, and
+[`just test-agents`](developing.md#the-agents-as-they-are-this-week) tries each of them again, at its version of the week.
 
 | | says that it works | that it ended | that it needs you | comes back |
 | --- | --- | --- | --- | --- |
 | Claude Code 2.1.358 | yes | yes | yes | yes |
-| Pi 1.11.0 | yes | yes | it ran the command without asking | yes |
-| Qwen Code 0.31.0 | yes | yes | yes | yes, on macOS too |
-| Grok Build 1.0.119 | yes | yes | yes | yes, on macOS too |
-| Crush 1.1.0 | yes | yes | yes | yes, on macOS too |
+| Pi 1.12.0 | yes | yes | it ran the command without asking | yes |
+| Qwen Code 0.31.1 | yes | yes | yes | yes, on macOS too |
+| Grok Build 1.0.120 | yes | yes | yes | yes, on macOS too |
+| Crush 1.2.1 | yes | yes | for a command, yes. Not when it asks whether to look at a project that is new to it | yes, on macOS too |
 | Codex 0.180.0 | yes | yes | yes | yes, on macOS too |
 | Copilot 1.0.129 | yes | yes | for a command, yes. Not when it asks whether you trust the folder | yes, on macOS too |
 | Kimi Code 2.11.0 | yes | yes | yes | yes, on macOS too |

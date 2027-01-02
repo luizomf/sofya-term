@@ -1,0 +1,99 @@
+{
+  "claude": {
+    "version": "2.1.358"
+  },
+  "pi": {
+    "version": "1.12.0",
+    "accepted": {
+      "asks": {
+        "true": "ran it unasked",
+        "why": "it asks nothing before it runs a command"
+      }
+    }
+  },
+  "qwen": {
+    "version": "0.31.1"
+  },
+  "grok": {
+    "version": "1.0.120"
+  },
+  "crush": {
+    "version": "1.2.1",
+    "accepted": {
+      "trusts": {
+        "shown": "idle",
+        "why": "it says that it's idle while it asks whether to look at the project"
+      }
+    }
+  },
+  "codex": {
+    "version": "0.180.0"
+  },
+  "copilot": {
+    "version": "1.0.129",
+    "accepted": {
+      "trusts": {
+        "shown": "idle",
+        "why": "it says that it's idle while it asks whether to trust the folder"
+      }
+    }
+  },
+  "kimi": {
+    "version": "2.11.0"
+  },
+  "opencode": {
+    "version": "2.6.7",
+    "accepted": {
+      "fails": {
+        "shown": "done",
+        "why": "it only says that it's idle after a request that failed, as after an answer"
+      },
+      "back": {
+        "shown": "no line",
+        "why": "it doesn't report its way back"
+      }
+    }
+  },
+  "agy": {
+    "version": "1.6.7",
+    "accepted": {
+      "back": {
+        "shown": "no line",
+        "why": "it doesn't report its way back"
+      }
+    }
+  },
+  "gemini": {
+    "version": "0.74.1",
+    "accepted": {
+      "starts": {
+        "shown": "working",
+        "why": "it doesn't say how it is"
+      },
+      "answers": {
+        "shown": "working",
+        "why": "it doesn't say how it is"
+      },
+      "asks": {
+        "shown": "working",
+        "why": "it doesn't say how it is"
+      },
+      "ends": {
+        "shown": "working",
+        "why": "it doesn't say how it is"
+      },
+      "stopped": {
+        "shown": "working",
+        "why": "it doesn't say how it is"
+      },
+      "fails": {
+        "shown": "working",
+        "why": "it doesn't say how it is"
+      },
+      "back": {
+        "shown": "no line",
+        "why": "it doesn't report its way back"
+      }
+    }
+  }
+}
