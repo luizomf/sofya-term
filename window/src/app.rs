@@ -343,6 +343,14 @@ impl App {
     fn remember(&mut self) -> Outcome<()> {
         let keeper = if self.keeper.is_none() { Keeper::take(self.list.here())? } else { self.keeper.take() };
         if keeper.is_some() {
+            let mut found = Saved::read(self.list.here())?;
+            // A new app lists every machine. One that stayed after its last window has those of its tabs alone, so of
+            // none, and a tab that it wrote down would be taken for one whose session ended.
+            if let Some(found) = &found {
+                let closed = found.closed.iter().map(|closed| &closed.window);
+                let tabs = found.windows.iter().chain(closed).flat_map(|window| &window.tabs);
+                self.list.list_too(&tabs.flat_map(SavedTab::panes).filter_map(machine_of).collect());
+            }
             let mut listed = self.list.read()?;
             // The last app covered these. `sweep` decides what becomes of them.
             for pane in &mut listed.panes {
@@ -350,7 +358,6 @@ impl App {
             }
             // A window of another machine doesn't need a tab to go on.
             let awake = |pane| machine_of(pane).is_none() && self.list.is_awake(pane);
-            let mut found = Saved::read(self.list.here())?;
             let is_first = found.is_none() && !Saved::set_aside(self.list.here());
             self.is_new = is_first && listed.panes.is_empty();
             self.keeper = keeper; // only after the read, or this app would save an empty state over it
@@ -739,8 +746,11 @@ impl App {
                 return Ok(());
             }
         }
-        // Or a window of the last time that wasn't opened again.
+        // Or a window of the last time that wasn't opened again. The list has the machines of the tabs that are open,
+        // and this one may have a tab of another.
         let Some(window) = self.saved.windows.pop() else { return Ok(()) };
+        self.stale = true; // it's gone from what is written down, though nothing of it may be left to open
+        self.list.list_too(&window.tabs.iter().flat_map(SavedTab::panes).filter_map(machine_of).collect());
         self.open(events, window, &self.list.read()?.windows())
     }
 
