@@ -54,8 +54,8 @@ each character: diff two terminals.
 
 Agents change every week, and Sofya's signs are only as true as what each of them says of itself. `just test-agents` installs each one at its
 current version, the newest that is a week old, and has it work in the real Sofya on Linux: it asks whether to trust the folder, starts, works,
-answers, asks before a command, goes on, is stopped, fails, ends its turn with a command still running and with another agent still at work, and
-comes back after its shell died. For each step it prints how the agent truly was beside what Sofya showed:
+answers, gets two Enters that begin nothing, asks before a command, goes on, is stopped, fails, ends its turn with a command still running and
+with another agent still at work, and comes back after its shell died. For each step it prints how the agent truly was beside what Sofya showed:
 
 ```
 Codex 0.180.0

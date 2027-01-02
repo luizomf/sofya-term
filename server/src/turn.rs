@@ -188,12 +188,15 @@ impl Turn {
     pub fn enter(&mut self, has_text: bool, now: Instant) {
         self.number += 1;
         let goes_on = self.stage == Stage::Open;
+        // The Enter before this one got no word yet, so the program is still known by how it had stopped before that
+        // one: it may say as little of this one, as when both went to a menu of its own.
+        let is_unheard = self.unheard().is_some();
         // A stop in doubt may still be for the Enter before.
         self.hasty = !goes_on && (self.stop.is_none() || self.is_in_doubt(now));
         self.has_text = has_text || goes_on && self.has_text;
         (self.worked, self.said) = (false, Said::Nothing);
         self.called_off &= !is_rest(self.stop.as_ref());
-        self.before = self.stop.take();
+        self.before = self.stop.take().or_else(|| self.before.take().filter(|_| is_unheard));
         (self.since, self.entered) = (now, now);
         if !goes_on && !self.hasty {
             self.began = now;
@@ -414,15 +417,17 @@ impl Turn {
         }
         if self.unheard().is_some_and(|end| now >= end) {
             self.halt(Stop::Idle, now);
-            self.said = Said::NothingEver;
+            // No answer crossed with an Enter: it said nothing at all.
+            (self.said, self.hasty) = (Said::NothingEver, false);
         }
         self.starts = self.starts.filter(|end| now < *end && self.is_silent());
     }
 
-    /// Until when a program that was at rest may still say that it took the last Enter, if it hasn't.
+    /// Until when a program that was at rest may still say that it took the last Enter, if it hasn't. One that got an
+    /// Enter while it worked has no stop from before, and says nothing more until it's done.
     fn unheard(&self) -> Option<Instant> {
         let waits = self.stop.is_none() && self.before.is_some() && self.answered.is_none();
-        (waits && self.said == Said::Nothing && !self.hasty && !self.reports.is_empty()).then(|| self.entered + UNHEARD)
+        (waits && self.said == Said::Nothing && !self.reports.is_empty()).then(|| self.entered + UNHEARD)
     }
 
     /// When to call `look_again`, if ever.
@@ -917,6 +922,51 @@ mod tests {
         turn.report(report("", Record::Idle), now);
         turn.look_again(now + UNHEARD);
         assert_eq!(turn.activity(now + UNHEARD), Activity::Stopped(Stop::Idle));
+    }
+
+    /// As with a command of the agent's own and then an Enter on its empty line, or an Enter that chooses in a menu
+    /// which such a command opened: none begins a turn, and the agent says nothing of any.
+    #[test]
+    fn more_enters_that_nothing_follows_leave_it_at_rest_as_one_does() {
+        let (mut turn, now) = turn(Runs::Command);
+        turn.report(report("", Record::Working), now);
+        turn.report(report("", Record::Done), now);
+        let at = |seconds| now + Duration::from_secs(seconds);
+        turn.enter(true, at(10));
+        turn.enter(false, at(13));
+        assert_eq!(turn.activity(at(13)), Activity::Working, "it may have taken either");
+        assert_eq!(verdict(&turn, now, at(13)), Verdict::Later(Some(UNHEARD)), "counted from the last one");
+        turn.enter(false, at(20));
+        assert_eq!(verdict(&turn, now, at(20)), Verdict::Later(Some(UNHEARD)), "and a third is as the second");
+        turn.look_again(at(34));
+        assert_eq!(turn.activity(at(34)), Activity::Working, "not yet");
+        turn.look_again(at(35));
+        assert_eq!(turn.activity(at(35)), Activity::Stopped(Stop::Idle), "it doesn't seem to work for ever");
+        assert_eq!(verdict(&turn, now, at(35)), Verdict::Untold, "and nobody waits for what it never began");
+        // The next real turn is as any other.
+        turn.enter(true, at(40));
+        turn.report(report("", Record::Working), at(41));
+        turn.report(report("", Record::Done), at(50));
+        assert_eq!(verdict(&turn, now, at(53)), stopped(Stop::Done(String::new())));
+    }
+
+    /// One of them may have begun a turn that the agent hasn't told of yet. Its end may then be of that one, with the
+    /// last Enter still to be read, so it has to last as after any Enter that came while something ran.
+    #[test]
+    fn an_end_after_more_enters_than_one_has_to_last() {
+        let (mut turn, now) = turn(Runs::Command);
+        turn.report(report("", Record::Working), now);
+        turn.report(report("", Record::Done), now);
+        let at = |seconds| now + Duration::from_secs(seconds);
+        turn.enter(true, at(10));
+        turn.enter(true, at(11));
+        turn.report(report("", Record::Working), at(12));
+        turn.report(report("", Record::Done), at(20));
+        assert!(matches!(verdict(&turn, now, at(20) + after(900)), Verdict::Later(Some(_))), "that was the first");
+        turn.report(report("", Record::Working), at(20) + after(950));
+        assert_eq!(verdict(&turn, now, at(80)), Verdict::Later(None), "it says that it works, so it will say more");
+        turn.report(report("", Record::Done), at(90));
+        assert_eq!(verdict(&turn, now, at(93)), stopped(Stop::Done(String::new())));
     }
 
     /// The answer to the last prompt may still be on its way when the next one is typed.

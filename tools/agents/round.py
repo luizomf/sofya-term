@@ -15,7 +15,7 @@ import sys
 import time
 from pathlib import Path
 
-from agents import AGENTS, HOME, folder
+from agents import AGENTS, ENTER, HOME, folder
 from model import OTHER, Asked, Model
 from sofya import STAYS, UNTRIED, DriveError, Window, cant, until
 
@@ -100,6 +100,17 @@ class Round:
         self.note("works", "works", self.window.shown())
         self.end(asked, "Hello from nobody.")
         self.note("answers", "answered", self.window.shown(after="working"))
+
+    def nothing(self) -> None:
+        """Two Enters on its empty line, which begin nothing, and it says nothing of either.
+
+        So does the Enter that sends a command of its own, and the one that chooses in the menu that such a command
+        opened.
+        """
+        for _ in range(2):
+            self.window.person.press(ENTER)
+            time.sleep(2.0)
+        self.note("given nothing", "at rest", self.window.shown(after="working", patience=UNHEARD))
 
     def question(self) -> None:
         self.tell("Please run it").run(self.agent.command)
@@ -255,6 +266,7 @@ class Round:
         parts = {
             self.begin: ["trusts", "starts"],
             self.first_turn: ["works", "answers"],
+            self.nothing: ["given nothing"],
             self.question: ["asks", "allowed", "ends"],
             self.stop: ["stopped"],
             self.failure: ["fails"],

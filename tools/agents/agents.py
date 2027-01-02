@@ -143,6 +143,9 @@ QWEN = Agent(
                 "model": {"name": "mock"},
                 "general": {"enableAutoUpdate": False},
                 "privacy": {"usageStatisticsEnabled": False},
+                # An Enter on its empty line sends the prompt that it suggests, and a round needs one that begins
+                # nothing.
+                "ui": {"enableFollowupSuggestions": False},
             }
         ),
         ".qwen/trustedFolders.json": json.dumps({folder("qwen"): "TRUST_FOLDER"}),
