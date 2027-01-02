@@ -201,8 +201,8 @@ struct Agent {
     given: bool,
     /// The turn that just ended is such a one.
     wanted: bool,
-    /// When its user last pressed a key that stops it.
-    stopped: Option<Instant>,
+    /// When its user last pressed a key that stops it, and whether a turn went on then.
+    stopped: Option<(Instant, bool)>,
     /// The turn that just ended did so by such a key, so its user knows.
     halted: bool,
     /// When a key of its user went to what it asks. Its server says a little later whether it went on with that.
@@ -322,17 +322,27 @@ impl Agent {
             self.lent = self.served && (self.lent || self.owner == Owner::Others);
             self.owner = Owner::User;
         }
-        // The answer to what a turn left asking begins no other turn.
-        if !answers && self.over.take().is_some() {
+        // The answer to what a turn left asking begins no other turn, and nobody waits for one by it.
+        if answers && (self.over.is_some() || self.paused.is_some()) {
+            return;
+        }
+        if self.over.take().is_some() {
             self.look_for_a_wait(now);
         }
         self.given = true;
     }
 
-    /// Its user pressed a key that stops it. They don't wait for the end of what it was doing, and know of it.
+    /// Its user pressed a key that stops it. They don't wait for the end of what it was doing, and know of it. If no
+    /// turn goes on, the key was for what one left, or for something else, such as a menu.
     fn halt(&mut self, now: Instant) {
         self.reply(now);
-        (self.given, self.stopped) = (false, Some(now));
+        let has_turn = self.is_blocked() || self.stop.is_none() && !self.is_waiting;
+        self.stopped = Some((now, has_turn));
+        self.given &= !has_turn;
+    }
+
+    fn was_stopped(&self, now: Instant) -> Option<bool> {
+        self.stopped.filter(|(stopped, _)| now <= *stopped + MOMENT).map(|(_, has_turn)| has_turn)
     }
 
     /// A key of its user went there, maybe to what it asks.
@@ -581,7 +591,7 @@ impl Agent {
             return;
         }
         // Its user stopped it a moment ago. So that turn is over, and what it says of that is no answer.
-        let is_stopped = self.stopped.is_some_and(|stopped| now <= stopped + MOMENT);
+        let is_stopped = self.was_stopped(now) == Some(true);
         let word = if is_stopped { String::new() } else { word };
         let is_unknown = self.owner == Owner::Unknown;
         // One that ended a turn in this way has ended another, which didn't show when it began: long after, or with
@@ -647,6 +657,8 @@ impl Agent {
                 self.unread.clear();
             }
             self.wanted = !is_before && mem::take(&mut self.given);
+            let has_words = matches!(&self.stop, Some(Stop::Done(why)) if !why.is_empty());
+            self.halted |= is_over && !has_words && self.was_stopped(now).is_some();
         }
         let calls = !is_before && is_theirs && is_another;
         self.answered = Some(now);
@@ -1437,6 +1449,49 @@ mod tests {
             assert_eq!((stage.wait(3).sign(), stage.leave().wait(3).sign()), (None, None), "{enter_first}");
             stage.does("").wait(1).speaks("That one is back").says(done()).wait(2);
             assert_eq!(stage.heard(), ["That one is back"], "{enter_first}");
+        }
+    }
+
+    /// As one that closes a menu, or comes too late.
+    #[test]
+    fn a_key_that_stops_no_turn_takes_no_words_from_the_next_end() {
+        let mut stage = Stage::new();
+        stage.touch().give().does("a").wait(30).speaks("One is at it").wait(5).touch().halts().leave();
+        stage.does("").speaks("That one is back").says(done()).wait(3);
+        assert_eq!(stage.heard(), ["That one is back"]);
+    }
+
+    /// Control C may end all that a turn had left.
+    #[test]
+    fn whoever_stops_what_a_turn_left_is_not_called_for_its_end() {
+        for waits in [0, 5] {
+            let mut stage = Stage::new();
+            stage.touch().give().does("a · b").wait(30).speaks("Two are at it").wait(waits).touch().halts();
+            stage.does("").says(done()).leave().wait(300);
+            assert_eq!((stage.heard(), stage.sign()), (vec![], None), "{waits}");
+            stage.touch().give().leave().wait(30).says(done()).wait(3);
+            assert_eq!(stage.heard(), ["Done"], "{waits}: and the next is as any other");
+        }
+        // Its report may say more than that it ended.
+        let mut stage = Stage::new();
+        stage.touch().give().does("a").wait(30).speaks("One is at it").wait(5).touch().halts().leave();
+        stage.does("").says(Stop::Done("That one is back".into())).wait(3);
+        assert_eq!(stage.heard(), ["Done: That one is back"]);
+    }
+
+    /// The answer goes to a helper, so they wait for no turn of the agent by that.
+    #[test]
+    fn the_answer_to_a_helper_makes_nobody_wait_for_a_turn_with_no_words() {
+        for enter_first in [true, false] {
+            let mut stage = Stage::new();
+            stage.touch().give().does("a").wait(30).speaks("One is at it").wait(5).says(asks()).wait(5).touch();
+            if enter_first {
+                stage.enters().works()
+            } else {
+                stage.works().enters()
+            };
+            stage.wait(5).leave().does("").wait(1).speaks("").says(done()).wait(300);
+            assert_eq!((stage.heard(), stage.sign()), (vec![], None), "{enter_first}");
         }
     }
 
