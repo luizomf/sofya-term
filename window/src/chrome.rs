@@ -109,8 +109,9 @@ enum Under {
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Dragged {
     Tab,
-    /// A pane of the session, held this far from its left.
-    Window(u64, f64),
+    /// A pane of the session, held this far from its left. None until the mouse moves: a press also shows an order that
+    /// waited, which may have another one here.
+    Window(u64, Option<f64>),
     /// The line between two terminals, and how much the first part has since it moved.
     Line([u32; 2], Option<f64>),
     /// A terminal, by its header.
@@ -649,6 +650,7 @@ impl Chrome {
                 // winit also tells the place with each click.
                 let is_moved = mouse != self.mouse;
                 if is_moved {
+                    self.take_hold();
                     self.unsure = false;
                     self.mouse = mouse;
                     self.rows.moved(self.target().is_some(), Instant::now());
@@ -712,6 +714,14 @@ impl Chrome {
         }
     }
 
+    /// A click becomes a drag, from where the mouse still is.
+    fn take_hold(&mut self) {
+        let Some(Dragged::Window(id, None)) = self.dragged else { return };
+        let index = self.rows.shown().windows.iter().position(|window| window.id == id).unwrap_or(0);
+        let held = self.strip().hold(index, self.mouse.x * self.window.scale_factor());
+        self.dragged = Some(Dragged::Window(id, Some(held)));
+    }
+
     /// Where something that is dragged goes, with the mouse where it is now.
     fn pull(&mut self, dragged: Dragged) -> Touch {
         if let Dragged::Pane(pane) = dragged {
@@ -729,11 +739,11 @@ impl Chrome {
         let Rows { tabs, tab, windows, .. } = self.rows.shown();
         let (targets, own, place) = match dragged {
             Dragged::Tab => (tabs, *tab, self.row().nearest(x)),
-            Dragged::Window(id, held) => {
+            Dragged::Window(id, Some(held)) => {
                 let index = windows.iter().position(|window| window.id == id).unwrap_or(0);
                 (windows, id, self.strip().place(index, x - held))
             }
-            Dragged::Line(..) | Dragged::Pane(_) => return Touch::Taken,
+            Dragged::Window(_, None) | Dragged::Line(..) | Dragged::Pane(_) => return Touch::Taken,
         };
         if targets.get(place).is_none_or(|target| target.id == own) {
             return Touch::Taken; // it's there already
@@ -763,9 +773,7 @@ impl Chrome {
                 return tab;
             }
             (Under::Windows, Some(Touch::Window(id))) => {
-                let index = self.rows.shown().windows.iter().position(|window| window.id == id).unwrap_or(0);
-                let held = self.strip().hold(index, self.mouse.x * self.window.scale_factor());
-                self.dragged = Some(Dragged::Window(id, held));
+                self.dragged = Some(Dragged::Window(id, None));
                 return Touch::Window(id);
             }
             (Under::Header(..) | Under::Line(_), _) if button != MouseButton::Left => {}
