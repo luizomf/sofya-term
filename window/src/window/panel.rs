@@ -101,7 +101,8 @@ impl TerminalWindow {
     }
 
     /// A click on the button of the title bar that shows and hides the panel: what its key does, wherever the keyboard
-    /// is. The panel isn't asked first, as it is for a key: all it would do is close its menu, and `pin` does.
+    /// is. The panel isn't asked first, as it is for a key: it would close its menu, which `pin` does, and forget the
+    /// mark of a row that left by itself, which stays: an Enter right after the click is dropped once, the safe side.
     pub fn click_pin(&mut self) -> Option<Wish> {
         self.end_remark(true);
         self.glide.stop();
