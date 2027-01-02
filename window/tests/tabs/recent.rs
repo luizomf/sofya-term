@@ -483,6 +483,27 @@ fn a_control_that_goes_up_unheard_leaves_nobody_waiting() {
     assert_eq!(written(), "%3\n");
 }
 
+/// The same moment for a shell beside another, in a window that a tab still shows: it is no place to go, though the
+/// shell where its user was last there, which stands for it, is awake for the list too.
+#[test]
+fn a_shell_beside_another_that_a_command_put_to_sleep_counts_before_its_tab_hears_of_it() {
+    let (mut app, tabs) = open_four("unheard-beside");
+    app.press("20 3", "command");
+    app.until_in(&tabs, "the third", 3);
+    app.press("2 d", "command");
+    app.until_in(&tabs, "a shell beside it, with the keyboard", 5);
+    app.until_the_shell_answers();
+    app.press("21 4", "command");
+    app.until_in(&tabs, "the last again", 4);
+    let _unheard = Unheard::of(&app, 3);
+    app.tap();
+    app.until_in(&tabs, "the one before the window with both", 2);
+    app.tap();
+    app.until_in(&tabs, "back", 4);
+    app.walk_up();
+    app.until_in(&tabs, "and a step goes past it too", 2);
+}
+
 /// Going to a window wakes every shell that it shows. So the session before and the window before are none where a
 /// shell sleeps beside another, as for a step and for a tap.
 #[test]
