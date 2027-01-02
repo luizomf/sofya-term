@@ -295,6 +295,26 @@ fn a_key_is_not_for_the_line_that_took_the_place_of_a_shell_that_left_by_itself(
     }
 }
 
+/// The card of the windows used last knows each by the shell where its user was, and lists it by its first one.
+#[test]
+fn the_card_shows_the_window_that_is_lit_whichever_of_its_shells_it_is_known_by() {
+    let mut several = Several::new("card-several", &[1, 2, 3, 4, 5, 6]);
+    for (visited, pane) in [6, 1, 3, 4, 2, 5].into_iter().enumerate() {
+        several.stage.panes[pane - 1].visited = 1 + visited as u64;
+    }
+    let (mut card, Stage { tabs, list, .. }) = (super::recent::Card::default(), &several.stage);
+    let order = card.open(several.stage.listed(), (tabs, 5, &several.told), list, |_, _| ());
+    assert_eq!(order, [5, 2, 3, 6], "a window is there once, by the shell where they were last");
+    // So low that it shows one window at a time.
+    let low = [0, 0, 1400, 260];
+    for lit in order.iter().chain(order.iter().rev()) {
+        card.show(&order, *lit, low, 2.0);
+        let [left, top, width, height] = card.area().unwrap();
+        let leads = |y: &i32| card.find([f64::from(left + width / 2), f64::from(*y)]) == Some(*lit);
+        assert!((top..top + height).any(|y| leads(&y)), "{lit} is out of sight");
+    }
+}
+
 #[test]
 fn a_window_with_no_name_is_called_by_what_runs_in_it_and_each_is_said_once() {
     use super::look::each_once;

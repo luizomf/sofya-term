@@ -98,7 +98,8 @@ impl Card {
         let has_moved = before.as_ref().is_none_or(|before| before.rows.cursor() != rows.cursor());
         let (scroll, wheel) = before.map_or((0, 0.0), |before| (before.scroll, before.wheel));
         let scroll = plan.limit(scroll, view, look);
-        let lit = Item::Window(lit);
+        // A window with several shells is listed by its first one, whichever it's known by here.
+        let lit = Item::Window(rows.window(lit).unwrap_or(lit));
         let scroll = if has_moved { plan.follow(&rows, &lit, scroll, view, look) } else { scroll };
         self.shown = Some(Shown { rows, plan, frame, scroll, wheel, drawn: None });
     }
