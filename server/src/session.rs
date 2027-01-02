@@ -1380,6 +1380,7 @@ impl<'a> Session<'a> {
         if who == Giver::Window {
             self.give_up_on_a_deaf_agent();
         }
+        let goes_on = types && who == Giver::Window && self.is_offered() && gives(key, &bytes);
         if types && who == Giver::Window {
             if gives(key, &bytes) && self.talk.is_too_soon(Instant::now()) {
                 return Ok(());
@@ -1398,7 +1399,7 @@ impl<'a> Session<'a> {
         }
         if gives || lets_go(key) {
             (self.line, self.has_text) = (Line::None, false);
-            if who == Giver::Window {
+            if who == Giver::Window && !goes_on {
                 self.move_on();
             }
         } else if types && who == Giver::Window && !self.begins_nothing(key) {
