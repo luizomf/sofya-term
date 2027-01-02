@@ -55,6 +55,7 @@ If you also have that window open in Sofya on another Mac, the one where you typ
 It says how it's doing by itself, and there's nothing to set up.
 
 **When its turn ends and a command still runs,** such as a server or a watcher, it says so: the ring stops, and Sofya calls you.
+Another agent that waits for it goes on waiting until that command ends.
 
 **While a subagent works it reports work, whether its turn goes on or not.** So by itself the ring turns until the last one is
 done, and of all that it says meanwhile only a question calls. Two hooks tell Sofya when each turn ends: the first with a
@@ -242,7 +243,8 @@ of other agents are as with the others, and there's nothing to set up.
   whether you trust that: answer it yourself before another agent gives it work.
 - **With its title turned off it says nothing more,** and another agent has to [wait until it's quiet](#a-program-that-doesnt-say-how-it-is): that's
   `ui.dynamicWindowTitle` or `ui.hideWindowTitle` in `~/.gemini/settings.json`. If you hide it in `/settings`, quit Gemini and start it again, or
-  its last sign stays. It can still notify you then, with `general.enableNotifications`.
+  its last sign stays. It can still notify you then, with `general.enableNotifications`. Look at its screen before you type there: Sofya can't
+  tell that it asks something, and an Enter says yes to it.
 - Sofya takes such a title only from a program named `gemini`, while it's the one in front. Started by `npx` or by a script that stays in
   front of it, or at the other end of an `ssh`, it's a program that doesn't say how it is.
 
@@ -293,6 +295,10 @@ was said in it, and nothing is left after you quit. A later version may do it in
 | Cursor, Amp, Droid | not tried | not tried | not tried | not tried |
 
 OpenCode and Gemini CLI say "done" after a request that failed, too.
+
+**"Done" says that its turn is over, and something that it left may still run.** Only Claude Code and Antigravity CLI say that they work until a
+command that they left has ended. For another agent that they started, Claude Code, Grok Build, Copilot, Kimi Code and OpenCode do, while Crush
+and Codex say "done" at once. Gemini CLI waits for that one before it ends its turn.
 
 ## Let an agent use other windows
 
@@ -346,7 +352,7 @@ sofya kill-window -t $pane                       # when you're done with it
 | --- | --- |
 | `ended 1` | the command ended with this exit code |
 | `idle` | the shell is at its prompt |
-| `done` | an agent finished its turn, and what it left in the background. You asked for a result, and a turn that ended with work still going has none yet. One that left a server running never gets here: give a `--timeout`, or wait for a `--text` |
+| `done` | an agent finished its turn. [Some](#what-was-tried) say so only once what they left in the background is over too: you asked for a result, and there's none before that. One of those that left a server running never gets here: give a `--timeout`, or wait for a `--text` |
 | `blocked permission approve …` | an agent asks something, and says so itself. Look, and answer with `send-keys`. A plain `read`, `less` or an editor is a command that still runs |
 | `error …` | a program says that it failed |
 | `found` | what `--text` waited for |
