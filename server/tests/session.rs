@@ -6,13 +6,14 @@ use std::{
     cell::Cell,
     env,
     fs::{self, DirBuilder, File},
+    io,
     net::Shutdown,
     ops::RangeInclusive,
     os::unix::{
         fs::{DirBuilderExt, PermissionsExt},
         net::UnixStream,
     },
-    path::PathBuf,
+    path::{Path, PathBuf},
     process::{self, Child, Command, Stdio},
     sync::atomic::{AtomicBool, Ordering},
     thread,
@@ -153,7 +154,7 @@ impl Window {
     fn ask(&mut self, request: &Request) {
         let mut bytes = vec![];
         pack(request, &mut bytes).unwrap();
-        std::io::Write::write_all(&mut self.stream, &bytes).unwrap();
+        io::Write::write_all(&mut self.stream, &bytes).unwrap();
     }
 
     fn type_in(&mut self, text: &str) {
@@ -181,16 +182,20 @@ impl Window {
         }
     }
 
-    fn hear(&mut self) -> Option<Reply> {
+    /// The next reply, or None once the server is gone. An error when it says nothing for as long as the socket waits.
+    fn listen(&mut self) -> io::Result<Option<Reply>> {
         loop {
             if let Some(reply) = self.inbox.take().unwrap() {
-                return Some(reply);
+                return Ok(Some(reply));
             }
-            let more = self.inbox.fill(&mut self.stream);
-            if !more.unwrap_or_else(|error| panic!("{error}, and the screen says:\n{}", self.frame.text())) {
-                return None;
+            if !self.inbox.fill(&mut self.stream)? {
+                return Ok(None);
             }
         }
+    }
+
+    fn hear(&mut self) -> Option<Reply> {
+        self.listen().unwrap_or_else(|error| panic!("{error}, and the screen says:\n{}", self.frame.text()))
     }
 
     fn see(&mut self, wanted: &str) {
@@ -201,16 +206,26 @@ impl Window {
         self.until(|frame| done(&frame.text()), wanted);
     }
 
+    /// A server that went silent ends this as one that goes on without it does: with what was `wanted`, which tells one
+    /// `see` of a test from the next, and how many screens came meanwhile.
     fn until(&mut self, done: impl Fn(&Frame) -> bool, wanted: &str) {
-        let end = Instant::now() + PATIENCE;
+        let (began, mut screens) = (Instant::now(), 0);
         while !done(&self.frame) {
-            assert!(Instant::now() < end, "{wanted:?} never came; the screen says:\n{}", self.frame.text());
-            match self.hear() {
-                Some(Reply::Screen(screen)) => self.frame.apply(*screen),
-                Some(Reply::Pixels { picture, size, pixels }) => self.frame.collect(picture, size, &pixels),
-                Some(Reply::Clipboard(text)) => self.clipboard = Some(text),
-                Some(Reply::Scrolled(scrolled)) => self.frame.scrolled = scrolled,
-                other => panic!("{wanted:?} never came, but {other:?}; the screen says:\n{}", self.frame.text()),
+            let never = |frame: &Frame| {
+                let (seconds, text) = (began.elapsed().as_secs(), frame.text());
+                format!("{wanted:?} never came in {seconds} s and {screens} screens; the screen says:\n{text}")
+            };
+            assert!(began.elapsed() < PATIENCE, "{}", never(&self.frame));
+            match self.listen() {
+                Ok(Some(Reply::Screen(screen))) => {
+                    screens += 1;
+                    self.frame.apply(*screen);
+                }
+                Ok(Some(Reply::Pixels { picture, size, pixels })) => self.frame.collect(picture, size, &pixels),
+                Ok(Some(Reply::Clipboard(text))) => self.clipboard = Some(text),
+                Ok(Some(Reply::Scrolled(scrolled))) => self.frame.scrolled = scrolled,
+                Ok(other) => panic!("{wanted:?} never came, but {other:?}; the screen says:\n{}", self.frame.text()),
+                Err(error) => panic!("{error}: {}", never(&self.frame)),
             }
         }
     }
@@ -285,7 +300,7 @@ fn a_pane_that_no_window_came_to_see_sleeps_again() {
 fn only_the_user_can_reach_the_socket() {
     let server = Server::start("private", &sh("echo ready; sleep 60"));
     server.window().see("ready"); // it's ready to be reached a moment before it has these permissions
-    let mode = |path: &std::path::Path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
+    let mode = |path: &Path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
     assert_eq!(mode(&server.place.socket), 0o600);
     assert_eq!(mode(server.place.socket.parent().unwrap()), 0o700);
 }
@@ -677,6 +692,72 @@ fn a_shell_goes_on_while_somebody_else_has_the_list() {
     }
 }
 
+/// Holds whoever changes the list in the middle of that, as a slow disk does: the file of another pane is a pipe, and
+/// reading it waits until somebody writes there. Nobody else can read the list meanwhile.
+fn hold_the_list(server: &Server) -> PathBuf {
+    let pipe = server.list.place(8).file;
+    assert!(Command::new("mkfifo").arg(&pipe).status().unwrap().success());
+    pipe
+}
+
+/// Lets them go on, and leaves no pipe to the next reader.
+fn let_go(pipe: &Path) {
+    let mut file = File::options().write(true).open(pipe).unwrap();
+    fs::remove_file(pipe).unwrap();
+    io::Write::write_all(&mut file, b"{}").unwrap();
+}
+
+/// Whoever writes the list waits until the disk has it, and a busy disk once took longer for that than a program left
+/// its words on the screen.
+#[test]
+fn a_disk_that_is_slow_to_take_the_list_holds_neither_the_screen_nor_the_keys() {
+    let server = Server::start("slow-disk", &sh("printf ready; cat"));
+    let pipe = hold_the_list(&server);
+    let mut window = server.window();
+    window.see("ready");
+    // The first one is being written, the next one waits, and there's no room for the last one.
+    for cols in [50, 60] {
+        thread::sleep(Duration::from_millis(1100)); // the writer gets one a second
+        window.ask(&Request::Resize(Size { cols, ..SIZE }));
+    }
+    thread::sleep(Duration::from_millis(1100));
+    window.type_in("typed\r");
+    window.see("typed\ntyped");
+    let_go(&pipe);
+    let size = || server.list.read().unwrap().remove(0).size;
+    let end = Instant::now() + PATIENCE;
+    while size() != Some([60, 10]) {
+        assert!(Instant::now() < end, "it ends at {:?}", size());
+        thread::sleep(Duration::from_millis(10));
+    }
+}
+
+/// The server itself writes the list then, for longer than it would wait for anybody else who does.
+#[test]
+fn a_pane_leaves_the_list_however_long_the_disk_takes() {
+    let mut server = Server::start_as("slow-end", &sh("printf ready; read -r _"), |server| {
+        let home = PathBuf::from(server.get_envs().find(|(name, _)| *name == "HOME").unwrap().1.unwrap());
+        server.stderr(File::create(home.join("complaints")).unwrap());
+    });
+    let complaints = File::open(server.home.join("complaints")).unwrap();
+    let pipe = hold_the_list(&server);
+    let mut window = server.window();
+    window.see("ready");
+    window.type_in("\r");
+    thread::sleep(Duration::from_secs(6));
+    let_go(&pipe);
+    let end = Instant::now() + PATIENCE;
+    let status = loop {
+        if let Some(status) = server.process.try_wait().unwrap() {
+            break status;
+        }
+        assert!(Instant::now() < end, "it's still there");
+        thread::sleep(Duration::from_millis(10));
+    };
+    assert_eq!(io::read_to_string(complaints).unwrap(), "");
+    assert!(status.success() && !server.place.file.exists());
+}
+
 /// It takes these to wake it.
 #[test]
 fn the_list_knows_where_a_shell_is_and_how_large_and_forgets_nothing_else() {
@@ -779,7 +860,7 @@ fn whoever_types_on_as_a_program_ends_sees_how_it_ended() {
         pack(&Request::Text("a".into()), &mut letter).unwrap();
         let hand = thread::spawn(move || {
             for _ in 0..300 {
-                if std::io::Write::write_all(&mut hand, &letter).is_err() {
+                if io::Write::write_all(&mut hand, &letter).is_err() {
                     return; // the server left, which the window hears too
                 }
                 thread::sleep(Duration::from_micros(50));
@@ -1534,13 +1615,17 @@ fn a_shell_that_says_at_its_prompt_that_it_can_tell_pastes_is_asked_nothing_afte
 }
 
 /// A window draws the columns that it has, and `sofya attach` would draw nothing of a screen with others.
+///
+/// Those columns erase the screen. So the program waits for a key before it asks, and not for some time: a server that
+/// got no core for that long would read both at once, and rightly never show what came before.
 #[test]
 fn a_program_that_asks_for_132_columns_leaves_the_screen_with_those_of_its_window() {
-    let server =
-        Server::start("columns", &sh("printf 'before'; sleep 0.3; printf '\\033[?40h\\033[?3hafter'; sleep 60"));
+    let script = "printf 'before'; read -r _; printf '\\033[?40h\\033[?3hafter'; sleep 60";
+    let server = Server::start("columns", &sh(script));
     let mut window = server.window();
     window.see("before");
     let columns = window.frame.cols;
+    window.type_in("\r");
     window.see("after");
     assert_eq!(window.frame.cols, columns);
 }
@@ -2110,7 +2195,7 @@ fn a_held_key_in_vim_inside_tmux_stops_when_it_is_let_go() {
                 [Action::Press, Action::Repeat, Action::Release][usize::from(count > 0) + usize::from(count == LINES)];
             let mut bytes = vec![];
             pack(&key(action), &mut bytes).unwrap();
-            std::io::Write::write_all(&mut hand, &bytes).unwrap();
+            io::Write::write_all(&mut hand, &bytes).unwrap();
         }
     });
     let line = |frame: &Frame| frame.text().split_once("at-")?.1.split_once('-')?.0.parse().ok();

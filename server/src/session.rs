@@ -183,6 +183,7 @@ pub fn run(listener: &UnixListener, command: &[OsString], size: Option<[u16; 2]>
         }
     }
     session.say_goodbye(command.is_empty());
+    session.kept.finish(); // or its writer could have the lock that the pane needs to leave the list
     // A shell that ends with nobody at it may be the first to go as the machine shuts down, and closing its tab would
     // lose it. So this pane stays in sight until it leaves the list. The windows aren't told before that, or they would
     // find this server still here, connect again, and be sent away without end.
