@@ -22,7 +22,6 @@ use crate::{
     line,
     painter::Mark,
     panel::changes_in,
-    pin,
     row::{self, Look, Row, Slot, Wanted, rounded, tint},
     search::{self, Shown},
     settings, signs,
@@ -92,8 +91,6 @@ pub enum Touch {
     Panel,
     /// A click outside of a panel that was over the terminal, which closes it.
     Away,
-    /// A click on the icon that shows and hides the panel beside the terminal.
-    Pin,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -109,8 +106,6 @@ enum Under {
     /// The handle, also where it's over a tab.
     Handle,
     Panel,
-    /// The icon that shows and hides the panel beside the terminal.
-    Pin,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -154,14 +149,16 @@ struct Over {
     scrolled: Scrolled,
 }
 
-/// The size of the window, its scale, and whether the handle shows, and the icon of the panel.
-type Pose = (PhysicalSize<u32>, f32, bool, bool);
+/// The size of the window, its scale, and whether the handle shows.
+type Pose = (PhysicalSize<u32>, f32, bool);
 
 #[expect(clippy::struct_excessive_bools, reason = "each tells of something else")]
 pub struct Chrome {
     window: Arc<Window>,
     grip: Grip,
     bar: bool,
+    /// Whether the button of the title bar is drawn for a panel that is beside the terminal.
+    pinned: bool,
     rows: Still,
     /// What is under the mouse may have changed since it last moved, so a click does nothing.
     unsure: bool,
@@ -172,16 +169,9 @@ pub struct Chrome {
     lit: bool,
     waits: bool,
     /// Where the panel is, and whether it's over the terminal.
-    panel: Option<([i32; 4], Option<pin::Over>)>,
+    panel: Option<([i32; 4], bool)>,
     /// How much of the width only the panel has.
     aside: u32,
-    /// The panel is beside the terminal, or over it since there's no room beside: its icon says so.
-    pinned: bool,
-    /// Whether that icon says what it does, since the mouse is on it.
-    says: pin::Says,
-    /// The mouse is near the top of the window, with a title bar or in full screen too.
-    by_top: bool,
-    pin_look: Option<pin::Look>,
     /// One for each terminal that shows, in no order.
     over: Vec<Over>,
     dots: Vec<(u32, Said)>,
@@ -226,10 +216,15 @@ impl Chrome {
     }
 
     /// `take_drop` gets what is dropped into the window, and where: in points, from the corner at the top left.
-    pub fn new(window: Arc<Window>, take_drop: impl Fn(Vec<Piece>, [f64; 2]) + Send + 'static) -> Self {
-        system::dress_new(&window, take_drop);
+    pub fn new(
+        window: Arc<Window>,
+        take_drop: impl Fn(Vec<Piece>, [f64; 2]) + Send + 'static,
+        pin: impl Fn() + 'static,
+    ) -> Self {
+        system::dress_new(&window, take_drop, pin);
         Self {
             window,
+            pinned: false,
             grip: Grip::default(),
             bar: system::BAR,
             rows: Still::default(),
@@ -240,10 +235,6 @@ impl Chrome {
             waits: false,
             panel: None,
             aside: 0,
-            pinned: false,
-            says: pin::Says::default(),
-            by_top: false,
-            pin_look: None,
             over: vec![],
             dots: vec![],
             header: header::Said::default(),
@@ -478,48 +469,13 @@ impl Chrome {
         self.changes.filter(|_| self.headed().is_some())
     }
 
-    /// Whether that time has come, and the header has to be painted again. It's true once for each change. The same
-    /// for what the icon of the panel says.
+    /// Whether that time has come, and the header has to be painted again. It's true once for each change.
     pub fn tick(&mut self, now: Instant) -> bool {
         let is_time = self.changes.take_if(|changes| *changes <= now).is_some() && self.headed().is_some();
-        let says = self.says.tick(now);
-        if is_time || says {
+        if is_time {
             self.drawn = None;
         }
-        is_time || says
-    }
-
-    /// When the icon of the panel says what it does, if the mouse is on it and it doesn't yet.
-    pub const fn pin_says_at(&self) -> Option<Instant> {
-        self.says.due()
-    }
-
-    /// Tells the icon of the panel whether that is beside the terminal.
-    pub fn show_pin(&mut self, pinned: bool) {
-        if pinned != self.pinned {
-            self.pinned = pinned;
-            self.drawn = None;
-            self.window.request_redraw();
-        }
-    }
-
-    /// Where that icon is: at the end of the window, whatever the panel has of it.
-    fn pin(&self) -> pin::Place {
-        let scale = self.scale();
-        pin::Place { width: self.window.inner_size().width, row: row::height(self.in_row(), scale), scale }
-    }
-
-    fn is_on_pin(&self) -> bool {
-        self.shows_pin() && self.pin().has(self.at())
-    }
-
-    /// Whether that icon has room of its own: beside the tabs, or above the blocks.
-    const fn has_room_for_pin(&self) -> bool {
-        self.in_row() > 1 || self.layout.front().block.is_some()
-    }
-
-    const fn shows_pin(&self) -> bool {
-        pin::is_there(self.has_room_for_pin(), self.by_top, self.search.is_some())
+        is_time
     }
 
     /// Tells it whether the terminal has the keyboard.
@@ -531,14 +487,13 @@ impl Chrome {
     }
 
     /// Where the panel is, if it shows, whether it's over the terminal, and how much of the width only the panel has.
-    pub fn show_panel(&mut self, panel: Option<([i32; 4], Option<pin::Over>)>, aside: u32) {
+    pub fn show_panel(&mut self, panel: Option<([i32; 4], bool)>, aside: u32) {
         if aside != self.aside {
             self.aside = aside;
             self.drawn = None;
         }
         if panel != self.panel {
             self.panel = panel;
-            self.drawn = None; // what is above it is painted here
             self.window.request_redraw();
             // Something else may be under the mouse now.
             self.approach(self.inside.then_some(self.mouse));
@@ -658,6 +613,14 @@ impl Chrome {
     /// Where the search bar goes: its corner and size, in pixels.
     pub fn search_area(&self) -> [i32; 4] {
         search::area(self.layout.front().inside, self.scale())
+    }
+
+    /// Tells the button of the title bar whether a click would hide the panel beside the terminal, or show it.
+    pub fn show_pin(&mut self, is_open: bool) {
+        if self.pinned != is_open {
+            self.pinned = is_open;
+            system::show_pin(&self.window, is_open);
+        }
     }
 
     /// Shows or hides the title bar. The size of the window stays, so the terminal's changes.
@@ -790,18 +753,10 @@ impl Chrome {
     }
 
     fn press(&mut self, button: MouseButton) -> Touch {
-        if self.under == Under::Pin {
-            // It never moves, so a second click there means it too.
-            if self.says.click() {
-                self.drawn = None;
-                self.window.request_redraw();
-            }
-            return if button == MouseButton::Left { Touch::Pin } else { Touch::Taken };
-        }
         if self.under == Under::Panel {
             return Touch::Panel;
         }
-        if self.panel.is_some_and(|(_, over)| over.is_some()) {
+        if self.panel.is_some_and(|(_, floats)| floats) {
             return Touch::Away;
         }
         let target = self.target().filter(|_| button == MouseButton::Left);
@@ -837,7 +792,7 @@ impl Chrome {
                 return share.map_or(Touch::Taken, |share| Touch::Line(line.between, share));
             }
             (Under::Search, _) => return Touch::Search,
-            (Under::Tabs, None) | (Under::Windows | Under::Panel | Under::Pin, _) => {}
+            (Under::Tabs, None) | (Under::Windows | Under::Panel, _) => {}
             // It may still become a click on the tab.
             (Under::Handle, Some(_)) if !self.grip.is_double_click() => self.pressed = Some(self.mouse),
             (Under::Handle, _) => self.grab(),
@@ -846,8 +801,7 @@ impl Chrome {
     }
 
     fn row(&self) -> Row {
-        let scale = self.scale();
-        Row { tabs: self.in_row(), width: pin::before(self.window.inner_size().width, self.aside, scale), scale }
+        Row { tabs: self.in_row(), width: self.width(), scale: self.scale() }
     }
 
     const fn strip(&self) -> Strip<'_> {
@@ -881,7 +835,7 @@ impl Chrome {
         // What is carried brings the tabs to where these dots are.
         let handle = (self.near || is_above) && !self.is_full_screen() && self.carried().is_none();
         let size = self.window.inner_size();
-        let key = (size, row.scale, handle, self.shows_pin());
+        let key = (size, row.scale, handle);
         if self.drawn.as_ref().is_none_or(|(old, _)| *old != key) {
             let mut marks = vec![];
             let has_row = row::height(row.tabs, row.scale) > 0;
@@ -908,7 +862,6 @@ impl Chrome {
                     marks.extend(address::marks(address, inside, *at_top, row.scale, look));
                 }
             }
-            marks.extend(self.pin_marks());
             marks.extend(header); // below the border, whose corners are round
             for (_, area, lit) in self.layout.clone().lit_blocks(self.lit) {
                 marks.extend(self.block_look().border(area, block::edge(lit)));
@@ -932,7 +885,7 @@ impl Chrome {
             }
             let calls = hides_a_call(self.rows.shown(), self.in_row(), self.status);
             if handle || calls {
-                let middle = i16::try_from(self.width() / 2).unwrap_or(i16::MAX);
+                let middle = i16::try_from(row.width / 2).unwrap_or(i16::MAX);
                 let scale = dots::step(row.scale);
                 // Between the edge of the window and the tabs there's hardly any room.
                 let drop = match (row.tabs > 1, is_above) {
@@ -945,27 +898,6 @@ impl Chrome {
             self.drawn = Some((key, marks));
         }
         self.drawn.as_ref().map_or(&[], |(_, marks)| marks)
-    }
-
-    /// The icon of the panel, and what it says once the mouse has stayed on it.
-    fn pin_marks(&mut self) -> Vec<Mark> {
-        let (place, scale) = (self.pin(), self.scale());
-        let over_letters = !self.has_room_for_pin();
-        let background = settings::now().theme.colors.background;
-        let over = self.panel.and_then(|(area, over)| Some((area, over?)));
-        let mut marks: Vec<_> = pin::above(&place, !over_letters, over, background).into_iter().collect();
-        if !self.shows_pin() {
-            return marks;
-        }
-        let look = self.pin_look.take().filter(|look| look.scale.total_cmp(&scale).is_eq());
-        let look = self.pin_look.insert(look.unwrap_or_else(|| pin::Look::new(scale)));
-        let said = if self.says == pin::Says::Now { look.tip(&place, self.pinned) } else { vec![] };
-        if over_letters {
-            marks.push(pin::Look::plate(&place, &said, background));
-        }
-        marks.push(look.marks(&place, self.pinned, self.under == Under::Pin));
-        marks.extend(said);
-        marks
     }
 
     fn dots_of_terminals(&mut self) -> Vec<Mark> {
@@ -995,20 +927,12 @@ impl Chrome {
         let at = at.filter(|_| self.lent == 0);
         let target = at.and_then(|_| self.target());
         let on_panel = at.is_some_and(|at| self.is_on_panel(at));
-        let by_top = at.is_some_and(|at| at.y < NEAR);
-        if by_top != self.by_top {
-            self.by_top = by_top;
-            self.window.request_redraw();
-        }
-        let on_pin = at.is_some() && self.is_on_pin();
         let among = at.and_then(|_| self.among_terminals());
         let on_search = at.is_some_and(|at| self.search.is_some() && self.is_on_search(at));
         let at = at.filter(|_| !self.bar && !self.is_full_screen());
         let width = f64::from(self.width()) / self.window.scale_factor();
         let near = at.is_some_and(|at| at.y < NEAR);
-        let under = if on_pin {
-            Under::Pin
-        } else if on_panel {
+        let under = if on_panel {
             Under::Panel
         } else if at.is_some_and(|at| is_on_handle(at, width)) {
             Under::Handle
@@ -1026,11 +950,10 @@ impl Chrome {
             self.window.set_cursor(cursor(under));
         }
         if under != self.under {
-            if [under, self.under].iter().any(|one| matches!(one, Under::Header(..) | Under::Line(_) | Under::Pin)) {
+            if [under, self.under].iter().any(|one| matches!(one, Under::Header(..) | Under::Line(_))) {
                 self.drawn = None;
                 self.window.request_redraw();
             }
-            self.says.point(under == Under::Pin, Instant::now());
             self.under = under;
         }
         if ours {
@@ -1099,12 +1022,11 @@ impl Chrome {
     /// The tabs while something is carried, which also come over a window that shows none.
     fn tabs_marks(&mut self) -> Vec<Mark> {
         let (row, scale) = (self.carried_row(), self.scale());
-        // Behind them all the way, also where the icon of the panel is.
-        let wide = i32::try_from(self.width()).unwrap_or(i32::MAX);
         let look = self.look.take().filter(|look| look.scale.total_cmp(&scale).is_eq());
         let look = self.look.insert(look.unwrap_or_else(|| Look::new(scale)));
         let Rows { tabs, tab, .. } = self.rows.shown();
         let on = if let Some(Landing::Tab(id)) = self.landing { id } else { *tab };
+        let wide = i32::try_from(row.width).unwrap_or(i32::MAX);
         let mut marks = vec![block::solid([0, 0, wide, row.depth()], settings::now().theme.colors.background)];
         marks.extend(row.marks_for(tabs, [*tab, on], &self.barred, look));
         if let Some(Landing::Between(index, _)) = self.landing {
@@ -1120,10 +1042,7 @@ impl Chrome {
     /// Where what is carried is over the tabs, and the ids of these. The first number is how much of the top they take.
     pub fn slot(&self) -> (i32, Option<Slot>, Vec<u64>) {
         let row = self.carried_row();
-        // The icon of the panel is after the last tab, and what is let go over it is for the end of the row.
-        let [x, y] = self.at();
-        let x = if x < f64::from(self.width()) { x.min(f64::from(row.width) - 1.0) } else { x };
-        (row.depth(), row.slot([x, y]), self.rows.shown().tabs.iter().map(|tab| tab.id).collect())
+        (row.depth(), row.slot(self.at()), self.rows.shown().tabs.iter().map(|tab| tab.id).collect())
     }
 
     /// The header under the mouse.

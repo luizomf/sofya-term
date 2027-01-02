@@ -190,7 +190,7 @@ impl Panel {
         self.open.as_ref().is_some_and(|open| open.pinned)
     }
 
-    /// Whether a pinned one is in sight, which its key and its icon would close. Out of sight they bring it.
+    /// Whether a pinned one is in sight, which its key and its button would close. Out of sight they bring it.
     pub fn shows_pinned(&self) -> bool {
         self.is_pinned() && self.area().is_some()
     }
@@ -708,9 +708,8 @@ impl Panel {
         let look = self.look.take().filter(|look| look.scale.total_cmp(&scale).is_eq());
         let look = self.look.insert(look.unwrap_or_else(|| Look::new(scale)));
         let size = size.map(|side| i32::try_from(side).unwrap_or(i32::MAX));
-        // Beside the terminal it goes down to the end of the window. Its icon is above it, and the tabs are only over the
-        // terminal.
-        let (top, foot) = (i32::from(top), is_beside.then_some(foot));
+        // Beside the terminal it's as high as the window, and the tabs are only over the terminal.
+        let (top, foot) = if is_beside { (0, Some(foot)) } else { (top.into(), None) };
         open.rows.set_beside(is_beside);
         let folds = open.rows.fold().is_some();
         // The width doesn't depend on what is listed.
@@ -794,8 +793,7 @@ impl Panel {
         self.press_key(&key, event.text.as_deref(), modifiers, shortcut, event.repeat)
     }
 
-    /// Does this without a key, as from a menu. The panel has to take it: see `takes`.
-    #[cfg(target_os = "macos")]
+    /// Does this without a key, as from a menu or a button. The panel has to take it: see `takes`.
     pub fn choose_shortcut(&mut self, shortcut: Shortcut) -> Wish {
         let no_key = Key::Unidentified(winit::keyboard::NativeKey::Unidentified);
         self.press_key(&no_key, None, ModifiersState::empty(), Some(shortcut), false)
@@ -1478,10 +1476,10 @@ mod tests {
         assert!(stage.panel.shows_pinned());
         let narrow = Place { size: [1450, 2100], ..PLACE };
         assert_eq!((stage.panel.fit(narrow), stage.panel.area()), (0, None), "there's no room for both");
-        assert!(!stage.panel.shows_pinned(), "so its icon brings it");
+        assert!(!stage.panel.shows_pinned(), "so its button brings it");
         stage.panel.begin_typing();
         assert!(stage.panel.floats() && stage.panel.area().is_some(), "but it's there when it's called");
-        assert!(stage.panel.shows_pinned(), "and its icon takes it away");
+        assert!(stage.panel.shows_pinned(), "and its button takes it away");
         stage.panel.leave();
         assert!(stage.panel.is_pinned() && stage.panel.area().is_none());
         assert_eq!(stage.panel.fit(PLACE), 736);
@@ -1491,7 +1489,7 @@ mod tests {
         assert!(!stage.panel.is_open());
         stage.open([false, true]);
         assert_eq!((stage.panel.room(), stage.panel.floats()), (0, true), "over the terminal, which keeps its size");
-        assert!(!stage.panel.shows_pinned(), "one that isn't pinned leaves its icon as it was");
+        assert!(!stage.panel.shows_pinned(), "one that isn't pinned leaves its button as it was");
     }
 
     #[test]
@@ -1515,22 +1513,14 @@ mod tests {
     }
 
     #[test]
-    fn a_pinned_one_goes_down_to_the_end_of_the_window_whatever_is_in_it_and_both_are_under_the_tabs() {
+    fn a_pinned_one_is_as_high_as_the_window_whatever_is_in_it_and_one_that_floats_is_under_the_tabs() {
         let mut stage = Stage::new("high", 2);
         stage.open([true, false]);
         let [_, top, _, height] = stage.panel.area().unwrap();
-        assert_eq!([top, top + height], [60 + 16, 2100 - 16], "its icon is above it");
+        assert_eq!([top, top + height], [16, 2100 - 16]);
         stage.panel.pin(false);
         stage.panel.begin_typing();
         assert_eq!(stage.panel.area().unwrap()[1], 60 + 16);
-
-        // With no tabs its icon is there, and both begin right below it.
-        let below = i32::from(crate::pin::band(0, 2.0));
-        stage.panel.fit(Place { top: 0, ..PLACE });
-        assert_eq!(stage.panel.area().unwrap()[1], below);
-        stage.panel.pin(true);
-        let [_, top, _, height] = stage.panel.area().unwrap();
-        assert_eq!([top, top + height], [below, 2100 - 16]);
     }
 
     #[test]

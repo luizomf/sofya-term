@@ -298,7 +298,7 @@ fn the_right_button_opens_a_menu_that_ends_what_is_under_it() {
     let (mut app, _) = App::with_garden("right", 1);
     app.call_panel();
     app.say("keys garden");
-    app.say("right-click 700 98");
+    app.say("right-click 700 88");
     app.press("126 up", ""); // the last line, End
     app.enter();
     thread::sleep(NOTHING_LOST);

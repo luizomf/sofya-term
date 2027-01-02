@@ -1,38 +1,59 @@
-//! The icon at the right end of the top of a window, which shows and hides the panel beside the terminal. The window is
-//! 960 by 640, and the icon is in its last 26 points, as high as the tabs, or 18 points with no tabs.
+//! The button at the right end of the title bar, which shows and hides the panel beside the terminal. It's there only
+//! while the bar is.
 
-use std::{fs, thread, time::Duration};
+use std::{cell::RefCell, fs, thread, time::Duration};
 
-use super::{App, far::until, three_tabs};
+use super::{App, far::until};
 
-/// On the icon, with tabs and with none.
-const ICON: &str = "click 939 12";
+const SHOWS: &str = "Show the panel  ⇧⌘S";
+const HIDES: &str = "Hide the panel  ⇧⌘S";
 
 impl App {
-    /// The pane of each tab, in their order, as saved.
-    fn order(&self) -> Vec<u64> {
-        let saved = fs::read(self.folder.join("windows.json")).unwrap_or_default();
-        let saved: serde_json::Value = serde_json::from_slice(&saved).unwrap_or_default();
-        let tabs = saved["windows"][0]["tabs"].as_array().cloned().unwrap_or_default();
-        tabs.iter().filter_map(|tab| tab["pane"].as_u64()).collect()
+    /// What the button says, or `none` while there's none to see.
+    fn button(&mut self) -> String {
+        let file = self.folder.join("bar-button");
+        let _ = fs::remove_file(&file); // from the last time
+        self.say("bar-button");
+        until("nobody says whether it has a button", || file.exists(), String::new);
+        fs::read_to_string(file).unwrap()
     }
 
-    fn until_shown(&self, what: &str, pane: u64) {
-        until(what, || self.shown() == Some(pane), || format!("{:?} of {:?}", self.shown(), self.order()));
+    fn until_the_button_says(&mut self, why: &str, wanted: &str) {
+        let says = RefCell::new(String::new());
+        let asks = || {
+            *says.borrow_mut() = self.button();
+            *says.borrow() == wanted
+        };
+        until(why, asks, || says.borrow().clone());
+    }
+
+    fn toggle_bar(&mut self) {
+        self.press("17 t", "option+command");
+    }
+
+    /// Whether each window has its panel beside the terminal, as saved.
+    fn pinned(&self) -> Vec<bool> {
+        let saved = fs::read(self.folder.join("windows.json")).unwrap_or_default();
+        let saved: serde_json::Value = serde_json::from_slice(&saved).unwrap_or_default();
+        let windows = saved["windows"].as_array().cloned().unwrap_or_default();
+        windows.iter().map(|window| window["pinned"] == true).collect()
     }
 }
 
 #[test]
-fn a_click_on_the_icon_shows_the_panel_beside_the_terminal_as_its_key_does_and_another_there_hides_it() {
-    let mut app = App::open("icon");
+fn a_click_on_the_button_of_the_title_bar_shows_the_panel_beside_the_terminal_as_its_key_does_and_another_hides_it() {
+    let mut app = App::open("button");
     let first = sofya_panes::name_after(Some(&app.folder));
     app.until("it opens", &[&first], 1);
     app.until_the_shell_answers();
-    let wide = app.columns();
     app.run(&["new", "-d", "-s", "garden"]);
+    app.toggle_bar();
+    app.until_the_button_says("it comes with the bar", SHOWS);
+    let wide = app.columns();
 
-    app.say(ICON);
+    app.say("click-bar-button");
     app.until_pinned(true);
+    app.until_the_button_says("a click would hide it now", HIDES);
     app.say("keys garden");
     app.enter_until(&["garden"]);
     app.until("the panel had the keyboard, as with its key", &["garden"], 2);
@@ -40,81 +61,59 @@ fn a_click_on_the_icon_shows_the_panel_beside_the_terminal_as_its_key_does_and_a
     let narrow = app.columns();
     assert!(narrow < wide, "it's beside the terminal: {narrow} of {wide}");
 
-    app.say("right-click 939 12");
-    app.until_the_shell_answers();
-    assert_eq!(app.columns(), narrow, "the other button is for nothing there");
-    app.say(ICON);
+    app.say("click-bar-button");
     app.until_pinned(false);
+    app.until_the_button_says("and show it again", SHOWS);
     assert_eq!(app.columns(), wide, "closed with the keyboard in the terminal");
 
-    // The mouse hasn't moved, and the panel that came took no click from it.
-    app.say(ICON);
+    app.say("click-bar-button");
     app.until_pinned(true);
-    app.say(ICON);
+    app.say("click-bar-button");
     app.until_pinned(false);
     assert_eq!(app.columns(), wide, "closed with the keyboard in the panel");
 
-    // With one tab it's over the end of the first row, where the bar of a search is.
-    app.press("3 f", "command");
-    app.say(ICON);
-    app.say("keys ls");
+    // The key tells the button too.
+    app.press("1 s", "shift+command");
+    app.until_pinned(true);
+    app.until_the_button_says("the key showed it", HIDES);
+}
+
+#[test]
+fn a_window_with_no_title_bar_has_no_button_and_gives_it_no_room() {
+    let mut app = App::open("button-none");
+    app.until_the_shell_answers();
+    let size = app.size();
+    assert_eq!(app.button(), "none", "a window opens with no bar");
+    app.say("click-bar-button");
+    // Where it was before it went to the bar: the first row of the terminal, which is the program's.
+    app.say("click 939 12");
+    app.until_the_shell_answers();
+    assert_eq!((app.pinned(), app.size()), (vec![false], size), "nothing there shows the panel");
+
+    app.press("1 s", "shift+command");
+    app.until_pinned(true);
+    assert_eq!(app.button(), "none", "nor with the panel");
+    app.toggle_bar();
+    app.until_the_button_says("it comes as the panel is", HIDES);
+    app.toggle_bar();
+    app.until_the_button_says("and goes with the bar", "none");
+    app.say("click-bar-button");
     thread::sleep(Duration::from_millis(300)); // for what must not come
-    app.until_pinned(false);
-    app.press("53 x", "");
-    app.until_the_shell_answers();
-    assert_eq!(app.columns(), wide, "the click was for the bar");
-    app.say(ICON);
-    app.until_pinned(true);
+    assert_eq!(app.pinned(), [true], "one that hides takes no click");
 }
 
+/// The orders of a test go to the first window, and the keyboard is in the last one that opened.
 #[test]
-fn the_icon_takes_no_click_from_a_tab_and_no_tab_takes_one_from_it() {
-    let mut app = App::open("icon-tabs");
-    three_tabs(&mut app);
-    app.press("18 1", "command");
-    app.until_shown("the first tab", 1);
-    app.say(ICON);
-    app.until_pinned(true);
-    app.say(ICON);
-    app.until_pinned(false);
-    assert_eq!(app.shown(), Some(1), "no tab is there");
-    // The tabs end before it: the third one begins where the second would still be if they went to the edge.
-    app.say("click 632 15");
-    app.until_shown("the third tab", 3);
-    app.press("18 1", "command");
-    app.until_shown("the first tab", 1);
-    app.say("click 925 15");
-    app.until_shown("the last tab ends right before it", 3);
-
-    // A tab that the mouse leaves there goes to the end, and the icon does nothing.
-    app.say("grab 160 15");
-    app.say("drag 400 15");
-    app.say("drag 939 15");
-    app.say("release 939 15");
-    until("the first one is the last", || app.order() == [2, 3, 1], || format!("{:?}", app.order()));
-    app.until_pinned(false);
-    app.say(ICON);
-    app.until_pinned(true);
-    app.say(ICON);
-    app.until_pinned(false);
-    assert_eq!(app.order(), [2, 3, 1]);
-}
-
-/// The panel is over the terminal there, and leaves at a click elsewhere. One on the icon is for the icon.
-#[test]
-fn the_icon_is_there_in_a_window_with_hardly_any_room_for_its_tabs_and_none_beside_the_terminal() {
-    let mut app = App::open("icon-narrow");
-    three_tabs(&mut app);
-    app.say("size 260 640");
+fn the_button_is_for_its_own_window_and_not_for_the_one_in_front() {
+    let mut app = App::open_with("button-two", |folder| fs::write(folder.join("stays"), "").unwrap());
     app.until_the_shell_answers();
-    app.press("18 1", "command");
-    app.until_shown("the first tab", 1);
-    app.say("click 239 12");
-    app.until_pinned(true);
-    app.say("click 239 12");
-    app.until_pinned(false);
-    app.until_the_shell_answers();
-    assert_eq!(app.shown(), Some(1), "no tab is there");
-    app.say("click 225 15");
-    app.until_shown("the last tab ends right before it", 3);
+    app.toggle_bar();
+    app.until_the_button_says("it comes with the bar", SHOWS);
+    app.press("45 n", "command");
+    until("another window", || app.pinned().len() == 2, || format!("{:?}", app.pinned()));
+    app.say("click-bar-button");
+    until("the panel of the first one", || app.pinned() == [true, false], || format!("{:?}", app.pinned()));
+    app.until_the_button_says("which says so", HIDES);
+    app.say("click-bar-button");
+    until("and it goes", || app.pinned() == [false, false], || format!("{:?}", app.pinned()));
 }

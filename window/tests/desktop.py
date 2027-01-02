@@ -49,8 +49,6 @@ ABOVE_TAB = 41
 TILDE, ACUTE, CEDILLA = 40, 26, 39
 # KDE's title bar: its height, and the distance of two buttons from its right end.
 BAR, CROSS, FULL = 46, 19, 49
-# Where the icon of the panel is, from the right end of the window and from the top of what the app draws.
-PIN = 21, 15
 NOTICES, NOTICES_PATH = "org.freedesktop.Notifications", "/org/freedesktop/Notifications"
 # As on many desktops, this bus only starts the program that shows notifications, once somebody sends one. KDE's own
 # programs would crash here, one after the other.
@@ -319,22 +317,10 @@ class Desk:
         paste = ["wl-paste", "--no-newline", *more]
         return subprocess.run(paste, env=self.env, check=False, capture_output=True, text=True).stdout
 
-    def size(self) -> list[int]:
-        """What the program in the first window knows of its size: rows, and then columns."""
-        asked = ["stty", "-F", f"/proc/{self.panes('pane_pid')[0]}/fd/0", "size"]
-        return [int(side) for side in subprocess.run(asked, check=True, capture_output=True, text=True).stdout.split()]
-
     def rows(self) -> int:
-        return self.size()[0]
-
-    def pin(self, bar: int, where: str) -> None:
-        """A click on the icon at the top right shows the panel beside the terminal, and another hides it."""
-        window, wide = self.window(), self.size()[1]
-        icon = window["x"] + window["width"] - PIN[0], window["y"] + bar + PIN[1]
-        self.hands.click(*icon)
-        self.until(f"{where}, the icon of the panel shows it beside the terminal", lambda: self.size()[1] < wide - 20)
-        self.hands.click(*icon)
-        self.until("and hides it", lambda: self.size()[1] == wide)
+        """What the program in the first window knows of its size."""
+        asked = ["stty", "-F", f"/proc/{self.panes('pane_pid')[0]}/fd/0", "size"]
+        return int(subprocess.run(asked, check=True, capture_output=True, text=True).stdout.split()[0])
 
 
 def shape_window(desk: Desk) -> None:
@@ -861,11 +847,9 @@ def put_there(desk: Desk) -> None:
 def lose_bar(desk: Desk) -> None:
     hands, rows = desk.hands, desk.rows()
     hands.press(ALT, KEYS["1"])
-    desk.pin(BAR, "under the bar of KDE")
     hands.press(CONTROL, SHIFT, F11)
     desk.until("with no bar the terminal has its room", lambda: desk.rows() > rows)
     time.sleep(0.3)
-    desk.pin(0, "with no bar")
     window = desk.window()
     corner = window["x"] + window["width"] - 2, window["y"] + window["height"] - 2
     hands.drag(corner, (-150, -100))

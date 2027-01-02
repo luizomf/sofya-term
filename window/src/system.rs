@@ -35,7 +35,7 @@ use crate::{
     menu::{Choice, menus},
     open::Target,
     painter::{Gpu, Mark, Part},
-    reserve, settings, signs,
+    pin, reserve, settings, signs,
     tab::AppEvent,
 };
 
@@ -76,9 +76,15 @@ pub fn attributes(attributes: WindowAttributes) -> WindowAttributes {
         .with_accepts_first_mouse(false)
 }
 
-pub fn dress_new(window: &Window, take_drop: impl Fn(Vec<Piece>, [f64; 2]) + Send + 'static) {
+/// `pin` hears each click on the button of the title bar that shows and hides the panel.
+pub fn dress_new(window: &Window, take_drop: impl Fn(Vec<Piece>, [f64; 2]) + Send + 'static, pin: impl Fn() + 'static) {
     let Some(native) = native(window) else { return };
     native.setBackgroundColor(Some(&background()));
+    if sofya_app::add_button(&native, pin) {
+        show_pin(window, false);
+    } else {
+        eprintln!("the title bar will have no button for the panel");
+    }
     // Otherwise the system would still drag the window by where the bar was, which is now the first rows of text.
     native.setMovable(false);
     if let Some(view) = native.contentView() {
@@ -163,9 +169,19 @@ pub fn set_bar(window: &Window, shows: bool) -> bool {
             button.setHidden(!shows);
         }
     }
+    sofya_app::show_button(&native, shows);
     // A new style takes the keyboard from the contents.
     native.makeFirstResponder(native.contentView().as_deref().map(|view| &**view));
     true
+}
+
+/// Draws the button of the title bar for a panel that is beside the terminal, or for none there. It's in the bar, and
+/// hides with it.
+pub fn show_pin(window: &Window, is_open: bool) {
+    let Some(native) = native(window) else { return };
+    let (lines, says) = (pin::lines(is_open), pin::says(is_open));
+    let face = sofya_app::Face { lines: &lines, side: pin::SIDE, thick: pin::THICK, says: &says };
+    sofya_app::draw_button(&native, &face);
 }
 
 /// How the mouse moves and resizes a window. On a Mac the system handles its edges, with a bar or without.

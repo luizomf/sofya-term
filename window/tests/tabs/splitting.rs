@@ -300,44 +300,44 @@ fn share(list: &List) -> Option<f64> {
     })
 }
 
-/// The window is 960 by 640, and the header comes when the mouse is above the first row, which begins 33 points down.
+/// The window is 960 by 640, and the header comes when the mouse is above the first row.
 #[test]
 fn the_header_of_a_shell_splits_it_gives_it_all_the_room_and_closes_it_wherever_the_keyboard_is() {
     let mut app = App::with_two("header");
     assert_eq!(app.shown(), Some(2));
     let [_, half] = app.size();
-    app.say("click 839 20");
+    app.say("click 839 16");
     until_drawn(&app.list, "beside the one at the right", &["(2 | (3 | 4))", "1"]);
     app.until_at("where the keyboard is now", 4);
     app.until_the_shell_answers();
 
-    app.say("click 423 20");
+    app.say("click 423 16");
     app.until_at("the one at the left", 2);
     until("has all the room", || app.size()[1] > 2 * half, String::new);
-    app.say("click 899 20");
+    app.say("click 899 16");
     until("and gives it back", || app.size()[1] == half, String::new);
-    app.say("click 393 20");
+    app.say("click 393 16");
     until_drawn(&app.list, "one below it", &["((2 - 5) | (3 | 4))", "1"]);
     app.until_at("in front", 5);
     app.until_the_shell_answers();
 
     app.say("click 929 300");
     app.until_at("a click in another, far from its header", 4);
-    app.say("click 929 35");
+    app.say("click 929 31");
     assert!(app.size()[0] > 0, "the first row is of the shell, and no button is there");
-    app.say("click 760 20");
+    app.say("click 760 16");
     assert!(app.size()[0] > 0, "what is typed takes the header away from over it");
-    app.say("click 929 35");
-    app.say("click 200 20");
-    app.say("click 929 35"); // straight from the header of another
+    app.say("click 929 31");
+    app.say("click 200 16");
+    app.say("click 929 31"); // straight from the header of another
     thread::sleep(Duration::from_millis(300)); // for what must not come
     until_drawn(&app.list, "all are there", &["((2 - 5) | (3 | 4))", "1"]);
-    app.say("grab 929 20");
+    app.say("grab 929 16");
     app.say("drag 929 300");
     app.say("release 929 300");
     thread::sleep(Duration::from_millis(300));
     until_drawn(&app.list, "its user thought again", &["((2 - 5) | (3 | 4))", "1"]);
-    app.say("click 929 20");
+    app.say("click 929 16");
     until_drawn(&app.list, "it only waited, so it ends", &["((2 - 5) | 3)", "1"]);
 }
 
@@ -431,15 +431,15 @@ fn a_shell_goes_by_its_header_to_where_it_is_let_go_and_nowhere_if_its_user_give
     until_drawn(&app.list, "they change places", &["(4 | (3 - 2))", "1"]);
     app.until_at("and the keyboard goes along", 4);
 
-    app.lift([100, 22], [720, 540]);
+    app.lift([100, 18], [720, 540]);
     app.press("53 \u{1b}", "");
     app.say("release 720 540");
     assert!(app.size()[0] > 0, "the key is not for the program");
     until_drawn(&app.list, "it stays", &["(4 | (3 - 2))", "1"]);
-    app.carry([100, 22], [300, 300]);
+    app.carry([100, 18], [300, 300]);
     until_drawn(&app.list, "over itself it stays too", &["(4 | (3 - 2))", "1"]);
 
-    app.carry([100, 22], [480, 602]);
+    app.carry([100, 18], [480, 602]);
     until_drawn(&app.list, "along the whole window", &["((3 - 2) - 4)", "1"]);
 
     app.lift([100, 420], [480, 30]);
@@ -465,7 +465,7 @@ fn the_status_line_hides_while_the_mouse_has_a_shell_or_a_line_and_that_goes_on(
     app.say("release 700 320");
     until("it stays", || share(&app.list).is_some_and(|share| share > 0.7), || format!("{:?}", share(&app.list)));
 
-    app.lift([100, 22], [800, 300]);
+    app.lift([100, 18], [800, 300]);
     app.run(&["set", "-g", "status", "on"]);
     app.until_lines("a row less", rows);
     app.say("release 800 300");
@@ -515,7 +515,7 @@ fn a_shell_goes_to_another_tab_or_to_one_of_its_own() {
     until_drawn(&app.list, "below the one that is alone", &["(2 - 3)", "1", "4"]);
     app.until("and there is the keyboard", &["garden", &own], 3);
 
-    app.carry([700, 332], [466, 15]); // the row ends before the icon of the panel, and this is its middle
+    app.carry([700, 332], [480, 15]);
     app.until_tabs("a tab between the two", &["garden", &format!("{own}-2"), &own]);
     app.until_at("with it", 3);
     until_drawn(&app.list, "all alone", &["2", "1", "4", "3"]);
@@ -633,14 +633,14 @@ fn whoever_splits_on_another_machine_begins_its_file_again_too() {
 #[test]
 fn a_shell_gets_a_tab_of_its_own_after_the_one_where_it_is_or_before_it() {
     let mut app = App::with_two("own-tab");
-    app.carry([700, 22], [300, 15]);
+    app.carry([700, 18], [300, 15]);
     until("a tab after it", || app.tabs().len() == 2, || format!("{:?}", app.tabs()));
     assert_eq!(app.tabs()[0], "garden", "what was there stays where it was");
     app.until_at("with it", 3);
     until_drawn(&app.list, "both alone", &["2", "1", "3"]);
 
     let mut app = App::with_two("own-tab-before");
-    app.carry([700, 22], [6, 15]);
+    app.carry([700, 18], [6, 15]);
     until("a tab before it", || app.tabs().len() == 2, || format!("{:?}", app.tabs()));
     assert_eq!(app.tabs()[1], "garden", "its end is before it");
 }
@@ -963,17 +963,4 @@ fn keys_go_to_the_next_shell_and_to_the_one_before_in_a_ring() {
     }
     app.say("prefix 31 o");
     app.until_at("as in tmux", 3);
-}
-
-/// The icon of the panel is after the last tab, so what the mouse leaves on it is for the end of the row, as it was
-/// when the row went that far. The icon does nothing with it.
-#[test]
-fn a_shell_that_the_mouse_leaves_on_the_icon_of_the_panel_gets_a_tab_at_the_end() {
-    let mut app = App::with_two("carried-to-icon");
-    app.carry([700, 22], [939, 12]);
-    until_drawn(&app.list, "a window of its own", &["2", "1", "3"]);
-    app.until_at("which is in front", 3);
-    app.until_pinned(false);
-    app.say("click 939 15");
-    app.until_pinned(true);
 }

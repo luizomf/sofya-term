@@ -198,8 +198,7 @@ this one, a little to the side, or a little smaller where the screen is full.
 
 ## The panel
 
-`Cmd+P` opens it, and so does a click on the icon at the top right of the window, which [keeps it beside the
-terminal](#beside-the-terminal). Type a few letters of a session or a window, and press Enter to go there. For a session called `garden`,
+`Cmd+P` opens it. Type a few letters of a session or a window, and press Enter to go there. For a session called `garden`,
 `gar` is enough, `gar2` is its second window, and `gar notes` the one called `notes`. With nothing typed, Enter goes back to the
 window where you were before.
 
@@ -232,19 +231,17 @@ first on its machine. At the left is [the sign](#the-signs) of how each window i
 | a click with the right button | what you can do with that window |
 | `Ctrl+U`, `Ctrl+W` | delete what you typed, or one word of it |
 | `Esc`, `Cmd+P`, `Cmd+W`, a click outside | close it |
-| `Shift+Cmd+S`, `Shift+Cmd+P`, a click on its icon | pin it, or close it when it's pinned |
-
-### Beside the terminal
-
-The icon at the top right of the window, a window with its right side marked, shows the panel there and hides it, as `Shift+Cmd+S`
-does. Its side is full while the panel is there, and the mouse that stays on it is told what a click does. A terminal alone, with no
-tabs over it, has its first row there: so the icon comes when the mouse is near the top of the window, as the three dots that move the
-window do.
+| `Shift+Cmd+S`, `Shift+Cmd+P` | pin it, or close it when it's pinned |
 
 **Pinned,** it stays beside the terminal and says more: what each agent asks or does, in its own words, and after a minute for how
 long, or what a turn that is over left running. What sleeps is folded into one line at the bottom, blue while you're in one of them. A click opens it, and it stays open, the
 next time too, until another click there. While the mouse or the keyboard is in the panel, every window keeps its place. Enter,
 `Esc` or a click on the terminal gives the keyboard back, and `Cmd+P` searches again.
+
+On a Mac, a window with its title bar (`Option+Cmd+T`) has a button for this at the right end of the bar: a window with its right
+side marked. A click shows the panel beside the terminal and another hides it, as `Shift+Cmd+S` does, and the side is full while the
+panel is there. With no title bar there's no button, and on Linux the bar has none either, since the desktop draws it, and the one
+that Sofya has under GNOME takes no button: there the key does it.
 
 ### Back and forth
 
@@ -387,7 +384,7 @@ does, and `docs.rs/x` doesn't, since it looks like a file. A file is only shown 
 | all the room for this one, and back; the program's when there's only one | `Shift+Cmd+Enter` | `Ctrl+Shift+Alt+Enter` |
 | **Get around** | | |
 | the panel | `Cmd+P` | `Ctrl+Shift+P` |
-| the panel, pinned; a click on the icon at the top right does the same | `Shift+Cmd+S`, `Shift+Cmd+P` | `Ctrl+Shift+Alt+S`, `Ctrl+Shift+Alt+P` |
+| the panel, pinned | `Shift+Cmd+S`, `Shift+Cmd+P` | `Ctrl+Shift+Alt+S`, `Ctrl+Shift+Alt+P` |
 | the next window that needs you | `Cmd+J` | `Ctrl+Shift+J` |
 | [back to the window used before](#back-and-forth); hold `Ctrl` for the list, and `Shift` goes up | `Ctrl` and the key above `Tab` | the same |
 | the next awake window, [down the panel](#one-by-one), and the one above | `Shift+Cmd+J`, `Shift+Cmd+K` | `Ctrl+Shift+Alt+J`, `Ctrl+Shift+Alt+K` |

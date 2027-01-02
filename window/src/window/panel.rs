@@ -11,9 +11,10 @@ use winit::{
 use super::{LINES_PER_NOTCH, TerminalWindow, scale, teller, whole_notches};
 use crate::{
     app::Wish,
-    keys, layout,
+    keys::{self, Shortcut},
+    layout,
     panel::{self, Found},
-    pin, row,
+    row,
     shells::Listed,
     tab::{AppEvent, Tab},
 };
@@ -48,7 +49,7 @@ impl TerminalWindow {
     /// Opens the panel pinned, or pins the one that's open, or closes a pinned one. If a pinned one is out of sight,
     /// since there's no room beside the terminal, it opens.
     pub(super) fn toggle_pin(&mut self) {
-        if self.panel.shows_pinned() {
+        if self.panel.is_pinned() && self.panel.area().is_some() {
             if self.panel.is_typing() {
                 self.stop_composing();
             }
@@ -99,6 +100,19 @@ impl TerminalWindow {
         }
     }
 
+    /// A click on the button of the title bar that shows and hides the panel: what its key does, wherever the keyboard
+    /// is.
+    pub fn click_pin(&mut self) -> Option<Wish> {
+        self.end_remark(true);
+        self.glide.stop();
+        self.wait_for_key(false);
+        if self.panel.is_typing() {
+            let wish = self.panel.choose_shortcut(Shortcut::Pin);
+            return self.grant(wish);
+        }
+        self.obey(Shortcut::Pin)
+    }
+
     /// Fits the panel in the window, and has it painted if something is new.
     pub(super) fn show_panel(&mut self) {
         let scale = scale(&self.window);
@@ -107,9 +121,8 @@ impl TerminalWindow {
         let aside = self.panel.fit(panel::Place { size: self.size, top, scale, foot });
         self.chrome.show_pin(self.panel.shows_pinned());
         self.light_up();
-        let card = self.card.area().map(|area| (area, Some(pin::Over::Card)));
-        let panel = || Some((self.panel.area()?, self.panel.floats().then_some(pin::Over::Panel)));
-        self.chrome.show_panel(card.or_else(panel), aside);
+        let card = self.card.area().map(|area| (area, true));
+        self.chrome.show_panel(card.or_else(|| Some((self.panel.area()?, self.panel.floats()))), aside);
         if self.panel.is_stale() {
             self.window.request_redraw();
         }

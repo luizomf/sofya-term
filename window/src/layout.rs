@@ -8,7 +8,6 @@ use sofya_wire::Size;
 
 use crate::{
     block::{BORDER, GAP, PADDING, RADIUS, border},
-    pin,
     row::{self, whole},
     window::{grid_size, origin},
 };
@@ -17,6 +16,9 @@ use crate::{
 const AIR: f32 = 8.0;
 /// The least height of the panel's foot.
 const LEAST_FOOT: f32 = 24.0;
+/// In logical pixels: the space above several terminals with no row of tabs. The handle of the window is there, and each
+/// of them has one of its own.
+const ROOF: f32 = 14.0;
 /// The least columns and rows of a terminal beside another, while the window has room for them.
 const LEAST: [i32; 2] = [10, 2];
 
@@ -226,15 +228,13 @@ impl Layout {
 
     /// Beside the panel, or beside each other, they are blocks, with the row of panes below them.
     fn blocks(given: &Given<'_>) -> Self {
-        let &Given { shape, front, size, scale, tabs, aside, cell, capital, has_strip, .. } = given;
+        let &Given { shape, front, is_split, size, scale, tabs, aside, cell, capital, has_strip } = given;
         let [width, height] = size.map(near);
-        let [gap, padding] = [GAP, PADDING].map(|length| i32::from(whole(length * scale)));
+        let [gap, roof, padding] = [GAP, ROOF, PADDING].map(|length| i32::from(whole(length * scale)));
         let under = if has_strip { under(cell[1], scale) } else { gap };
         let row = i32::from(row::height(tabs, scale));
-        // With no tabs the handle of the window is above them, since each of several terminals has one of its own, and
-        // the icon of the panel, which begins as far down when it's beside them.
-        let top = if row == 0 { pin::band(0, scale).into() } else { row + gap };
-        let left = gap;
+        let over = if row == 0 && is_split { roof } else { gap };
+        let (left, top) = (gap, row + over);
         let right = (width - near(aside) - gap).max(left);
         let bottom = (height - under).max(top);
         let least = [0, 1].map(|axis| LEAST[axis] * i32::from(cell[axis]) + 2 * padding);
@@ -551,23 +551,6 @@ mod tests {
         assert_eq!(lit(false), []);
     }
 
-    /// Its icon is at the top of the window, and the panel begins below that.
-    #[test]
-    fn with_no_tabs_a_terminal_beside_the_panel_begins_where_the_panel_does() {
-        let below = i32::from(pin::band(0, 2.0));
-        let alone = Layout::new(&Given { tabs: 1, ..given(13.0, 2.0) });
-        assert_eq!(alone.front().block.unwrap()[1], below);
-        let shape = three([0.6, 0.5]);
-        let several = Layout::new(&Given { shape: &shape, is_split: true, tabs: 1, ..given(13.0, 2.0) });
-        assert!(several.places().filter_map(|place| place.block).any(|block| block[1] == below));
-        let with_tabs = Layout::new(&given(13.0, 2.0));
-        assert_eq!(
-            with_tabs.front().block.unwrap()[1],
-            i32::from(row::height(3, 2.0)) + 16,
-            "as far as from the edges"
-        );
-    }
-
     #[test]
     fn several_fill_the_room_of_one_with_a_gap_between_them() {
         for (aside, tabs) in [(0, 1), (0, 3), (ASIDE, 1), (ASIDE, 3)] {
@@ -581,7 +564,7 @@ mod tests {
             );
             let [second, first, third] = [0, 1, 2].map(|at| layout.places().nth(at).unwrap().block.unwrap());
             let right = near(SIZE[0] - aside) - 16;
-            let top = i32::from(row::height(tabs, 2.0)) + if tabs == 1 { 36 } else { 16 };
+            let top = i32::from(row::height(tabs, 2.0)) + if tabs == 1 { 28 } else { 16 };
             assert_eq!([first[0], first[1]], [16, top]);
             assert_eq!([second[0], second[1]], [first[0] + first[2] + 16, top]);
             assert_eq!([third[0], third[1]], [second[0], top + second[3] + 16]);
