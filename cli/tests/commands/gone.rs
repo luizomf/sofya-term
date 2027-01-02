@@ -81,6 +81,30 @@ fn nothing_is_said_to_an_agent_that_died_until_it_is_meant_for_the_shell() {
     assert_eq!(home.file("heard"), "one\ntwo\n");
 }
 
+/// A shell beside another has a server of its own, and whoever writes to it by its place in the window gets the same
+/// answer. The shell that shares the window takes what it's given.
+#[test]
+fn nothing_is_said_to_an_agent_that_died_in_a_shell_beside_another() {
+    let home = Home::with_an_agent("gone-beside");
+    assert_eq!(home.with_zsh(&["split-window", "-dP", "-F", "#{pane_id}", "-t", "%1"]), (0, "%2".into()));
+    let (_, shells) = home.with_zsh(&["list-panes", "-t", "%1", "-F", "#{session_name}:#{window_index}.#{pane_index}"]);
+    let shells: Vec<_> = shells.lines().collect();
+    assert!(shells.len() == 2 && shells[0].ends_with(":1.1") && shells[1].ends_with(":1.2"), "{shells:?}");
+    home.begin();
+    assert_eq!(home.type_there(&["one"]), (0, "done".into()));
+    home.kill_the_agent();
+    for target in ["%1", shells[0]] {
+        for more in [&[MESSAGE][..], &["--no-wait", MESSAGE], &["--anyway", MESSAGE]] {
+            let (code, why) = home.with_zsh(&[&["type", "-t", target, "--timeout", "20", "--enter"], more].concat());
+            assert!(code == 1 && why.contains("isn't in %1 any more") && why.contains("--shell"), "{target}: {why}");
+        }
+    }
+    assert!(!home.folder.join("ran").exists());
+    let beside = ["type", "-t", shells[1], "--timeout", "20", "--enter", "touch beside"];
+    assert_eq!(home.with_zsh(&beside), (0, "ended 0".into()), "that one is a shell, and always was");
+    assert!(home.folder.join("beside").exists());
+}
+
 #[test]
 fn a_window_that_slept_since_is_not_woken_to_run_a_message() {
     let home = Home::with_an_agent("gone-asleep");
