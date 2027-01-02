@@ -7,7 +7,7 @@ use winit::{
     platform::modifier_supplement::KeyEventExtModifierSupplement,
 };
 
-use crate::walk::Way;
+use crate::{calls::Hand, walk::Way};
 
 pub const MAC: bool = cfg!(target_os = "macos");
 
@@ -305,10 +305,22 @@ pub fn translate(event: &KeyEvent, modifiers: ModifiersState, option: Side) -> R
 }
 
 /// Whether it's an Enter that sends something. With a modifier, agents take it for a line break.
-pub fn is_enter(request: &Request) -> bool {
+fn is_enter(request: &Request) -> bool {
     let Request::Key(key) = request else { return false };
     let is_plain = !(key.shift || key.ctrl || key.alt);
     is_plain && key.action == Action::Press && ["Enter", "NumpadEnter"].contains(&key.code.as_str())
+}
+
+/// None for what no program reads as typed, such as the release of a key.
+pub fn hand(request: &Request) -> Option<Hand> {
+    let key = match request {
+        _ if is_enter(request) => return Some(Hand::Enter),
+        Request::Key(key) if key.action == Action::Press => key,
+        Request::Text(_) | Request::Paste(_) | Request::PasteAnyway(_) => return Some(Hand::Other),
+        _ => return None,
+    };
+    let is_escape = key.code == "Escape" && !(key.shift || key.ctrl || key.alt);
+    Some(if is_escape || key.ctrl && key.plain == Some('c') { Hand::Stop } else { Hand::Other })
 }
 
 /// Whether a modifier is down, which has these two keys. winit tells of the key first, and updates the modifiers later.
@@ -356,6 +368,26 @@ fn describe(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_a_hand_gave_says_whether_a_program_got_something_or_stops() {
+        let key = |code: &str, plain: Option<char>, ctrl, action| {
+            let text = plain.map(String::from);
+            Request::Key(Key { code: code.into(), action, shift: false, ctrl, alt: false, plain, text })
+        };
+        let press = |code: &str, plain, ctrl| hand(&key(code, plain, ctrl, Action::Press));
+        assert_eq!(press("Enter", None, false), Some(Hand::Enter));
+        assert_eq!(press("NumpadEnter", None, false), Some(Hand::Enter));
+        assert_eq!(press("Enter", None, true), Some(Hand::Other), "a line break for an agent");
+        assert_eq!(press("Escape", None, false), Some(Hand::Stop));
+        assert_eq!(press("KeyC", Some('c'), true), Some(Hand::Stop));
+        assert_eq!(press("KeyC", Some('c'), false), Some(Hand::Other));
+        assert_eq!(press("Digit1", Some('1'), false), Some(Hand::Other), "the number of a choice");
+        assert_eq!(hand(&Request::Text("é".into())), Some(Hand::Other));
+        assert_eq!(hand(&key("Escape", None, false, Action::Release)), None);
+        assert_eq!(hand(&key("Enter", None, false, Action::Release)), None);
+        assert_eq!(hand(&Request::Focus(true)), None);
+    }
 
     fn letter(plain: &str, code: KeyCode, text: &str, modifiers: ModifiersState) -> Key {
         beside(Side::Left, plain, code, text, modifiers)

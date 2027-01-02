@@ -104,7 +104,9 @@ fn an_app_that_starts_again_knows_whose_the_work_is() {
     let_go(&work, "gone");
     until_logged(&work, "ask gone");
     let_go(&garden, "gone");
-    app.until_called("only for what is theirs", &["3|garden:1 · bash||Needs you: tea?"]);
+    // They left as it answered, so the app before called for that.
+    let calls = ["Done", "Needs you: tea?"].map(|said| format!("3|garden:1 · bash||{said}"));
+    app.until_called("only for what is theirs", &[&calls[0], &calls[1]]);
 }
 
 #[test]

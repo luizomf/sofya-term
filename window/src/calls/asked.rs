@@ -1,8 +1,8 @@
 //! A question of one agent that another one brings to the user.
 //!
 //! An agent that works for another one never calls. But if the other one was told of its question and then ended a turn
-//! with it still open, nobody is left to answer but the user, who talks with that other one. An Enter may have had its
-//! two calls by then, and the user would only find a check.
+//! with it still open, nobody is left to answer but the user, who talks with that other one. The end of that turn calls
+//! them for what it had to say, and a while later the question does, if it's still open and they haven't been there.
 //!
 //! What the other one said then isn't known, and neither is whether it was about that. So each question calls once. Only
 //! this app remembers that: after it starts again, a question that is still open may call once more.
@@ -53,14 +53,16 @@ impl Calls {
             let asked = self.left_open(pane);
             let words = self.words(&asked);
             let Some(agent) = self.agents.get_mut(&pane) else { continue };
-            let (Some(words), Some(unseen)) = (words, &mut agent.unseen) else { continue }; // or somebody saw that end
-            let has_called = agent.called.is_some_and(|called| called >= rested);
-            // One that is still to come is for this now.
-            let before = if has_called { None } else { unseen.call.replace(now) };
-            agent.brings = Some(Brings { asked, words, before });
-            if has_called {
-                self.note_brought(pane);
+            let Some(words) = words else { continue };
+            // It had nothing to say at that end, and nobody has been there since.
+            if agent.unseen.is_none() && agent.hushed.take().is_some() {
+                agent.miss(Some(now), now);
             }
+            let Some(unseen) = &mut agent.unseen else { continue }; // somebody saw that end
+            let has_called = agent.called.is_some_and(|called| called >= rested);
+            // One that is still to come is for this now. After one that went, the question is still news.
+            let before = unseen.call.replace(now).filter(|_| !has_called);
+            agent.brings = Some(Brings { asked, words, before });
         }
     }
 
@@ -146,7 +148,7 @@ mod tests {
                 stage.says(pane, Some(Stop::Idle));
             }
             stage.calls.give(FIRST, stage.now);
-            stage.works(FIRST).passes(SECOND).works(WORKER).waits(FIRST).passes(2 * CHAT);
+            stage.works(FIRST).passes(SECOND).works(WORKER).waits(FIRST);
             assert_eq!(stage.takes(), ["Answered, and something of it still runs"]);
             stage
         }
@@ -209,92 +211,85 @@ mod tests {
     }
 
     const BRINGS: &str = "Another agent waits for an answer: approve rm";
+    const STILL: &str = "Answered, and something of it still runs";
 
+    /// First for what the first one had to say, and then for the question, if that's still open a while later.
     #[test]
-    fn a_question_that_the_first_agent_leaves_open_calls_once() {
+    fn the_end_of_a_turn_that_leaves_a_question_open_calls_for_it_too() {
+        const ASKS: &str = "Another agent waits for an answer: approve rm";
         let goes_on: fn(&mut Stage) = |stage| _ = stage.waits(FIRST);
         let is_done: fn(&mut Stage) = |stage| _ = stage.says(FIRST, Some(Stop::Done("may I?".into())));
-        for ends in [goes_on, is_done] {
+        for (ends, own) in [(goes_on, STILL), (is_done, "Done: may I?")] {
             let mut stage = Stage::new();
-            ends(stage.works(FIRST).passes(SECOND));
-            stage.takes(); // the end of it all has a call of its own
             stage.asks("approve rm");
             assert_eq!(stage.takes(), [""; 0], "nobody was told of it");
             ends(stage.is_told());
-            assert_eq!(stage.passes(9 * SECOND).heard, []);
-            assert_eq!(stage.passes(SECOND).heard, [(FIRST, BRINGS.to_owned())]);
-            stage.heard.clear();
+            assert_eq!(stage.takes(), [own, ASKS]);
             assert_eq!(stage.calls.told()[&FIRST].sign, Some(Sign::Ended));
             assert_eq!(stage.calls.told()[&WORKER].sign, Some(Sign::OtherAsks));
             ends(stage.works(FIRST).passes(SECOND));
-            assert_eq!(stage.takes(), [""; 0], "the next end is no news of that question");
-            stage.works(WORKER).passes(SECOND).asks("approve rm");
-            ends(stage.works(FIRST).passes(SECOND));
-            assert_eq!(stage.takes(), [""; 0], "a new one, and nobody was told of that");
-            ends(stage.is_told());
-            assert_eq!(stage.takes(), [BRINGS], "now it was");
+            assert_eq!(stage.takes(), [own], "the next end is no news of that question");
         }
+    }
+
+    /// The user reads what the first one says, so its end doesn't call them. Then they go, and the question is still
+    /// there.
+    #[test]
+    fn a_question_that_the_first_agent_leaves_open_calls_once_whoever_was_there() {
+        let mut stage = Stage::new();
+        stage.eyes.insert(FIRST, stage.now);
+        stage.asks("approve rm").is_told().waits(FIRST);
+        assert_eq!(stage.passes(119 * SECOND).heard, [], "they may be reading");
+        assert_eq!(stage.takes(), [BRINGS]);
+        stage.eyes.clear();
+        stage.works(WORKER).passes(SECOND).asks("approve rm").works(FIRST).passes(SECOND).waits(FIRST);
+        assert_eq!(stage.takes(), [STILL], "a new one, and nobody was told of that");
+    }
+
+    /// One that says what it answered, and had no words at the end of that turn.
+    #[test]
+    fn a_question_calls_after_a_turn_that_ended_with_no_words() {
+        let mut stage = Stage::new();
+        stage.works(FIRST).passes(SECOND);
+        stage.calls.hear(FIRST, Heard::Word("Two of them are done".into()), stage.now);
+        assert_eq!(stage.waits(FIRST).takes(), ["Two of them are done"]);
+        stage.works(FIRST).passes(2 * SECOND);
+        stage.calls.hear(FIRST, Heard::Word(String::new()), stage.now);
+        assert_eq!(stage.takes(), [""; 0], "it had nothing to say");
+        stage.asks("approve rm").is_told();
+        stage.calls.hear(FIRST, Heard::Word(String::new()), stage.now);
+        assert_eq!(stage.passes(9 * SECOND).heard, []);
+        assert_eq!(stage.takes(), [BRINGS]);
     }
 
     #[test]
     fn a_question_that_the_first_agent_answers_calls_nobody() {
         let mut stage = Stage::new();
+        stage.eyes.insert(FIRST, stage.now);
         stage.asks("approve rm").is_told().works(WORKER).waits(FIRST);
-        assert_eq!(stage.takes(), [""; 0]);
+        assert_eq!(stage.takes(), [STILL], "nobody touched it for long");
+        stage.eyes.insert(FIRST, stage.now);
         stage.asks("approve rm").is_told().waits(FIRST).passes(SECOND).works(WORKER);
-        assert_eq!(stage.takes(), [""; 0], "the answer takes a moment to be taken");
+        assert_eq!(stage.takes(), [STILL], "the answer takes a moment to be taken");
+        stage.eyes.insert(FIRST, stage.now);
         stage.asks("approve rm").is_told().waits(FIRST).passes(SECOND).works(FIRST).passes(CHAT).works(WORKER);
-        assert_eq!(stage.waits(FIRST).takes(), [""; 0], "it only took a breath");
+        assert_eq!(stage.waits(FIRST).takes(), [STILL], "it only took a breath");
     }
 
     /// The user reads what the first one says, or has just read it.
     #[test]
     fn whoever_saw_that_end_is_not_called() {
         let mut stage = Stage::new();
+        stage.eyes.insert(FIRST, stage.now);
         stage.asks("approve rm").is_told().waits(FIRST).passes(2 * SECOND);
-        stage.calls.see(&[FIRST], stage.now);
+        stage.eyes.insert(FIRST, stage.now);
         assert_eq!(stage.takes(), [""; 0]);
         let mut stage = Stage::new();
         stage.eyes.insert(FIRST, stage.now);
         stage.asks("approve rm").is_told().waits(FIRST).passes(110 * SECOND);
         assert_eq!(stage.heard, [], "they may be reading");
         stage.works(FIRST).passes(SECOND).works(WORKER).waits(FIRST);
-        assert_eq!(stage.takes(), [""; 0], "and it has its answer before they were gone");
-        let mut stage = Stage::new();
-        stage.eyes.insert(FIRST, stage.now);
-        stage.asks("approve rm").is_told().waits(FIRST).passes(CHAT).works(WORKER);
-        assert_eq!(stage.takes(), [""; 0], "somebody else answered it while they were reading");
-        let mut stage = Stage::new();
-        stage.eyes.insert(FIRST, stage.now);
-        stage.asks("approve rm").is_told().waits(FIRST).passes(CHAT).works(FIRST).passes(SECOND).waits(FIRST);
-        assert_eq!(stage.takes(), [BRINGS], "nobody was called for it before");
-    }
-
-    #[test]
-    fn an_end_that_calls_by_itself_calls_once() {
-        for (long, call) in [(2 * CHAT, "Done: may I?"), (SECOND, BRINGS)] {
-            let mut stage = Stage::new();
-            stage.calls.give(FIRST, stage.now);
-            stage.works(FIRST).passes(long).asks("approve rm").is_told().says(FIRST, Some(Stop::Done("may I?".into())));
-            assert_eq!(stage.takes(), [call]);
-            stage.works(FIRST).passes(SECOND).waits(FIRST);
-            assert_eq!(stage.takes(), [""; 0], "that was the call for the question too");
-        }
-    }
-
-    /// It rings while its user may be reading, which is its first answer to what they just typed.
-    #[test]
-    fn a_call_of_its_own_comes_no_sooner_because_of_a_question() {
-        let mut stage = Stage::new();
-        stage.asks("approve rm").is_told();
-        stage.calls.give(FIRST, stage.now);
-        stage.eyes.insert(FIRST, stage.now);
-        stage.passes(SECOND / 2).waits(FIRST).passes(12 * SECOND);
-        stage.calls.hear(FIRST, Heard::Word(String::new()), stage.now);
-        stage.eyes.clear();
-        assert_eq!(stage.passes(47 * SECOND).heard, [], "they gave it something less than a minute ago");
-        assert_eq!(stage.takes(), ["Answered, and something of it still runs"], "the next end brings the question");
-        assert_eq!(stage.works(FIRST).passes(SECOND).waits(FIRST).takes(), [BRINGS]);
+        assert_eq!(stage.takes(), [STILL], "and it has its answer before they were gone");
     }
 
     #[test]
@@ -306,9 +301,10 @@ mod tests {
         stage.works(THIRD).passes(2 * CHAT).asks("approve rm").is_told();
         let asked = stage.calls.agents[&FIRST].asked.clone();
         stage.calls.hear(THIRD, Heard::Asked(asked), stage.now);
-        stage.calls.agents.get_mut(&THIRD).unwrap().enter = None;
-        stage.waits(FIRST).waits(THIRD).passes(CHAT);
-        assert_eq!(stage.heard.len(), 1, "{:?}", stage.heard);
+        stage.eyes = HashMap::from([(FIRST, stage.now), (THIRD, stage.now)]);
+        stage.waits(FIRST).waits(THIRD).passes(Duration::from_hours(1));
+        let brought = stage.heard.iter().filter(|(_, words)| words == BRINGS).count();
+        assert_eq!((brought, stage.heard.len()), (1, 2), "{:?}", stage.heard);
     }
 
     /// A worker that has workers of its own is no reason to call, and neither is a question of an agent of the user.
@@ -319,6 +315,7 @@ mod tests {
         stage.asks("approve rm").is_told().waits(FIRST);
         assert_eq!(stage.takes(), [""; 0]);
         let mut stage = Stage::new();
+        stage.eyes.insert(FIRST, stage.now);
         stage.asks("").is_told().waits(FIRST);
         assert_eq!(stage.takes(), ["Another agent waits for an answer"], "one with no words");
     }

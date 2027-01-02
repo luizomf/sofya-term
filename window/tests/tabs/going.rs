@@ -159,7 +159,8 @@ fn a_call_knows_what_runs_in_a_window_without_asking_its_server() {
     app.run(&["type", "-t", "%1", "--enter", "--no-wait", "--anyway", "ask now"]);
     until("and again", || fs::read_to_string(&log).unwrap().ends_with("ask now\n"), String::new);
     let _frozen = Frozen::new(&app, 1);
-    until("it calls again", || app.called().len() == 2, || format!("{:?}", app.called()));
+    until("it calls again", || app.called().len() == 3, || format!("{:?}", app.called()));
     let call = format!("1|bash · {first}||Needs you: tea?");
-    assert_eq!(app.called(), [&*call, &call]);
+    // Its server was still in doubt about that Enter when it notified, which is then the end of a turn.
+    assert_eq!(app.called(), [&*call, &format!("1|bash · {first}||It waits"), &call]);
 }

@@ -3,8 +3,8 @@
 use super::{far::far, *};
 
 /// Reports its state as an agent does. When it stops it also rings and notifies, a little later. `ask gone` waits until
-/// the test lets `gone` go on. After a `tell`, something that it started goes on. With `give` it has the agent in `work`
-/// ask something, and hears of that.
+/// the test lets `gone` go on. After a `tell`, something that it started goes on, and so it does after a `ring`, which
+/// is how it ends a turn with nothing to say. With `give` it has the agent in `work` ask something, and hears of that.
 pub const AGENT: &str = r#"
 say() { printf '\033]7501;%s\a' "$1"; }
 say 'state=idle:app=agent'
@@ -16,6 +16,7 @@ while read -r line; do
     *'ask '*) say 'state=blocked:kind=question:msg=dGVhPw=='; sleep 1.5; printf '\a\033]777;notify;Agent;It waits\a' ;;
     *'give '*) "$2" type -t work --enter 'ask now' >> "$1"; say 'state=done' ;;
     *'tell '*) printf '\033]777;notify;Agent;Answered\a' ;;
+    *'ring '*) printf '\a' ;;
     *) say 'state=done' ;;
   esac
   echo "$line" >> "$1"
@@ -140,7 +141,7 @@ fn a_notification_of_another_machine_says_which_whatever_the_title_there() {
 }
 
 #[test]
-fn an_agent_calls_once_for_whoever_gave_it_something_and_never_for_a_command() {
+fn an_agent_calls_whoever_typed_to_it_and_never_one_that_only_commands_gave_work() {
     let mut app = App::open("calls");
     let first = sofya_panes::name_after(Some(&app.folder));
     app.until("it opens", &[&first], 1);
@@ -163,15 +164,16 @@ fn an_agent_calls_once_for_whoever_gave_it_something_and_never_for_a_command() {
     let call = format!("1|bash · {first}||Needs you: tea?");
     app.until_called("it needs them", &[&call]);
 
-    // A command gives it work, as another agent does. It answers, and long after the Enter of its user it asks
-    // something. Its answer calls nobody, but the question is for its user.
+    // A command gives it more, as one that works for it does when that is done. It stays theirs, so its answer calls
+    // them, and so does what it asks long after their Enter.
     app.run(&["type", "-t", "%1", "--enter", "--no-wait", "--anyway", "go now"]);
     until_logged(&log, "go now");
     thread::sleep(4 * SETTLED);
     app.run(&["type", "-t", "%1", "--enter", "--no-wait", "--anyway", "ask now"]);
     until_logged(&log, "ask now");
     thread::sleep(LONG_ENOUGH);
-    assert_eq!(app.called(), [&*call, &call], "nobody else can answer");
+    let answer = format!("1|bash · {first}||Done");
+    assert_eq!(app.called(), [&*call, &answer, &call], "it answers them, and nobody else can answer it");
 
     app.say("answer 1");
     app.until("a click goes there, in the same tab", &[&first], 1);
@@ -182,7 +184,7 @@ fn an_agent_calls_once_for_whoever_gave_it_something_and_never_for_a_command() {
     app.until("in another tab", &[&first, &format!("{first}-2")], 3);
     app.until_the_shell_answers();
     let_go(&log, "later");
-    far::until("again", || app.called().len() == 3, || format!("{:?}", app.called()));
+    far::until("again", || app.called().len() == 4, || format!("{:?}", app.called()));
 
     // A program that isn't an agent notifies by itself.
     let oven = log.with_extension("oven");
@@ -191,8 +193,8 @@ fn an_agent_calls_once_for_whoever_gave_it_something_and_never_for_a_command() {
     app.press("18 1", "command");
     app.until("they went away again", &[&first, &format!("{first}-2")], 1);
     let_go(&log, "oven");
-    far::until("the oven", || app.called().len() == 4, || format!("{:?}", app.called()));
-    assert!(app.called()[3].starts_with("3|Oven|") && app.called()[3].ends_with("|Ready"), "{:?}", app.called());
+    far::until("the oven", || app.called().len() == 5, || format!("{:?}", app.called()));
+    assert!(app.called()[4].starts_with("3|Oven|") && app.called()[4].ends_with("|Ready"), "{:?}", app.called());
 
     app.say("text go now");
     thread::sleep(SETTLED);
@@ -204,10 +206,10 @@ fn an_agent_calls_once_for_whoever_gave_it_something_and_never_for_a_command() {
     let_go(&log, "film");
     until_logged(&log, "ask film");
     thread::sleep(LONG_ENOUGH);
-    assert_eq!(app.called().len(), 4, "it would be in the recording");
+    assert_eq!(app.called().len(), 5, "it would be in the recording");
     fs::remove_file(app.folder.join("watched")).unwrap();
-    far::until("once it's over", || app.called().len() == 5, || format!("{:?}", app.called()));
-    assert_eq!(app.called()[4], call);
+    far::until("once it's over", || app.called().len() == 6, || format!("{:?}", app.called()));
+    assert_eq!(app.called()[5], call);
 
     // An agent that only got its work from commands.
     let (agent, theirs) = (app.folder.join("agent"), app.folder.join("theirs"));
@@ -216,7 +218,7 @@ fn an_agent_calls_once_for_whoever_gave_it_something_and_never_for_a_command() {
     app.run(&["type", "-t", "work", "--enter", "--no-wait", "ask now"]);
     until_logged(&theirs, "ask now");
     thread::sleep(LONG_ENOUGH);
-    assert_eq!(app.called().len(), 5, "that's for whoever typed it");
+    assert_eq!(app.called().len(), 6, "that's for whoever typed it");
 }
 
 /// The Enter that opened it may have given it something too, as in `agent "do this"`.
@@ -239,8 +241,40 @@ fn an_agent_that_they_have_just_opened_calls_nobody_for_what_a_command_gives_it(
 }
 
 /// Both here and on another machine, in panes that nobody looks at.
+/// They wait for the end of what they gave it, whatever it has to say of that. And they know of a turn that they
+/// stopped themselves.
 #[test]
-#[ignore = "an answer calls only a minute after what was asked"]
+fn a_turn_with_no_words_calls_whoever_began_it_unless_they_stopped_it() {
+    let mut app = App::open("wordless");
+    let first = sofya_panes::name_after(Some(&app.folder));
+    app.until("it opens", &[&first], 1);
+    app.until_the_shell_answers();
+    let log = app.begin_agent();
+    let turn = |app: &mut App, line: &str, stops: bool| {
+        app.say("focus");
+        app.say(&format!("text {line}"));
+        if stops {
+            app.press("53 \u{1b}", "");
+        }
+        app.say("blur");
+        // The app hears that it works a little after it does. Before that, its words are those of any program.
+        thread::sleep(Duration::from_millis(500));
+        let_go(&log, line.rsplit(' ').next().unwrap());
+        until_logged(&log, line);
+    };
+    let answered = format!("1|bash · {first}||Answered");
+    turn(&mut app, "tell words", false);
+    app.until_called("it says what it answered", &[&answered]);
+    // Before the one that calls: the same words again would have to wait, and nobody would see that they came.
+    turn(&mut app, "ring stopped", true);
+    thread::sleep(2 * LONG_ENOUGH);
+    assert_eq!(app.called(), [&*answered], "they stopped that one");
+    turn(&mut app, "ring bell", false);
+    let still = format!("1|bash · {first}||Answered, and something of it still runs");
+    app.until_called("they gave it that", &[&answered, &still]);
+}
+
+#[test]
 fn an_answer_calls_though_something_of_it_still_runs() {
     let (mut near, _machines) = App::with_machines("word", &[]);
     let first = sofya_panes::name_after(Some(&near.folder));
@@ -264,12 +298,13 @@ fn an_answer_calls_though_something_of_it_still_runs() {
     app.say("text  tell gone");
     app.press("19 2", "command");
     app.until_the_shell_answers();
-    thread::sleep(Duration::from_secs(62));
+    // The answer to what they first typed there has called already.
+    let before = format!("{}|bash · {first} · box||Done", far(1, 1));
     let_go(&here, "gone");
-    app.until_called("here", &[&format!("1|bash · {own}||Answered")]);
+    app.until_called("here", &[&before, &format!("1|bash · {own}||Answered")]);
     let_go(&there, "gone");
-    far::until("there", || app.called().len() == 2, || format!("{:?}", app.called()));
-    assert_eq!(app.called()[1], format!("{}|bash · {first} · box||Answered", far(1, 1)));
+    far::until("there", || app.called().len() == 3, || format!("{:?}", app.called()));
+    assert_eq!(app.called()[2], format!("{}|bash · {first} · box||Answered", far(1, 1)));
     assert_eq!(near.called(), [""; 0], "nobody typed there");
 }
 
@@ -339,7 +374,7 @@ fn the_icon_says_how_many_wait_until_their_user_looks() {
     far::until("and leave the other", || app.saved("marked") == [2], || format!("{:?}", app.saved("marked")));
     app.say("blur");
     until(&app, "which still waits", "1");
-    assert_eq!(app.called(), [""; 0], "the number calls nobody");
+    assert_eq!(app.called(), [format!("1|bash · {first}||Done")], "its answer called, and the number calls nobody");
 }
 
 /// As after an update. The icon still says it, and so does its check.
@@ -373,6 +408,31 @@ fn an_answer_that_nobody_saw_is_still_there_after_a_restart() {
     until_saved(&app, "one look is enough", &[]);
 }
 
+/// Nothing tells an app that starts that a turn was over, or that this agent says what it answered.
+#[test]
+fn a_turn_that_was_over_still_is_after_a_restart() {
+    let mut app = App::open("rested");
+    let first = sofya_panes::name_after(Some(&app.folder));
+    app.until_the_shell_answers();
+    app.say("focus");
+    let log = app.begin_agent();
+    app.say("text tell gone");
+    thread::sleep(Duration::from_millis(500)); // the app hears that it works a little after it does
+    let_go(&log, "gone");
+    let known = |app: &App| (app.saved("waiting"), app.saved("speaking"));
+    far::until("it's saved", || known(&app) == (vec![1], vec![1]), || format!("{:?}", known(&app)));
+    app.open_again();
+    app.until("its window is back", &[&first], 1);
+    app.say("blur");
+    thread::sleep(SETTLED);
+    // A command gives it something, and it has nothing to say of that.
+    app.run(&["send-keys", "-t", "%1", "ring now", "Enter"]);
+    until_logged(&log, "ring now");
+    thread::sleep(2 * LONG_ENOUGH);
+    assert_eq!(app.called(), [""; 0], "it would have said what it answered");
+    assert_eq!(known(&app), (vec![1], vec![1]), "for one more restart");
+}
+
 /// They glance at an answer, and want to come back to it.
 #[test]
 fn a_window_marked_as_not_seen_stays_so_until_they_come_back_even_after_a_restart() {
@@ -386,6 +446,7 @@ fn a_window_marked_as_not_seen_stays_so_until_they_come_back_even_after_a_restar
     let log = app.begin_agent();
     app.say("text go now");
     until_logged(&log, "go now");
+    thread::sleep(SETTLED); // they read it
     let until_marked = |app: &App, what: &str, wanted: &[u64]| {
         far::until(what, || app.saved("marked") == wanted, || format!("{:?}", app.saved("marked")));
     };
@@ -494,8 +555,9 @@ fn only_the_app_where_they_typed_calls() {
     other.until_the_shell_answers(); // so they went away
     let_go(&log, "gone");
     until_logged(&log, "ask gone");
-    let call = format!("{}|bash · {first} · box||Needs you: tea?", far(1, 1));
-    other.until_called("it needs them", &[&call]);
+    // Nobody looks at this app, so the answer to what they typed first called too.
+    let calls = ["Done", "Needs you: tea?"].map(|said| format!("{}|bash · {first} · box||{said}", far(1, 1)));
+    other.until_called("it needs them", &[&calls[0], &calls[1]]);
     assert_eq!(near.called(), [""; 0], "nobody typed here");
     let shown = other.tabs();
     other.press("18 1", "command");
@@ -529,11 +591,11 @@ fn what_an_agent_brings_of_another_one_calls() {
     app.type_there(&there);
     app.press("19 2", "command");
     app.until_the_shell_answers(); // so they are at neither
-    let calls = [
-        format!("1|bash · {own}||Another agent waits for an answer: tea?"),
-        format!("{}|bash · {first} · box||Another agent waits for an answer: tea?", far(1, 1)),
-    ];
-    for (one, log, calls) in [(&app, &here, &calls[..1]), (&near, &there, &calls[..])] {
+    // Each ends its turn, which calls, and then the question that it left open does.
+    let place = [format!("1|bash · {own}"), format!("{}|bash · {first} · box", far(1, 1))];
+    let said = ["Done", "Another agent waits for an answer: tea?"];
+    let calls: Vec<_> = place.iter().flat_map(|place| said.map(|said| format!("{place}||{said}"))).collect();
+    for (one, log, calls) in [(&app, &here, &calls[..2]), (&near, &there, &calls[..])] {
         let worker = log.with_extension("worker");
         let agent = one.folder.join("agent");
         one.run(&["new", "-d", "-s", "work", "/bin/sh", agent.to_str().unwrap(), worker.to_str().unwrap()]);

@@ -177,7 +177,7 @@ first on its machine. At the left is [the sign](#the-signs) of how each window i
 | `Shift+Cmd+S`, `Shift+Cmd+P` | pin it, or close it when it's pinned |
 
 **Pinned,** it stays beside the terminal and says more: what each agent asks or does, in its own words, and after a minute for how
-long. What sleeps is folded into one line at the bottom, blue while you're in one of them. A click opens it, and it stays open, the
+long, or what a turn that is over left running. What sleeps is folded into one line at the bottom, blue while you're in one of them. A click opens it, and it stays open, the
 next time too, until another click there. While the mouse or the keyboard is in the panel, every window keeps its place. Enter,
 `Esc` or a click on the terminal gives the keyboard back, and `Cmd+P` searches again.
 
@@ -243,9 +243,9 @@ They say how a window is, the same in the panel, on a tab and in the status line
 | | |
 | --- | --- |
 | a yellow dot | its [agent needs you](agents.md#when-an-agent-needs-you) |
-| a green check | its agent answered, and you haven't been there yet, or you marked it as not seen. It may have left a command running, such as a server |
+| a green check | its agent ended a turn, and you haven't been there yet, or you marked it as not seen. Something of it may still run, which the panel beside the terminal says |
 | a bell | it rang |
-| a blue ring that turns | its agent works |
+| a blue ring that turns | its agent works, and the turn isn't yours yet |
 | a cross | it printed something since you were there |
 | a moon | it sleeps. Only in the panel, and said once over all that sleep |
 
