@@ -13,7 +13,8 @@ const WAITS: &str = "\
 How a wait ends, as it prints it
   ended CODE            a command ended with this exit code
   idle                  the shell is at its prompt
-  done                  an agent finished its turn, and what it left running
+  done                  an agent finished its turn. What it left running may
+                        still go on
   error WHY             a program says that it failed
   blocked WHY           a program asks something, and says so itself, as agents
                         do: look, and answer with send-keys. One that only
