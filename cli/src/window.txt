@@ -1,0 +1,13 @@
+WINDOW, for -t
+  %17                   its id: it never changes, nor goes to another window
+  SESSION               the window where that session is now
+  SESSION:2             the second in its row
+  SESSION:NAME          the one with this name
+  2, :NAME              the same, in the session where you type this
+  SESSION:2.1           the first split of a window that has several. Whatever
+                        is done to one split wants this, or its %17
+
+Without -t it's the window where you type this, but type, send-keys and
+wait-window want a -t. Only wait-window takes several; what types in a window or
+ends one refuses a second -t. Names are exact. A .0 after a window with one
+shell, as tmux has for a pane, changes nothing.

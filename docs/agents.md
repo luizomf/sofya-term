@@ -304,7 +304,7 @@ and Codex say "done" at once. Gemini CLI waits for that one before it ends its t
 
 For an agent that knows tmux, one line in its `CLAUDE.md` or `AGENTS.md` is enough:
 
-> In Sofya (`$SOFYA_PANE` is set), `sofya` does what `tmux` does: `sofya --help`.
+> In Sofya (`$SOFYA_PANE` is set), `sofya` does what `tmux` does: `sofya help agents`.
 
 It opens a window, runs something there, waits for the end and reads the output. You can go and look at any time, and nothing comes to
 the front by itself. This also lets it type in your windows, and there's no setting for that. [What it means](permissions.md#typing-in-other-windows),
@@ -321,7 +321,7 @@ of its history isn't typed there, and the command says what to do: single quotes
 ## For the agent
 
 `sofya` controls the windows of this terminal, with tmux's names for the commands. A window is one shell, or [several side by
-side](#work-beside-the-person), each in a split of it, which the commands call a pane as tmux does. If `$SOFYA_PANE` is set, you're in one, and that's the id of its shell. `sofya --help` lists the commands, and `sofya COMMAND --help` the options of each, as `sofya help COMMAND` does.
+side](#work-beside-the-person), each in a split of it, which the commands call a pane as tmux does. If `$SOFYA_PANE` is set, you're in one, and that's the id of its shell. `sofya help agents` has what it takes to work in another window, with examples, `sofya help commands` lists every command, and `sofya COMMAND --help` the options of each, as `sofya help COMMAND` does.
 
 If the shell doesn't find `sofya`, it's in `/Applications/Sofya.app/Contents/MacOS` on a Mac and in `~/.local/bin` or `/usr/bin` on Linux.
 
@@ -357,7 +357,7 @@ sofya kill-pane -t $pane                         # their window is as it was bef
 - Write to a shell by its `%17`, or by `notes:2.1`, the first of that window. With several there `-t notes:2` is refused by whatever is done to one
   shell, as `type` is, and says what to write.
 - No command ends more than one shell, except `kill-session`. `kill-window` and `kill-pane` are the same here.
-- `join-pane`, `break-pane`, `resize-pane` and `select-pane` are in `sofya --help`. They change what somebody looks at, so leave alone what you didn't open.
+- `join-pane`, `break-pane`, `resize-pane` and `select-pane` are in `sofya help commands`. They change what somebody looks at, so leave alone what you didn't open.
 
 ### Wait for it
 

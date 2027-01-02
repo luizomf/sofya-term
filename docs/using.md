@@ -78,10 +78,15 @@ sofya -e ssh somewhere         # a new tab that runs this command
 sofya new -s notes             # a session called notes, in this tab
 sofya attach -t notes          # go to that session
 sofya a                        # to the last one you were in
-sofya --help                   # all the commands
+sofya --help                   # the commands used most, in one screen
+sofya help commands            # all of them
 sofya list-keys                # all the keys, in groups
 sofya list-keys split          # only those for a word
 ```
+
+What these print has a few colors when it's you who reads it: a title is dim, a command or a key is bold, and in a list an agent that
+works, has answered or waits for you has the color that the panel gives it. They are your theme's. Into a pipe or a file there are none,
+nor with `NO_COLOR` set.
 
 A tab from `sofya -e` starts in the folder where you typed it, with the same variables. If its command fails, the tab stays with
 what it said: Enter runs it again, and `Ctrl+D` closes it. After a sleep it runs without those variables, since they aren't written down.
@@ -431,7 +436,7 @@ it leads to the file of this one.
 | larger letters, smaller, normal | `Cmd++`, `Cmd+-`, `Cmd+0` | `Ctrl++`, `Ctrl+-`, `Ctrl+0` |
 | full screen | `Cmd+Enter`, `Ctrl+Cmd+F` | `Ctrl+Enter`, `F11` |
 | show or hide the title bar; new windows open as the last one was, also the next time | `Option+Cmd+T` | `Ctrl+Shift+F11` |
-| show or hide the tabs | `Shift+Cmd+B` | `Ctrl+Shift+Alt+B` |
+| show or hide the tabs | `Option+Cmd+B` | `Ctrl+Shift+Alt+B` |
 | show or hide the status line; new windows open as the last one was, also the next time | `Option+Cmd+/` | `Ctrl+Shift+/` |
 | minimize | `Cmd+M` | `Ctrl+Shift+M` |
 | open [the settings](settings.md) | `Cmd+,` | `Ctrl+,` |

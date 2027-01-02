@@ -495,8 +495,9 @@ fn the_beginning_of_a_command_is_enough_and_an_unclear_one_says_what_it_may_be()
     let (code, why) = home.run(&["kill", "-t", "a"]).unwrap_err();
     assert!(code == 2 && why.contains("kill may be any of these: kill-session, kill-window, kill-pane"), "{why}");
     assert_eq!(home.panes().len(), 1);
-    for (name, near) in [("lss", ", and the nearest is ls"), ("open", "")] {
-        let why = format!("sofya: there's no command {name}{near}; sofya --help lists what there is");
+    // A word that `sofya help` knows is no command: `agents` is one of them.
+    for (name, near) in [("lss", ", and the nearest is ls"), ("open", ""), ("agents", "")] {
+        let why = format!("sofya: there's no command {name}{near}; sofya help commands lists what there is");
         assert_eq!(home.run(&[name]), Err((2, why)));
     }
     assert!(home.run(&["help"]).unwrap().starts_with("Sofya Term: "));
@@ -740,7 +741,7 @@ fn a_command_that_only_tmux_has_is_said_to_be_missing_with_what_there_is() {
     let home = Home::new("tmux");
     let refused = |line: &[&str]| home.run(line).unwrap_err();
     let (code, why) = refused(&["bind-key", "x", "kill-window"]);
-    assert_eq!((code, &*why), (2, "sofya: there's no bind-key here; sofya --help lists what there is"));
+    assert_eq!((code, &*why), (2, "sofya: there's no bind-key here; sofya help commands lists what there is"));
     let (code, why) = refused(&["move-window", "-t", "3"]);
     assert!(
         code == 2 && why.starts_with("sofya: there's no move-window here: ") && why.contains("swap-window"),

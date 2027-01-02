@@ -48,7 +48,8 @@ Found a bug the checks let through? The fix brings the check that would have cau
 can't come back unnoticed.
 
 A change that somebody can see or type comes with its doc in the same commit: `docs/using.md`, `docs/agents.md` for what agents get, and
-for a command its line in `cli/src/usage.txt` and its page in `cli/src/commands.txt`. Start from what they want to do, for someone who has never seen it.
+for a command its line in `cli/src/every.txt`, its page in `cli/src/commands.txt`, and a line in `cli/src/usage.txt` only if it's one of the few that
+`sofya --help` shows, which has to fit in a screen. Start from what they want to do, for someone who has never seen it.
 A doc says what somebody does with it; an edge case goes in the test or the comment.
 
 ## Where things go
@@ -59,7 +60,7 @@ A doc says what somebody does with it; an edge case goes in the test or the comm
 | `server` | the shell, the emulator, and how keys are written for programs |
 | `window` | letters, theme, keyboard, mouse and GPU |
 | `panes` | the list of windows, awake or asleep, and how one wakes, sleeps and ends |
-| `cli` | the commands: `sofya ls`, `sofya new-window` and the others. In `attach/`, the window that `sofya attach` draws in any terminal |
+| `cli` | the commands: `sofya ls`, `sofya new-window` and the others. In `attach/`, the window that `sofya attach` draws in any terminal. `paint.rs` has the few colors of what a command prints, and nothing else writes one |
 | `responsible`, `app`, `canvas`, `insert`, `kernel`, `notify`, `wayland` | the calls to the system that need unsafe code, which the others forbid. `wayland` is for Linux alone, and all the others but `kernel` for a Mac |
 
 In `window`, `chrome.rs` has what surrounds the terminal: the title bar, the tabs and the handle that
