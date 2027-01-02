@@ -18,7 +18,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-26, ubuntu-26.04]
+        # GitHub has few Macs to give, and a job may wait for an hour and then be dropped. So a pull request goes without: who
+        # pushes from a Mac has run all of this there, by the hook. What is on main runs on both.
+        os: ${{ fromJSON(github.event_name == 'pull_request' && '["ubuntu-26.04"]' || '["macos-26", "ubuntu-26.04"]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     steps:
