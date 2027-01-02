@@ -982,9 +982,8 @@ impl Chrome {
         };
         let mut marks = vec![];
         if let Some(Landing::In(zone, _)) = self.landing {
-            let color = block::lands(&settings::now().theme.colors);
-            let zone = below(zone, self.carried_row().depth());
-            marks.extend(self.block_look().lands(zone, color));
+            let tabs = self.carried_row().depth();
+            marks.extend(lands(self.block_look(), zone, tabs, &settings::now().theme.colors));
         }
         marks.extend(self.tabs_marks());
         let room = [self.width(), self.window.inner_size().height];
@@ -1085,6 +1084,13 @@ const fn cursor(under: Under) -> CursorIcon {
         Under::Line(_) => CursorIcon::RowResize,
         _ => CursorIcon::Default,
     }
+}
+
+/// What shows where a terminal that is carried would land, with the tabs this deep over the top of the window. It's
+/// over everything: under the letters, a program that paints its own cells covered it, and it was there over some
+/// terminals and not over others.
+fn lands(look: &block::Look, zone: [i32; 4], tabs: i32, colors: &Colors) -> Vec<Mark> {
+    look.lands(below(zone, tabs), block::lands(colors))
 }
 
 /// What of this area is below the tabs, which are over the top of the window while something is carried: the border
@@ -1199,6 +1205,33 @@ fn announce(text: &str, [left, top, room, high]: [i32; 4], all: [i32; 2], scale:
 mod tests {
     use super::*;
     use crate::window::origin;
+
+    #[test]
+    fn where_a_terminal_would_land_has_a_border_that_is_seen_and_a_little_of_its_color_inside() {
+        let colors = settings::now().theme.colors.clone();
+        let marks = lands(&block::Look::new(2.0), [16, 16, 900, 600], 60, &colors);
+        let edge = |axis: usize, far: bool| {
+            let ends =
+                marks.iter().map(|mark| i32::from(mark.at[axis]) + if far { i32::from(mark.size[axis]) } else { 0 });
+            if far { ends.max() } else { ends.min() }
+        };
+        let around = [edge(0, false), edge(1, false), edge(0, true), edge(1, true)].map(Option::unwrap);
+        assert_eq!(around, [16, 60, 916, 616], "all of it, from below the tabs");
+        let color = block::lands(&colors);
+        assert!(marks.iter().all(|mark| mark.color == color) && color != block::edge(true), "not a border at rest");
+        let sides = marks.iter().filter(|mark| mark.image.is_none() && mark.at == [16, 76]);
+        assert_eq!(sides.map(|mark| mark.size[0]).collect::<Vec<_>>(), [4], "two points wide, on this screen");
+        let faint = |mark: &&Mark| mark.image.as_ref().is_some_and(|part| !part.image.pixels.contains(&255));
+        let over = |mark: &Mark, [x, y]: [i16; 2]| {
+            let [left, top] = mark.at;
+            let [right, bottom] = [0, 1].map(|axis| mark.at[axis].saturating_add_unsigned(mark.size[axis]));
+            (left..right).contains(&x) && (top..bottom).contains(&y)
+        };
+        for point in [[466, 338], [22, 80], [910, 590], [466, 66]] {
+            let covers = marks.iter().filter(faint).filter(|mark| over(mark, point)).count();
+            assert_eq!(covers, 1, "a little of that color is over {point:?}, once");
+        }
+    }
 
     #[test]
     fn where_a_terminal_would_land_begins_below_the_tabs_that_are_over_it() {

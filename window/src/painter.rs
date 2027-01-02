@@ -1014,7 +1014,12 @@ mod tests {
             ];
             assert_eq!(edges, [[240; 3]; 4], "{step} from the edge");
         }
-        assert_eq!(at(&lit, width / 2, 4), at(&plain, width / 2, 4), "and inside the program's own is as it was");
+        // A little of the same color is over what is inside, and the program's own shows through it.
+        let inside = at(&lit, width / 2, height / 2);
+        assert_ne!(inside, green, "the program doesn't cover it");
+        let near = |one: u8, other: u8| one.abs_diff(other) <= 2;
+        let mixed = crate::theme::mix(green, [240; 3], 28.0 / 255.0);
+        assert!(inside.iter().zip(mixed).all(|(one, other)| near(*one, other)), "{inside:?} and {mixed:?}");
     }
 
     #[test]
