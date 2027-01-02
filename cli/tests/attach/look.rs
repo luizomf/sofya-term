@@ -36,9 +36,13 @@ impl Home {
     }
 
     fn until_frame(&self, pane: u32, what: &str, done: impl Fn(&Frame) -> bool) -> Frame {
+        self.until_frame_of(pane, [8, 16], what, done)
+    }
+
+    fn until_frame_of(&self, pane: u32, cell: [u16; 2], what: &str, done: impl Fn(&Frame) -> bool) -> Frame {
         let end = Instant::now() + PATIENCE;
         loop {
-            let frame = self.frame_of(pane, SIZE, CELL);
+            let frame = self.frame_of(pane, SIZE, cell);
             if done(&frame) {
                 return frame;
             }
@@ -122,7 +126,7 @@ fn a_picture_of_each_format_is_drawn_to_fit_and_a_key_closes_it() {
         let pane = home.look(&path);
         // It may be drawn once before this window says how large a cell is, and then again.
         let is_drawn = |frame: &Frame| frame.pictures.values().map(|picture| picture.size).eq([[800, 40]]);
-        let frame = home.until_frame(pane, "a picture that fits", is_drawn);
+        let frame = home.until_frame_of(pane, CELL, "a picture that fits", is_drawn);
         let drawn = frame.pictures.values().next().unwrap();
         let pixel = &drawn.pixels[..4];
         let near = pixel.iter().zip([200, 30, 40, 255]).all(|(one, other)| one.abs_diff(other) < 12);
@@ -206,6 +210,14 @@ fn a_text_opens_in_less_if_nobody_chose_an_editor_and_says_so_if_the_editor_is_n
     fs::write(&path, lines.join("\n")).unwrap();
     let pane = home.open("looks", &[SOFYA, "look", "-l", "42", "--", path.to_str().unwrap()]);
     home.until_frame(pane, "its line", |frame| frame.text().starts_with("line 42"));
+    // It runs no command and opens no editor. The terminal keeps its size here: the `less` of a Mac loses the first key
+    // after a new one, in any terminal.
+    for key in ["!", "v"] {
+        home.press(pane, key);
+        home.until_frame(pane, "a refusal", |frame| frame.text().contains("not available"));
+        home.press(pane, "Enter");
+        home.until_frame(pane, "its text", |frame| !frame.text().contains("not available"));
+    }
     home.press(pane, "q");
     home.until_gone(pane);
     fs::write(home.folder.join(".profile"), "export VISUAL=/nowhere/editor\n").unwrap();

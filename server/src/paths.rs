@@ -468,6 +468,23 @@ mod tests {
         ends.recv_timeout(Duration::from_secs(10)).expect("it ends, and as above");
     }
 
+    /// Many machines have no `/net`, where nothing would tell this from a file that isn't there.
+    #[test]
+    fn nobody_looks_for_what_a_program_links_to_on_another_machine() {
+        let (ask, asked) = mpsc::channel::<Vec<PathBuf>>();
+        let (tell, answers) = mpsc::channel();
+        let mut looker = Looker { thread: Some((ask, answers)), owed: None };
+        let mut vetted = |address: &str| {
+            tell.send(Some(0)).unwrap();
+            let link = looker.vetted(&Link { address: address.into(), start: [0, 0], cells: 1 });
+            (link.map(|link| link.address), asked.try_iter().count())
+        };
+        assert_eq!(vetted("file:///a"), (Some("file:///a".into()), 1));
+        for elsewhere in ["file:///net/host/x", "file:///a/../net/host/x", "file:///%6Eet/host/x", "file://other/a"] {
+            assert_eq!(vetted(elsewhere), (None, 0), "{elsewhere}");
+        }
+    }
+
     #[test]
     fn a_link_to_nothing_is_none() {
         let folder = Folder::new("gone", &["there"]);

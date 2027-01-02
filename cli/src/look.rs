@@ -124,7 +124,7 @@ fn kind_of(beginning: &[u8]) -> Kind {
 /// Vim and Neovim have each run a command that was between two backticks in the name of a folder.
 fn is_safe_to_edit(path: &Path) -> bool {
     let name = path.as_os_str();
-    !name.as_bytes().contains(&b'`') && name.to_str().is_none_or(|name| !name.contains(char::is_control))
+    !name.as_bytes().contains(&b'`') && !name.to_string_lossy().contains(char::is_control)
 }
 
 /// Becomes the user's shell, which reads its files and becomes this program again. Returns only if that fails.
@@ -177,7 +177,8 @@ fn options(editor: &str, line: Option<u32>) -> Vec<String> {
     // On most systems `vi` is a link to some Vim.
     let real =
         found(program).and_then(|path| path.canonicalize().ok()).map_or_else(|| name.clone(), |path| named(&path));
-    let is_vim = real.starts_with("vim") || real == "nvim";
+    // Debian has a `vim.basic`, and others with a window.
+    let is_vim = ["vim", "nvim", "gvim", "mvim"].contains(&real.split('.').next().unwrap_or_default());
     let mut options = vec![];
     if is_vim {
         // A text can set options in a line of its own, and that has run commands. Their vimrc comes after this and may
@@ -285,13 +286,20 @@ mod tests {
         for hostile in ["/`x`/a.rs", "/a/`", "/a\n/b", "/a/\x1b[2J"] {
             assert!(!is_safe_to_edit(Path::new(hostile)), "{hostile:?}");
         }
+        // No text, as Linux allows.
+        for hostile in [&b"/a\xff\n/b"[..], b"/a\xff\x1b[2J", b"/\xe9 \x07"] {
+            assert!(!is_safe_to_edit(Path::new(OsStr::from_bytes(hostile))), "{hostile:?}");
+        }
+        assert!(is_safe_to_edit(Path::new(OsStr::from_bytes(b"/\xe9.rs"))));
     }
 
     #[test]
     fn only_an_editor_that_takes_a_line_gets_it() {
         let quiet: Vec<_> = NO_MODELINE.iter().flat_map(|command| ["--cmd", command]).collect();
         assert_eq!(options("/nowhere/nvim -p", Some(7)), [&quiet[..], &["+7"]].concat());
-        assert_eq!(options("/nowhere/nvim", None), quiet);
+        for vim in ["/nowhere/nvim", "/nowhere/vim.basic", "/nowhere/mvim", "gvim -f"] {
+            assert_eq!(options(vim, None), quiet, "{vim}");
+        }
         assert_eq!(options("/nowhere/nano -l", Some(7)), ["+7"]);
         assert_eq!(options("less", Some(7)), ["+7g"]);
         assert_eq!(options("'/nowhere/my editor' --wait", Some(7)), [""; 0]);

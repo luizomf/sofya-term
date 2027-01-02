@@ -16,6 +16,7 @@ use rustix::{
     termios::{OptionalActions, Winsize, tcgetattr, tcgetwinsize, tcsetattr},
 };
 use sofya_kernel::{Signal, Signals};
+use sofya_panes::readable;
 
 use super::{names, picture};
 use crate::attach::{in_base64, terminal::own_file};
@@ -94,7 +95,7 @@ fn draw(size: Winsize, path: &Path, shown: &Shown) -> String {
     let mut drawn = String::from(CLEAR);
     let below = match shown {
         Shown::Words(why) => {
-            let _ = write!(drawn, "\x1b[?7h{name} {why}.\r\n\r\nIt's in {folder}\x1b[?7l"); // a string takes all
+            let _ = write!(drawn, "\x1b[?7h{name} {}.\r\n\r\nIt's in {folder}\x1b[?7l", readable(why)); // a string takes all
             CLOSES.into()
         }
         Shown::Picture(picture) => {
@@ -143,7 +144,10 @@ mod tests {
     fn a_name_moves_nothing_on_the_screen() {
         let size = Winsize { ws_col: 80, ws_row: 24, ws_xpixel: 0, ws_ypixel: 0 };
         let hostile = Path::new("/tmp/\x1b]52;c;aGk=\x07/a\x1b[2Jb\n.bin");
-        let drawn = draw(size, hostile, &Shown::Words("is a folder".into()));
-        assert!(drawn.contains("a?[2Jb?.bin is a folder.") && drawn.contains("It's in /tmp/?]52;c;aGk=?"), "{drawn:?}");
+        let drawn = draw(size, hostile, &Shown::Words("is\r\na \x1b[2Jfolder".into()));
+        assert!(
+            drawn.contains("a?[2Jb?.bin is??a ?[2Jfolder.") && drawn.contains("It's in /tmp/?]52;c;aGk=?"),
+            "{drawn:?}"
+        );
     }
 }
