@@ -91,7 +91,7 @@ pub const SIZE: LogicalSize<f64> = LogicalSize::new(960.0, 640.0);
 /// The size of the letters in logical pixels, when the settings have none.
 pub const FONT_SIZE: f32 = 13.0;
 pub const FONT_SIZES: RangeInclusive<f32> = 4.0..=100.0;
-const ALONE: &str = "this shell is alone in its window: Control B % puts another beside it, and Control B \" below it";
+const ALONE: &str = "this window has one shell only: Control B % opens a split at its right, and Control B \" below it";
 const NO_KEY: &str = "Control B has nothing on that key: sofya list-keys says what there is";
 const MARGIN: f32 = 8.0;
 /// How far a new window is from the last one, in logical pixels.

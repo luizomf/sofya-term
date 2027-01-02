@@ -96,7 +96,7 @@ just bench sofya sofya-tabs ghostty
 
 It opens each terminal with a window of the same size, runs the same things in it, and reads the memory and the CPU time of its processes from
 outside: still, with a blinking cursor, printing 1 GB, with a full scrollback, and one minute later. `sofya-tabs` does it in one of ten
-tabs, and `sofya-splits` in one of four shells side by side, which macOS asks once to allow, since it presses keys. The numbers go to
+tabs, and `sofya-splits` in one of four splits, which macOS asks once to allow, since it presses keys. The numbers go to
 `bench/results.jsonl`, and what got worse since the last run is marked. Keep the window visible and the machine quiet.
 
 Two more measures run if you name a program for each: `FILM="…"` for one that draws 30 times a second, and `TERMBENCH=…` for a benchmark with

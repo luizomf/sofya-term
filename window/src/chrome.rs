@@ -322,6 +322,12 @@ impl Chrome {
         self.status && !self.rows.shown().windows.is_empty()
     }
 
+    /// Whether the session in front has what a status line lists.
+    #[cfg(target_os = "macos")]
+    pub const fn lists_windows(&self) -> bool {
+        !self.rows.shown().windows.is_empty()
+    }
+
     pub const fn wants_status(&self) -> bool {
         self.status
     }
@@ -620,6 +626,11 @@ impl Chrome {
             self.bar = !self.bar;
             self.approach(None);
         }
+    }
+
+    #[cfg(target_os = "macos")]
+    pub const fn has_bar(&self) -> bool {
+        self.bar
     }
 
     /// Whether its user has changed that.
@@ -1341,7 +1352,7 @@ mod tests {
             };
             [edge(0), edge(1)]
         };
-        let [across, down] = size("there's no room here for another shell", [850, 580, 100, 50]);
+        let [across, down] = size("there's no room here for another split", [850, 580, 100, 50]);
         assert!(across[0] >= 660 && across[1] <= 960 && across[1] - across[0] > 100, "{across:?}");
         assert!(down[1] - down[0] == 30 && down[1] <= 640, "in one line: {down:?}");
         let long = "a notice with many words, which takes several lines also there ".repeat(4);

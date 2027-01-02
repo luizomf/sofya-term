@@ -75,7 +75,7 @@ n p l next, before, last
 w s windows, sessions
 L the session before
 < > move the window
-% \" a shell beside, below
+% \" a split beside, below
 o arrows to those
 ! take it out of there
 x & sleep, end

@@ -321,7 +321,7 @@ of its history isn't typed there, and the command says what to do: single quotes
 ## For the agent
 
 `sofya` controls the windows of this terminal, with tmux's names for the commands. A window is one shell, or [several side by
-side](#work-beside-the-person). If `$SOFYA_PANE` is set, you're in one, and that's the id of its shell. `sofya --help` lists the commands, and `sofya COMMAND --help` the options of each, as `sofya help COMMAND` does.
+side](#work-beside-the-person), each in a split of it, which the commands call a pane as tmux does. If `$SOFYA_PANE` is set, you're in one, and that's the id of its shell. `sofya --help` lists the commands, and `sofya COMMAND --help` the options of each, as `sofya help COMMAND` does.
 
 If the shell doesn't find `sofya`, it's in `/Applications/Sofya.app/Contents/MacOS` on a Mac and in `~/.local/bin` or `/usr/bin` on Linux.
 

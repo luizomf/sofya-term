@@ -21,9 +21,11 @@ Further:
 - [What programs see](#what-programs-see): images, notifications, tmux
 - [When something looks wrong](#when-something-looks-wrong)
 
-Five words come up all the time:
+Six words come up all the time:
 
 - A **window** is one shell with its screen, as in tmux.
+- A **split** is each part of a window that shows several shells side by side. tmux calls it a pane, and so do the
+  commands that come from there, such as `sofya list-panes`.
 - A **session** is a name for windows that belong together.
 - A **tab** shows one session at a time.
 - An **app window** is what macOS calls a window. It holds the tabs.
@@ -43,7 +45,7 @@ The first window that you ever open has one line about what stays when you close
 | --- | --- |
 | close a tab (`Cmd+W`) or an app window (`Option+Cmd+W`) | what runs goes on, out of sight |
 | close a tab that sits at an empty prompt | it ends. `Shift+Cmd+T` opens a new one in the same folder |
-| close one shell of a window that has several (`Cmd+W`) | it ends at an empty prompt that nothing but you has used, and otherwise goes on as a window of its own, the last in the status line |
+| close one split of a window that has several (`Cmd+W`) | it ends at an empty prompt that nothing but you has used, and otherwise goes on as a window of its own, the last in the status line |
 | close the tab with all of them (`Ctrl+Cmd+W`, or `Ctrl+B` `X`) | as for any tab. All of them have to be at an empty prompt, or all go on |
 | put a window to sleep (`Ctrl+B` `x`) | it ends, and the window keeps its name and folder |
 | type `exit`, or press `Shift+Cmd+W` | it ends and leaves the list, for good |
@@ -54,7 +56,7 @@ The first window that you ever open has one line about what stays when you close
 | nothing, and the app crashes | it goes on. The shells don't live in the app |
 | restart the computer | everything that ran ends. Your tabs and windows come back asleep |
 
-**Closed something by accident?** `Shift+Cmd+T` brings back the last tab, shell or app window that was closed, in its place, and
+**Closed something by accident?** `Shift+Cmd+T` brings back the last tab, split or app window that was closed, in its place, and
 pressed again, the one before. `Cmd+P` lists everything that still runs, with a tab or without one.
 
 **Closing a tab never ends what runs in it.** Only a tab that is a plain shell, waiting at its prompt with nothing in the
@@ -116,7 +118,7 @@ other key.
 - `Ctrl+B` `x` puts a window to sleep, where tmux kills the pane.
 - `Ctrl+B` `<` and `>` move the window along the status line, where tmux opens a menu.
 - `sofya set status off` is for the app window where you type it, with all its tabs, and `set -g` for all app windows. There's no other option to set.
-- `Ctrl+B` `q` and `Space` do nothing among [shells side by side](#side-by-side), which are only numbered from 1, as windows are.
+- `Ctrl+B` `q` and `Space` do nothing among [splits](#splits), which are only numbered from 1, as windows are.
 - There's no copy mode: select with the mouse, or [search](#search-copy-paste-links).
 - The prefix is always `Ctrl+B`.
 - A command that types in a window or ends one takes a single `-t`, where tmux goes by the last. `wait-window` takes [several](agents.md#several-at-once).
@@ -144,15 +146,15 @@ twice to send one.
 A sign after a window's name says how it is, and a tab has the one of its windows that asks most of you. [The signs](#the-signs) are the
 same everywhere. A dim name sleeps.
 
-### Side by side
+### Splits
 
-A window can show several shells. `Cmd+D` opens one at the right of where you are, and `Shift+Cmd+D` one below, in the same folder and each
+A window can show several shells side by side, each in a split. `Cmd+D` opens one at the right of where you are, and `Shift+Cmd+D` one below, in the same folder and each
 with half of the room. On Linux they are `Ctrl+Shift+D` and `Ctrl+Shift+Alt+D`. The keys of tmux do it too. If `"` waits for a
 letter on your keyboard, press the space bar after it, as you do to type one:
 
 | To | Key | Command |
 | --- | --- | --- |
-| open a shell at the right, below | `Cmd+D`, `Shift+Cmd+D`, or `Ctrl+B` `%` and `"` | `sofya split-window -h`, `sofya split-window` |
+| open a split at the right, below | `Cmd+D`, `Shift+Cmd+D`, or `Ctrl+B` `%` and `"` | `sofya split-window -h`, `sofya split-window` |
 | go to the one at a side | `Option+Cmd` and an arrow, `Ctrl+B` and an arrow, or click it | `sofya select-pane -L`, `-R`, `-U`, `-D` |
 | go to the next, the previous | `Cmd+]` or `Ctrl+B` `o`, `Cmd+[` | |
 | give it all the room, and back | `Shift+Cmd+Enter`, or `Ctrl+B` `z` | |
@@ -160,43 +162,43 @@ letter on your keyboard, press the space bar after it, as you do to type one:
 | make it a window of its own | `Ctrl+B` `!` | `sofya break-pane` |
 | put it at another side, or in the place of another | drag its header | |
 | take it to another tab, or to one of its own | drag its header to the tabs | |
-| bring a window beside this shell, also from another session | drag its tab, or the window in the status line, over this one | `sofya join-pane -h -s notes:3` |
+| bring a window beside this split, also from another session | drag its tab, or the window in the status line, over this one | `sofya join-pane -h -s notes:3` |
 | give it more of the room, or less | `Control+Cmd` and an arrow, or drag the line between two | `sofya resize-pane -R 10`, `-x 30%` |
 | give all of them the same | `Control+Cmd+=` | |
 
 The one with the keyboard has its three dots in blue, and a lighter edge.
 
-With the mouse, go to the top of a shell, above its first row. A header comes there, under the dots, with what runs in it, how its agent is and since when, what
-the agent asks, and the folder if the others here are in another one. At its right are four buttons: a shell at the right, one below, all the room or
-back, and close. A click anywhere else on the header only goes to that shell. It leaves with the mouse, or as soon as you type, and no row moves.
+With the mouse, go to the top of a split, above its first row. A header comes there, under the dots, with what runs in it, how its agent is and since when, what
+the agent asks, and the folder if the others here are in another one. At its right are four buttons: a split at the right, one below, all the room or
+back, and close. A click anywhere else on the header only goes to that split. It leaves with the mouse, or as soon as you type, and no row moves.
 A program with something of its own to click in its first row gets the mouse there when it comes from below.
 
-Drag a shell by its header to put it elsewhere in the window: the mouse is an open hand there, and an arrow over the buttons. A bright border,
-with a little of its color inside, shows where it lands, over whatever runs there: near a side of another shell it takes that half of it, near an
+Drag a split by its header to put it elsewhere in the window: the mouse is an open hand there, and an arrow over the buttons. A bright border,
+with a little of its color inside, shows where it lands, over whatever runs there: near a side of another split it takes that half of it, near an
 edge of the window that whole side, and in the middle of another the two change places. The edge of the window counts all along it and a little past
-it, so a shell goes under all the others, or beside them all, from wherever it is. Nothing moves until you let go, and Esc gives up.
+it, so a split goes under all the others, or beside them all, from wherever it is. Nothing moves until you let go, and Esc gives up.
 
-The tabs are at the top while you drag, also when there is only one. Let go on a tab and the shell goes to the right of what that one shows. Wait
-over it for half a second and it opens, so you choose the place in there. Let go between two tabs, or after the last, and the shell gets a tab of its
-own. Over its own tab it's the same, and the new tab comes after that one. What goes with the mouse says so, and also when there's no room for the shell
-there. Each tab is a session, so the shell is in that one from then on, and a session with none left is gone. A shell stays on its machine: the
+The tabs are at the top while you drag, also when there is only one. Let go on a tab and the split goes to the right of what that one shows. Wait
+over it for half a second and it opens, so you choose the place in there. Let go between two tabs, or after the last, and the split gets a tab of its
+own. Over its own tab it's the same, and the new tab comes after that one. What goes with the mouse says so, and also when there's no room for the split
+there. Each tab is a session, so the split is in that one from then on, and a session with none left is gone. A split stays on its machine: the
 tabs of others are dim. If that machine refuses what you move, as one with an older Sofya does, it all goes back to where it was and the
 window says why.
 
-A shell that is alone has no header, and goes by its tab: pull that down, out of the row, and what you had before shows below it, with the places
-lighting up as above. A window with one shell goes the same way, pulled up out of the status line. Within its row, a tab or a window only changes
-its place there, and so does one with several shells wherever you pull it.
+A window with no split has no header, and goes by its tab: pull that down, out of the row, and what you had before shows below it, with the places
+lighting up as above. From the status line it goes the same way, pulled up out of it. Within its row, a tab or a window only changes
+its place there, and so does one with splits wherever you pull it.
 
-The line between two shells lights up under the mouse. Drag it, and each side says how many columns or rows it has. Two clicks give both the same, and Esc puts it back.
+The line between two splits lights up under the mouse. Drag it, and each side says how many columns or rows it has. Two clicks give both the same, and Esc puts it back.
 
 They are still one window: one name in the status line, one place in the panel, and `Ctrl+B` `n` goes past all of them at once. Going to the window leads
-to the shell where you were. Each has a number in it, from 1, so `notes:2.1` is the first shell of that window for any command.
+to the split where you were. Each has a number in it, from 1, so `notes:2.1` is the first split of that window for any command.
 
 Each sleeps, wakes and ends by itself. `Ctrl+B` `x` puts only the one with the keyboard to sleep, and its place waits for it. `Ctrl+B` `&` ends the
-window, with all of them. The commands that do that, `sleep-window` and `kill-window`, are for one shell: `-t notes:2` says which ones there are, and
-does nothing. A file that you drop goes to the shell under it.
+window, with all of them. The commands that do that, `sleep-window` and `kill-window`, are for one split: `-t notes:2` says which ones there are, and
+does nothing. A file that you drop goes to the split under it.
 
-The keys open nothing where a shell would have too little room to be of use. For two windows side by side `Cmd+N` opens an app window as large as
+The keys open nothing where a split would have too little room to be of use. For two windows side by side `Cmd+N` opens an app window as large as
 this one, a little to the side, or a little smaller where the screen is full.
 
 ## The panel
@@ -258,7 +260,7 @@ Keep `Ctrl` down and a card in the middle of the window lists the awake windows,
 `Esc` or a click beside the card leaves you where you are, and so does going to another app. Until you let go, no window counts as seen
 or used.
 
-A window with [several shells](#side-by-side) is one of them, and you arrive in the shell where you were last. Going from one of its shells
+A window with [splits](#splits) is one of them, and you arrive in the split where you were last. Going from one of its splits
 to the one beside it is no change of window, so the window that you used before is still another one.
 
 A quick tap shows no card at all. The panel stays as it is meanwhile, so a pinned one has every window in its own place, also while the
@@ -277,7 +279,7 @@ letter. In the menus of a Mac, *Window*, *Last Used Window* shows the key as you
 `Shift+Cmd+J` goes to the next window down the panel, and `Shift+Cmd+K` to the one above, whether the panel is open or not. They go
 through every window that is awake, in all sessions and on all machines, and round at the ends. What sleeps is left asleep.
 
-A window with [several shells](#side-by-side) is one stop, in the shell where you were last. If one of its shells sleeps, the whole window is
+A window with [splits](#splits) is one stop, in the split where you were last. If one of them sleeps, the whole window is
 left out here, in [the card](#back-and-forth) and by `Ctrl+B` `l` and `L`, since going there wakes it. The panel, a click on its tab and `Cmd+J`
 still take you there.
 
@@ -313,7 +315,7 @@ A window of [another machine](#other-machines) can't be ended from here: go ther
 ### The signs
 
 They say how a window is, the same in the panel, on a tab and in the status line. Of two, you see the one that's higher here. A tab that shows
-several shells has a small picture for each after its name, of the agent in it or of a prompt, and a number for
+splits has a small picture for each after its name, of the agent in it or of a prompt, and a number for
 those that have no room.
 
 | | |
@@ -339,7 +341,7 @@ Accessibility.
 **Seen it, but not read it?** One look at a window takes its check away, unless you only [went through it](#one-by-one). `Shift+Cmd+U`, on Linux `Ctrl+Shift+Alt+U`, brings it back,
 and then it stays until you come there from another window, or press Enter there. `Cmd+J` goes there too. Pressed again, it marks the window
 as seen. In the panel the key is for the window that is lit, and the right button of the mouse has it too. Only this app knows of the mark.
-Of several shells together it marks one: the one with the keyboard, and in the panel the one whose line is lit. The line of their window marks the
+Of the splits of a window it marks one: the one with the keyboard, and in the panel the one whose line is lit. The line of their window marks the
 one whose sign it shows.
 
 ## Search, copy, paste, links
@@ -384,8 +386,8 @@ it leads to the file of this one.
 | --- | --- | --- |
 | **Tabs** | | |
 | new tab, new app window | `Cmd+T`, `Cmd+N` | `Ctrl+Shift+T`, `Ctrl+Shift+N` |
-| close the tab, or one shell of several in it; what runs goes on | `Cmd+W` | `Ctrl+Shift+W` |
-| close the tab with all its shells | `Ctrl+Cmd+W`, `Ctrl+B` `X` | `Ctrl+B` `X` |
+| close the tab, or one split of several in it; what runs goes on | `Cmd+W` | `Ctrl+Shift+W` |
+| close the tab with all its splits | `Ctrl+Cmd+W`, `Ctrl+B` `X` | `Ctrl+B` `X` |
 | close the app window; what runs goes on | `Option+Cmd+W` | as your desktop does (`Alt+F4`) |
 | bring back what was closed | `Shift+Cmd+T` | `Ctrl+Shift+Alt+T` |
 | end the shell, or in the panel [the window that is lit](#end-a-window-from-the-panel) | `Shift+Cmd+W` | `Ctrl+Shift+Alt+W` |
@@ -461,7 +463,7 @@ sofya a -t notes         # that session, a window (notes:2) or an id (%17)
 sofya new -s notes       # a new session
 ```
 
-The window fills that terminal, with no status line. Of [several shells side by side](#side-by-side) it shows one at a time, and says which in the corner. `Ctrl+B` `d` leaves it, and what runs goes on. It goes on too if the network drops.
+The window fills that terminal, with no status line. Of [the splits of a window](#splits) it shows one at a time, and says which in the corner. `Ctrl+B` `d` leaves it, and what runs goes on. It goes on too if the network drops.
 
 | After `Ctrl+B` | |
 | --- | --- |
@@ -470,9 +472,9 @@ The window fills that terminal, with no status line. Of [several shells side by 
 | `w`, `s` | list the windows of this session, or all the sessions. A window whose agent `works`, `answered` or `needs you` says so |
 | `L` | the last awake session |
 | `<`, `>` | move the window along its session |
-| `%`, `"` | a shell beside this one, or below it, and go there |
-| an arrow, `o` | the next shell of this window; `←` and `↑` go to the one before |
-| `!` | make this shell a window of its own |
+| `%`, `"` | a split beside this one, or below it, and go there |
+| an arrow, `o` | the next split of this window; `←` and `↑` go to the one before |
+| `!` | make this split a window of its own |
 | `x`, `&` | put it to sleep, end it. `y` says yes |
 | `X` | leave, and close it as a tab: it ends if it only waits at a prompt, unless it has a name or a command used it before |
 | `PageUp` | look at what scrolled away. `q`, `Esc` or typing goes back to the end |
@@ -480,7 +482,7 @@ The window fills that terminal, with no status line. Of [several shells side by 
 | `?` | these keys |
 
 **A window shows in one place at a time,** since it has one size. The last to come has it. The other says *open in another window*, and Enter
-there brings it back. Where a window of the app has several shells, a click on that one does too. It also comes back by itself when you leave
+there brings it back. Where a window of the app has splits, a click on that one does too. It also comes back by itself when you leave
 it in the other terminal, or when that terminal doesn't answer for a minute, as on a phone that sleeps: Enter there has it again. When a window ends or sleeps, you go to the
 last one you were in that is awake and shows nowhere else, or else back to your shell.
 
@@ -580,7 +582,7 @@ In an `ssh` where you didn't type `sofya`, a file is only its path here.
 ### What you copy in a tab of another machine
 
 What you select there, and what a program there copies through the terminal (OSC 52) while its tab is the one that shows, is in the
-clipboard of the machine where you sit. Of [several shells side by side](#side-by-side), that is the one with the keyboard.
+clipboard of the machine where you sit. Of [the splits of a window](#splits), that is the one with the keyboard.
 Claude Code's `/copy` does that, and tmux unless its `set-clipboard` is `off`. `pbcopy` and `wl-copy` don't: they use the clipboard of the machine where they run. For a file, at a
 prompt there:
 
@@ -638,14 +640,14 @@ can do. `TERM_PROGRAM` is `sofya`.
   `unread` only means that Sofya couldn't look right now.
 - **Your tabs aren't as you left them,** and there's a `~/.local/state/sofya/windows.unread`. The file that says which tabs you had made no
   sense, so Sofya began with what runs, and that's the old file.
-- **Shells that were side by side are each a window now,** and a command with `-t notes:2` says that `panes/splits` can't be read. Nothing
-  ended: that file made no sense to this version, as when a later one wrote it. Split a window or carry a shell beside another, and Sofya begins
-  the file again. The old one is `~/.local/state/sofya/panes/splits.unread`. Until then, a command finds a shell by its number, as in
+- **Splits are each a window now,** and a command with `-t notes:2` says that `panes/splits` can't be read. Nothing
+  ended: that file made no sense to this version, as when a later one wrote it. Split a window or drag one beside another, and Sofya begins
+  the file again. The old one is `~/.local/state/sofya/panes/splits.unread`. Until then, a command finds each by its number, as in
   `-t %17`.
 - **To report a bug,** put what `sofya --version --verbose` prints in the [report](https://github.com/luizomf/sofya-term/issues/new/choose).
   It says which build you have and which the servers that run are, which may be older, and your system, with no path, user or machine name.
 - **The panel still lists a machine that's gone.** It does while a tab has it. Go to one of its windows, close the tab with `Cmd+W`, or
-  `Ctrl+Cmd+W` if it has several shells, also while it's reconnecting, and do the same with its others. What runs there goes on, and `sofya --host` goes there again. Its name stays
+  `Ctrl+Cmd+W` if it has splits, also while it's reconnecting, and do the same with its others. What runs there goes on, and `sofya --host` goes there again. Its name stays
   in `~/.local/state/sofya/machines.json`, with those of all the others: to have them off the disk, quit Sofya and delete it.
 
 ## What Sofya keeps

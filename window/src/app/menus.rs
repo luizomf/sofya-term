@@ -18,6 +18,13 @@ impl App {
         system::show_menus(move |choice, in_window| drop(proxy.send_event(AppEvent::Chosen(choice, in_window))));
     }
 
+    /// Has the menus say what a click would do to the window in front, as it is now.
+    pub(super) fn name_menus(&self) {
+        if let Some(index) = self.used_index() {
+            system::name_menus(self.windows[index].bars());
+        }
+    }
+
     /// Does this in the window in front, as its key would there.
     pub(super) fn choose(&mut self, events: &ActiveEventLoop, choice: Choice, in_window: bool) {
         self.calls.use_it();

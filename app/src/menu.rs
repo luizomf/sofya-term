@@ -5,7 +5,7 @@
 //! Command Q, are taken here.
 
 use std::{
-    cell::OnceCell,
+    cell::{OnceCell, RefCell},
     mem, ptr,
     sync::atomic::{AtomicBool, Ordering::Relaxed},
 };
@@ -102,6 +102,35 @@ pub fn show_menus(first: Vec<Line>, menus: Vec<Titled>, chosen: impl Fn(usize, b
     let _ = chooser.ivars().needs.set(needs);
     mem::forget(chooser); // an item doesn't keep its target
     true
+}
+
+thread_local! {
+    /// The places of the items where a click would do nothing now. macOS asks about each as its menu opens.
+    static IDLE: RefCell<Vec<usize>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Gives another title to the item at this place, counted as for `chosen` in `show_menus`: one that says what a click
+/// would do now. If that is nothing, the item is dim. Nothing, if there's no such item.
+pub fn name_item(place: usize, title: &str, is_of_use: bool) {
+    let Some(main) = MainThreadMarker::new() else { return };
+    let Ok(tag) = NSInteger::try_from(place) else { return };
+    let bar = NSApplication::sharedApplication(main).mainMenu();
+    if let Some(item) = bar.and_then(|bar| item_at(&bar, tag)) {
+        item.setTitle(&NSString::from_str(title));
+        IDLE.with_borrow_mut(|idle| {
+            idle.retain(|one| *one != place);
+            idle.extend((!is_of_use).then_some(place));
+        });
+    }
+}
+
+/// The item of ours with this tag, in this menu or in one inside it. Those of macOS have a tag too, which is 0.
+fn item_at(menu: &NSMenu, tag: NSInteger) -> Option<Retained<NSMenuItem>> {
+    menu.itemArray().iter().find_map(|item| {
+        let inside = item.submenu();
+        let own = || (item.tag() == tag && item.action() == Some(sel!(chosen:))).then_some(item);
+        inside.map_or_else(own, |inside| item_at(&inside, tag))
+    })
 }
 
 /// Keeps macOS from adding a line for full screen to a menu called View, which has one. It only looks at this as the
@@ -260,9 +289,12 @@ define_class!(
         /// Whether the item can be chosen now. macOS asks as a menu opens, and for a key.
         #[unsafe(method(validateMenuItem:))]
         fn allows(&self, item: &NSMenuItem) -> bool {
-            let needs = usize::try_from(item.tag()).ok().and_then(|tag| self.ivars().needs.get()?.get(tag).copied());
+            let place = usize::try_from(item.tag()).ok();
+            let needs = place.and_then(|place| self.ivars().needs.get()?.get(place).copied());
+            let is_idle = place.is_some_and(|place| IDLE.with_borrow(|idle| idle.contains(&place)));
             let app = self.app();
             !crate::is_asking()
+                && !is_idle
                 && needs.is_some_and(|needs| match needs {
                     Needs::Nothing => true,
                     Needs::Any => app.keyWindow().is_some(),
