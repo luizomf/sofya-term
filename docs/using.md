@@ -77,7 +77,8 @@ sofya new -s notes             # a session called notes, in this tab
 sofya attach -t notes          # go to that session
 sofya a                        # to the last one you were in
 sofya --help                   # all the commands
-sofya list-keys                # all the keys
+sofya list-keys                # all the keys, in groups
+sofya list-keys split          # only those for a word
 ```
 
 A tab from `sofya -e` starts in the folder where you typed it, with the same variables. If its command fails, the tab stays with
@@ -354,7 +355,8 @@ does, and `docs.rs/x` doesn't, since it looks like a file. A file is only shown 
 
 ## Keys and mouse
 
-`sofya list-keys` prints the keys of the machine where you type it. On Linux, `Ctrl+Shift` takes the place of `Cmd`, and
+`sofya list-keys` prints the keys of the machine where you type it, under the titles of this table, and
+`sofya list-keys split` only those that answer to a word: a title, or what a key does. On Linux, `Ctrl+Shift` takes the place of `Cmd`, and
 `Ctrl+Shift+Alt` that of `Shift+Cmd`. Where the table has two keys for Linux, both work.
 
 | | Mac | Linux |
@@ -370,7 +372,7 @@ does, and `docs.rs/x` doesn't, since it looks like a file. A file is only shown 
 | go to tab 1 to 8, to the last | `Cmd+1` to `8`, `Cmd+9` | `Alt+1` to `8`, `Alt+9` |
 | next tab | `Ctrl+Tab`, `Shift+Cmd+]`, `Shift+Cmd+L` | `Ctrl+Tab`, `Ctrl+Shift+→` |
 | previous tab | `Ctrl+Shift+Tab`, `Shift+Cmd+[`, `Shift+Cmd+H` | `Ctrl+Shift+Tab`, `Ctrl+Shift+←` |
-| **Shells side by side** | | |
+| **Splits** | | |
 | one more at the right, below | `Cmd+D`, `Shift+Cmd+D` | `Ctrl+Shift+D`, `Ctrl+Shift+Alt+D` |
 | to the one at a side; the program's when there's only one | `Option+Cmd` and an arrow | `Ctrl+Alt` and an arrow |
 | to the next one, to the one before; the program's when there's only one | `Cmd+]`, `Cmd+[` | `Ctrl+Shift+]`, `Ctrl+Shift+[` |

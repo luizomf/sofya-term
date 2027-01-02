@@ -128,10 +128,16 @@ fn main() -> ExitCode {
             }
             Some(Wanted::Pane(pane, from))
         }
-        Some(sofya_cli::Outcome::Keys) => {
-            let _ = io::stdout().write_all(listing::keys().as_bytes()); // whoever reads it may stop early
-            return ExitCode::SUCCESS;
-        }
+        Some(sofya_cli::Outcome::Keys(words)) => match listing::keys(&words) {
+            Ok(keys) => {
+                let _ = io::stdout().write_all(keys.as_bytes()); // whoever reads it may stop early
+                return ExitCode::SUCCESS;
+            }
+            Err(why) => {
+                eprintln!("sofya: {why}");
+                return ExitCode::FAILURE;
+            }
+        },
         Some(sofya_cli::Outcome::Status { pane, shows }) => return show_status(pane, shows),
         Some(sofya_cli::Outcome::Visit(hop)) => {
             if sofya_cli::typed_in().is_some_and(is_elsewhere) {
