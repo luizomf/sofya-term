@@ -111,7 +111,10 @@ fn run() -> Outcome<()> {
     // This process holds the lock, so a socket that exists is from a server that died.
     let listener = listen(&place.socket).map_err(|error| format!("{}: {error}", place.socket.display()))?;
     listener.set_nonblocking(true)?;
-    session::run(&listener, &command, size, &mut Kept::new(list, pane))
+    let mut kept = Kept::new(list, pane)?;
+    let outcome = session::run(&listener, &command, size, &mut kept);
+    kept.finish();
+    outcome
 }
 
 fn number(text: &OsStr) -> Option<u32> {

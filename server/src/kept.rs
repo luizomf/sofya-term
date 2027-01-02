@@ -1,9 +1,16 @@
 //! Writes to the list what it takes to wake a pane without its server: the folder and the size of its shell, and the
 //! conversation there. The server may be gone at any moment, so this happens while it runs.
+//!
+//! A thread of its own does the writing. Whoever writes the list waits until it's on the disk, and a busy disk takes
+//! its time for that. The shell and its windows would stand still meanwhile, and the first write comes right after a
+//! start, with the first words of the shell.
 
 use std::{
-    io::ErrorKind,
+    io::{self, ErrorKind},
+    mem,
     path::{Path, PathBuf},
+    sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender},
+    thread::{self, JoinHandle},
     time::{Duration, Instant},
 };
 
@@ -18,9 +25,12 @@ pub struct Kept {
     pub pane: u32,
     /// What was last seen, or None before that.
     now: Option<Known>,
-    written: Option<Known>,
+    /// What the writer was last given.
+    given: Option<Known>,
     next: Option<Instant>,
-    failed: bool,
+    /// Takes one more while it writes another.
+    news: SyncSender<Known>,
+    writer: JoinHandle<()>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -31,8 +41,13 @@ struct Known {
 }
 
 impl Kept {
-    pub const fn new(list: List, pane: u32) -> Self {
-        Self { list, pane, now: None, written: None, next: None, failed: false }
+    /// # Errors
+    /// When there's no room for the thread that writes.
+    pub fn new(list: List, pane: u32) -> io::Result<Self> {
+        let (news, waiting) = mpsc::sync_channel(1);
+        let busy = list.without_waiting();
+        let writer = thread::Builder::new().spawn(move || write_each(&busy, pane, &waiting))?;
+        Ok(Self { list, pane, now: None, given: None, next: None, news, writer })
     }
 
     pub fn note(&mut self, folder: Option<&Path>, size: [u16; 2], conversation: Option<&Conversation>) {
@@ -45,47 +60,70 @@ impl Kept {
     pub fn note_conversation(&mut self, conversation: Option<&Conversation>) {
         if let Some(now) = self.now.as_mut().filter(|now| now.conversation.as_ref() != conversation) {
             now.conversation = conversation.cloned();
-            self.next = self.next.filter(|_| self.failed);
+            self.next = None;
         }
     }
 
     pub fn wait(&self) -> Option<Duration> {
         let wait = self.next.map_or(Duration::ZERO, |next| next.saturating_duration_since(Instant::now()));
-        (self.now != self.written).then_some(wait)
+        (self.now != self.given).then_some(wait)
     }
 
-    /// Writes what changed, if it's time. An error, or a list that is busy, only means another try later: neither may
-    /// cost the shell or keep it waiting.
+    /// Gives the writer what changed, if it's time. A writer that has its hands full only means another try later:
+    /// nothing here waits for it, and so neither does the shell.
     pub fn write(&mut self) {
         if !self.wait().is_some_and(|wait| wait.is_zero()) {
             return;
         }
         let Some(now) = &self.now else { return };
+        if self.news.try_send(now.clone()).is_ok() {
+            self.given.clone_from(&self.now);
+        }
+        self.next = Some(Instant::now() + PACE);
+    }
+
+    /// Waits for what the writer was given, as the server ends: the pane may sleep from now on, and wake by what the list
+    /// says.
+    pub fn finish(self) {
+        drop(self.news);
+        let _ = self.writer.join();
+    }
+}
+
+/// Writes each one that comes, until no more can. What the list or the disk didn't take is tried again later, or at
+/// once if there's news. An error, or a list that is busy, may not cost the shell.
+fn write_each(list: &List, pane: u32, news: &Receiver<Known>) {
+    let (mut written, mut failed) = (None::<Known>, false);
+    let mut next = news.recv().ok();
+    while let Some(now) = next {
         // If the folder of a shell was missing it began elsewhere, and the old one may be there the next time.
-        let began = self.written.is_none();
-        let moved = self.written.as_ref().is_some_and(|written| written.folder != now.folder);
-        let written = self.list.without_waiting().edit(self.pane, |pane| {
+        let began = written.is_none();
+        let moved = written.as_ref().is_some_and(|written| written.folder != now.folder);
+        let done = list.edit(pane, |pane| {
             pane.size = Some(now.size);
             pane.conversation.clone_from(&now.conversation);
             if moved || (began && pane.folder.is_none()) {
                 pane.folder = Some(now.folder.clone());
             }
         });
-        let pace = match written {
+        let wait = match done {
             Ok(_) => {
-                self.written.clone_from(&self.now);
-                self.failed = false;
-                PACE
+                (written, failed) = (Some(now), false);
+                next = news.recv().ok();
+                continue;
             }
             Err(error) if error.kind() == ErrorKind::WouldBlock => PACE,
             Err(error) => {
-                if !self.failed {
+                if !mem::replace(&mut failed, true) {
                     eprintln!("where the shell is is not written down: {error}");
                 }
-                self.failed = true;
                 SLOW_PACE
             }
         };
-        self.next = Some(Instant::now() + pace);
+        next = match news.recv_timeout(wait) {
+            Ok(newer) => Some(newer),
+            Err(RecvTimeoutError::Timeout) => Some(now),
+            Err(RecvTimeoutError::Disconnected) => None,
+        };
     }
 }

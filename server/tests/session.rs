@@ -15,7 +15,10 @@ use std::{
     },
     path::PathBuf,
     process::{self, Child, Command, Stdio},
-    sync::atomic::{AtomicBool, Ordering},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        mpsc,
+    },
     thread,
     time::{Duration, Instant},
 };
@@ -690,6 +693,27 @@ fn a_shell_goes_on_while_somebody_else_has_the_list() {
         assert!(Instant::now() < end, "it never wrote it down: {:?}", folder());
         thread::sleep(Duration::from_millis(10));
     }
+}
+
+/// Whoever writes the list waits until the disk has it, and a busy disk once took longer for that than a program left
+/// its words on the screen.
+#[test]
+fn a_disk_that_is_slow_to_take_the_list_holds_neither_the_screen_nor_the_keys() {
+    let server = Server::start_as("slow-disk", &sh("printf ready; cat"), |server| {
+        server.stderr(Stdio::null()); // the pipe takes what is written, and then can't be the pane's file
+    });
+    // The server writes a draft and gives it the name of the pane's file. A pipe in its place takes nothing until
+    // somebody reads it. Nothing is written before a window comes.
+    let draft = server.place.file.with_extension("new");
+    assert!(Command::new("mkfifo").arg(&draft).status().unwrap().success());
+    let mut window = server.window();
+    window.see("ready");
+    window.type_in("typed\r");
+    window.see("typed\ntyped");
+    let (read, was_read) = mpsc::channel();
+    thread::spawn(move || read.send(fs::read_to_string(draft)));
+    let written = was_read.recv_timeout(PATIENCE).expect("it was being written all that time").unwrap();
+    assert!(written.contains("\"size\""), "{written}");
 }
 
 /// It takes these to wake it.
