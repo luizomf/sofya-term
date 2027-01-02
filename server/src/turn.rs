@@ -191,12 +191,14 @@ impl Turn {
         // The Enter before this one got no word yet, so the program is still known by how it had stopped before that
         // one: it may say as little of this one, as when both went to a menu of its own.
         let is_unheard = self.unheard().is_some();
+        // The same of a question: the Enter before this one may have answered nothing, and neither may this one.
+        let is_unanswered = self.answered.is_some();
         // A stop in doubt may still be for the Enter before.
         self.hasty = !goes_on && (self.stop.is_none() || self.is_in_doubt(now));
         self.has_text = has_text || goes_on && self.has_text;
         (self.worked, self.said) = (false, Said::Nothing);
         self.called_off &= !is_rest(self.stop.as_ref());
-        self.before = self.stop.take().or_else(|| self.before.take().filter(|_| is_unheard));
+        self.before = self.stop.take().or_else(|| self.before.take().filter(|_| is_unheard || is_unanswered));
         (self.since, self.entered) = (now, now);
         if !goes_on && !self.hasty {
             self.began = now;
@@ -948,6 +950,25 @@ mod tests {
         turn.report(report("", Record::Working), at(41));
         turn.report(report("", Record::Done), at(50));
         assert_eq!(verdict(&turn, now, at(53)), stopped(Stop::Done(String::new())));
+    }
+
+    /// An Enter in a question may answer nothing, as one that only goes to its next part. The question is still there
+    /// after one such Enter, and after two.
+    #[test]
+    fn more_enters_that_answer_nothing_leave_the_question_there() {
+        let (mut turn, now) = turn(Runs::Command);
+        let asks = Stop::Blocked { kind: "question".into(), why: String::new() };
+        turn.report(report("", Record::Working), now);
+        turn.report(report("", Record::Blocked("question".into())), now);
+        let at = |seconds| now + Duration::from_secs(seconds);
+        turn.enter(false, at(10));
+        turn.enter(false, at(12));
+        assert_eq!(turn.activity(at(13)), Activity::Stopped(asks.clone()), "the keys may have done nothing");
+        turn.look_again(at(16));
+        assert_eq!(verdict(&turn, now, at(16)), Verdict::Later(None), "it may still say that it goes on");
+        turn.look_again(at(17));
+        assert_eq!(turn.activity(at(20)), Activity::Stopped(asks.clone()), "it still asks");
+        assert_eq!(verdict(&turn, now, at(20)), stopped(asks));
     }
 
     /// One of them may have begun a turn that the agent hasn't told of yet. Its end may then be of that one, with the
