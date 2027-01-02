@@ -252,3 +252,34 @@ fn a_window_of_the_last_time_with_nothing_left_of_it_is_forgotten_once_it_is_ask
     let written = || [app.tabs(), app.beyond()].concat();
     until("forgotten", || written().len() == 1 && written()[0] != here, || format!("{:?}", written()));
 }
+
+/// A closed tab of a session with a name has no folder to begin in again. Its session then ended there, so nothing of
+/// it is left to come back. The machine was expected for it all the same. Nothing told while another tab showed that
+/// machine, but after the last one closed it was still listed and followed, until the app quit.
+#[test]
+fn a_machine_is_followed_no_longer_after_a_closed_tab_of_it_had_nothing_left_to_come_back() {
+    let (mut app, there, [here, home]) = open("nothing-back");
+    app.open_tab();
+    app.until_tabs("another tab there", &[&here, &home, &App::there(1, "home-2")]);
+    app.until_the_shell_answers();
+    app.type_in("new -s shed");
+    let shed = App::there(1, "shed");
+    app.until_tabs("a session with a name", &[&here, &home, &shed]);
+    app.until_the_shell_answers();
+    let file = app.folder.join("machines.json");
+    let known = || fs::read_to_string(&file).unwrap_or_default();
+    until("the app knows of it", || known().contains("shed"), known);
+    app.close_tab();
+    app.until_tabs("its tab is closed", &[&here, &home]);
+    until("and can come back", || closed(&app) == [shed.clone()], || format!("{:?}", closed(&app)));
+    there.until_numbers("its session goes on there", &[1, 3]);
+    there.run(&["kill-window", "-t", "%3"]);
+    there.until_numbers("until somebody ends it", &[1]);
+    until("and the app hears", || !known().contains("shed"), known);
+
+    app.reopen_tab();
+    app.close_tab();
+    app.until_tabs("nothing came, and the last tab of that machine is closed", &[&here]);
+    until("nobody follows it", || late::links(&app, true).is_empty(), String::new);
+    assert_eq!(closed(&app), [home], "and what had nothing left is written down no more");
+}

@@ -779,8 +779,10 @@ impl App {
     }
 
     fn bring_back(&mut self, events: &ActiveEventLoop, mut closed: Closed, asked: Asked) -> Outcome<bool> {
-        let machines = closed.window.tabs.iter().filter_map(|tab| machine_of(tab.pane));
-        machines.for_each(|machine| self.list.expect(machine, true));
+        let expected: Vec<_> = closed.window.tabs.iter().filter_map(|tab| machine_of(tab.pane)).collect();
+        for machine in &expected {
+            self.list.expect(*machine, true);
+        }
         if self.has_to_wait_for_its_end(&closed, asked) {
             return Ok(true);
         }
@@ -829,6 +831,12 @@ impl App {
         let windows = listed.windows();
         let tabs = window.tabs.iter().filter(|tab| !taken.contains(&tab.session));
         let tabs: Vec<_> = tabs.filter_map(|tab| Tab::new(tab, &windows)).collect();
+        // The list was read, so nothing is expected any more: a tab that comes back keeps its machine listed by
+        // itself. One that stayed expected with no tab to come was listed and followed until the app quit, from when
+        // the last tab of it closed.
+        for machine in expected {
+            self.let_go(Some(machine));
+        }
         if tabs.is_empty() {
             return Ok(false);
         }
