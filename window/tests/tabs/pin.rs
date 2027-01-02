@@ -78,6 +78,11 @@ fn the_icon_takes_no_click_from_a_tab_and_no_tab_takes_one_from_it() {
     app.say(ICON);
     app.until_pinned(false);
     assert_eq!(app.shown(), Some(1), "no tab is there");
+    // The tabs end before it: the third one begins where the second would still be if they went to the edge.
+    app.say("click 632 15");
+    app.until_shown("the third tab", 3);
+    app.press("18 1", "command");
+    app.until_shown("the first tab", 1);
     app.say("click 925 15");
     app.until_shown("the last tab ends right before it", 3);
 

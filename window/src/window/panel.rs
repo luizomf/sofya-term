@@ -13,7 +13,7 @@ use crate::{
     app::Wish,
     keys, layout,
     panel::{self, Found},
-    row,
+    pin, row,
     shells::Listed,
     tab::{AppEvent, Tab},
 };
@@ -107,8 +107,9 @@ impl TerminalWindow {
         let aside = self.panel.fit(panel::Place { size: self.size, top, scale, foot });
         self.chrome.show_pin(self.panel.shows_pinned());
         self.light_up();
-        let card = self.card.area().map(|area| (area, true));
-        self.chrome.show_panel(card.or_else(|| Some((self.panel.area()?, self.panel.floats()))), aside);
+        let card = self.card.area().map(|area| (area, Some(pin::Over::Card)));
+        let panel = || Some((self.panel.area()?, self.panel.floats().then_some(pin::Over::Panel)));
+        self.chrome.show_panel(card.or_else(panel), aside);
         if self.panel.is_stale() {
             self.window.request_redraw();
         }

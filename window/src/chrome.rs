@@ -172,7 +172,7 @@ pub struct Chrome {
     lit: bool,
     waits: bool,
     /// Where the panel is, and whether it's over the terminal.
-    panel: Option<([i32; 4], bool)>,
+    panel: Option<([i32; 4], Option<pin::Over>)>,
     /// How much of the width only the panel has.
     aside: u32,
     /// The panel is beside the terminal, or over it since there's no room beside: its icon says so.
@@ -531,7 +531,7 @@ impl Chrome {
     }
 
     /// Where the panel is, if it shows, whether it's over the terminal, and how much of the width only the panel has.
-    pub fn show_panel(&mut self, panel: Option<([i32; 4], bool)>, aside: u32) {
+    pub fn show_panel(&mut self, panel: Option<([i32; 4], Option<pin::Over>)>, aside: u32) {
         if aside != self.aside {
             self.aside = aside;
             self.drawn = None;
@@ -801,7 +801,7 @@ impl Chrome {
         if self.under == Under::Panel {
             return Touch::Panel;
         }
-        if self.panel.is_some_and(|(_, floats)| floats) {
+        if self.panel.is_some_and(|(_, over)| over.is_some()) {
             return Touch::Away;
         }
         let target = self.target().filter(|_| button == MouseButton::Left);
@@ -952,21 +952,19 @@ impl Chrome {
         let (place, scale) = (self.pin(), self.scale());
         let over_letters = !self.has_room_for_pin();
         let background = settings::now().theme.colors.background;
-        let floats = self.panel.filter(|(_, floats)| *floats && over_letters);
-        let mut marks: Vec<_> =
-            floats.map(|(area, _)| pin::Look::above(&place, area, background)).into_iter().collect();
+        let over = self.panel.and_then(|(area, over)| Some((area, over?)));
+        let mut marks: Vec<_> = pin::above(&place, !over_letters, over, background).into_iter().collect();
         if !self.shows_pin() {
             return marks;
         }
-        if over_letters {
-            marks.push(pin::Look::plate(&place, background));
-        }
         let look = self.pin_look.take().filter(|look| look.scale.total_cmp(&scale).is_eq());
         let look = self.pin_look.insert(look.unwrap_or_else(|| pin::Look::new(scale)));
-        marks.push(look.marks(&place, self.pinned, self.under == Under::Pin));
-        if self.says == pin::Says::Now {
-            marks.extend(look.tip(&place, self.pinned));
+        let said = if self.says == pin::Says::Now { look.tip(&place, self.pinned) } else { vec![] };
+        if over_letters {
+            marks.push(pin::Look::plate(&place, &said, background));
         }
+        marks.push(look.marks(&place, self.pinned, self.under == Under::Pin));
+        marks.extend(said);
         marks
     }
 

@@ -67,6 +67,21 @@ pub fn before(width: u32, aside: u32, scale: f32) -> u32 {
     width.saturating_sub(aside.max(whole((DRAWING + BEFORE + CORNER) * scale).unsigned_abs().into()))
 }
 
+/// What is over the terminal: the panel, or the card with the windows by their last use.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Over {
+    Panel,
+    Card,
+}
+
+/// What hides the letters above a panel that is over a terminal with no room for the icon: that panel begins below
+/// the icon, and half of the first row would be in sight there. The card is further down, and what is above it is to
+/// be read.
+pub fn above(place: &Place, has_room: bool, over: Option<([i32; 4], Over)>, color: Rgb) -> Option<Mark> {
+    let ([left, top, ..], Over::Panel) = over? else { return None };
+    (!has_room).then(|| block::solid([left, 0, place.right() - left, top], color))
+}
+
 /// Whether it shows. Where it has no room of its own, a terminal alone that begins at the top of the window, it's over
 /// the end of the first row: so it's there while the mouse is near the top, as the handle of the window is, and not
 /// over the bar of a search.
@@ -172,17 +187,13 @@ impl Look {
         }
     }
 
-    /// What hides the letters under it, with the color of the terminal, so that it's as clear there as anywhere else.
-    pub fn plate(place: &Place, color: Rgb) -> Mark {
-        let [left, top] = place.drawing();
+    /// What hides the letters under it, and under what it says, with the color of the terminal, so that both are as
+    /// clear there as anywhere else.
+    pub fn plate(place: &Place, said: &[Mark], color: Rgb) -> Mark {
+        let [icon, top] = place.drawing();
+        let left = said.iter().map(|mark| i32::from(mark.at[0])).fold(icon, i32::min);
         let (around, right) = (place.long(AROUND), place.right());
         block::solid([left - around, top - around, right - left + around, place.long(DRAWING) + 2 * around], color)
-    }
-
-    /// The same above a panel that is over such a terminal: it begins below the icon, and would leave half of the
-    /// first row in sight.
-    pub fn above(place: &Place, [left, top, ..]: [i32; 4], color: Rgb) -> Mark {
-        block::solid([left, 0, place.right() - left, top], color)
     }
 
     /// The icon, lighter if the mouse is on it.
@@ -257,10 +268,8 @@ mod tests {
         assert_eq!(ALONE.drawing(), [972, 4], "below what a Mac keeps of the top of a window");
         assert_eq!(WITH_TABS.area(), [968, 0, 32, 26]);
         assert_eq!(ALONE.area(), [968, 0, 32, 18]);
-        let plate = Look::plate(&ALONE, [0; 3]);
+        let plate = Look::plate(&ALONE, &[], [0; 3]);
         assert_eq!((plate.at, plate.size), ([969, 1], [31, 20]), "to the edge of the window, and no further down");
-        let above = Look::above(&ALONE, [392, 18, 600, 300], [0; 3]);
-        assert_eq!((above.at, above.size), ([392, 0], [608, 18]), "what a panel over the terminal leaves above it");
         assert_eq!(
             Place { scale: 2.0, width: 2000, row: 52 }.area(),
             [1936, 0, 64, 52],
@@ -293,6 +302,31 @@ mod tests {
         assert!(!is_there(false, false, false), "the first row is for its letters");
         assert!(is_there(false, true, false));
         assert!(!is_there(false, true, true), "the bar of the search is there");
+    }
+
+    /// Over letters, they show neither through what it says nor between that and the icon.
+    #[test]
+    fn what_it_says_over_letters_has_them_hidden_too() {
+        let said = Look::new(1.0).tip(&ALONE, false);
+        let left = said.iter().map(|mark| i32::from(mark.at[0])).min().unwrap();
+        let plate = Look::plate(&ALONE, &said, [0; 3]);
+        assert!(left < 900, "the words are at the left of the icon: {left}");
+        assert_eq!(plate.at.map(i32::from), [left - 3, 1]);
+        assert_eq!(plate.size.map(i32::from), [1003 - left, 20], "to the edge of the window");
+        for mark in &said {
+            let (top, bottom) = (i32::from(mark.at[1]), i32::from(mark.at[1]) + i32::from(mark.size[1]));
+            assert!(top >= 1 && bottom <= 21, "from {top} to {bottom}");
+        }
+    }
+
+    #[test]
+    fn a_panel_over_a_terminal_alone_has_nothing_above_it_and_a_card_keeps_what_is_above_it() {
+        let panel = [392, 18, 600, 300];
+        let above = above(&ALONE, false, Some((panel, Over::Panel)), [0; 3]).unwrap();
+        assert_eq!((above.at, above.size), ([392, 0], [608, 18]), "up to the top and to the right edge");
+        assert!(super::above(&ALONE, false, Some(([260, 243, 440, 130], Over::Card)), [0; 3]).is_none());
+        assert!(super::above(&WITH_TABS, true, Some((panel, Over::Panel)), [0; 3]).is_none(), "the tabs are there");
+        assert!(super::above(&ALONE, false, None, [0; 3]).is_none());
     }
 
     /// Whatever the tabs have of the width ends before it.
