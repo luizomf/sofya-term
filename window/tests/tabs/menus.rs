@@ -7,7 +7,7 @@ const GREETING: &str = "what runs in it goes on";
 #[test]
 fn only_the_first_window_of_all_says_how_sofya_works() {
     let listen = |folder: &Path| fs::write(folder.join("labels"), "").unwrap();
-    let mut app = App::open_with("newcomer", listen);
+    let mut app = App::open_first("newcomer", listen);
     app.until_it_says(GREETING);
     app.until_the_shell_answers();
     app.close_tab(); // with the last one the app ends, and the next time it has no tab to bring back

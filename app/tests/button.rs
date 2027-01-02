@@ -1,8 +1,8 @@
-//! The button at the right end of a title bar: out of the bar until it's shown, it draws the lines that it's given,
-//! says its words and tells each click.
+//! The buttons at the right end of a title bar: out of the bar until they're shown, each draws the lines that it's
+//! given, says its words and tells its clicks.
 #![cfg(target_os = "macos")]
 
-use std::{cell::Cell, rc::Rc};
+use std::{cell::RefCell, rc::Rc};
 
 use objc2::{MainThreadMarker, rc::Retained};
 use objc2_app_kit::{
@@ -10,7 +10,7 @@ use objc2_app_kit::{
     NSLayoutAttribute, NSWindow, NSWindowStyleMask,
 };
 use objc2_foundation::{NSPoint, NSRect, NSSize};
-use sofya_app::{Face, add_button, draw_button, show_button};
+use sofya_app::{Face, add_buttons, draw_button, show_buttons};
 
 const FRAME: [[[f64; 2]; 2]; 4] =
     [[[1.5, 2.5], [12.5, 2.5]], [[12.5, 2.5], [12.5, 11.5]], [[12.5, 11.5], [1.5, 11.5]], [[1.5, 11.5], [1.5, 2.5]]];
@@ -26,10 +26,16 @@ fn ink(picture: &NSImage) -> [usize; 2] {
     [inked.len(), inked.iter().filter(|(x, _)| *x >= wide / 2).count()]
 }
 
-fn button(window: &NSWindow) -> Retained<NSButton> {
+/// Those of this window, from the left.
+fn buttons(window: &NSWindow) -> Vec<Retained<NSButton>> {
     let holders = window.titlebarAccessoryViewControllers();
-    assert_eq!(holders.len(), 1, "one button");
-    holders.objectAtIndex(0).view().downcast().expect("a button")
+    assert_eq!(holders.len(), 1, "one row of them");
+    let row = holders.objectAtIndex(0).view();
+    row.subviews().iter().map(|button| button.downcast().expect("a button")).collect()
+}
+
+fn says(button: &NSButton) -> Option<String> {
+    button.toolTip().map(|says| says.to_string())
 }
 
 fn main() {
@@ -43,55 +49,82 @@ fn main() {
     // SAFETY: what holds it here frees it.
     unsafe { window.setReleasedWhenClosed(false) };
 
-    show_button(&window, true); // there's none yet
-    let clicks = Rc::new(Cell::new(0));
+    show_buttons(&window, true); // there's none yet
+    let clicks = Rc::new(RefCell::new(vec![]));
     let heard = Rc::clone(&clicks);
-    assert!(add_button(&window, move || heard.set(heard.get() + 1)));
+    assert!(add_buttons(&window, 3, move |which| heard.borrow_mut().push(which)));
     // Whatever is in a bar has its place in the window, and takes the clicks there, seen or not.
-    assert_eq!(window.titlebarAccessoryViewControllers().len(), 0, "the bar has nothing until it's shown");
+    assert_eq!(window.titlebarAccessoryViewControllers().len(), 0, "the bar has nothing until they're shown");
     for _ in 0..2 {
-        show_button(&window, true);
+        show_buttons(&window, true);
     }
     let holder = window.titlebarAccessoryViewControllers().objectAtIndex(0);
     assert_eq!(holder.layoutAttribute(), NSLayoutAttribute::Trailing, "at the end of the bar");
-    let button = button(&window);
-    assert!(button.window().is_some() && !button.isHiddenOrHasHiddenAncestor());
+    let all = buttons(&window);
+    assert_eq!(all.len(), 3);
+    assert!(all.iter().all(|button| button.window().is_some() && !button.isHiddenOrHasHiddenAncestor()));
 
-    draw_button(&window, &Face { lines: &FRAME, side: 14.0, thick: 1.1, says: "Show" });
-    let empty = button.image().expect("a drawing");
-    assert!(empty.isTemplate(), "the system gives it the color of the bar");
-    assert_eq!(empty.size(), NSSize::new(14.0, 14.0));
-    // Real clicks on a Mac: none arrives 10 points from the right edge of a window and 8 from its top, and all do
-    // from 15 points on. The drawing is in the middle of the button, which ends where the window does.
-    let after = (button.frame().size.width - empty.size().width) / 2.0;
-    assert!(after >= 14.0, "its drawing is in the corner that macOS keeps: {after} from the edge");
-    assert_eq!(button.toolTip().map(|says| says.to_string()).as_deref(), Some("Show"));
-    let [all, right] = ink(&empty);
-    assert!(all > 30 && right * 2 > all / 2 && right < all, "a frame: {all} dots, {right} at the right");
+    // They touch, so that a double click between two is never the title bar's, and the row ends with the last.
+    let row = holder.view().frame().size;
+    let mut next = 0.0;
+    for button in &all {
+        let frame = button.frame();
+        assert!((frame.origin.x - next).abs() < 0.01 && (frame.size.height - row.height).abs() < 0.01, "{frame:?}");
+        next += frame.size.width;
+    }
+    assert!((next - row.width).abs() < 0.01, "{next} of {}", row.width);
 
+    for (which, says) in ["Plus", "Cut", "Show"].into_iter().enumerate() {
+        draw_button(&window, which, &Face { lines: &FRAME, side: 14.0, thick: 1.1, says });
+    }
+    draw_button(&window, 3, &Face { lines: &FRAME, side: 14.0, thick: 1.1, says: "there's no such button" });
+    assert_eq!(
+        all.iter().map(|button| says(button)).collect::<Vec<_>>(),
+        [Some("Plus"), Some("Cut"), Some("Show")].map(|says| says.map(String::from))
+    );
+    // The middle of each drawing: as far from the next as the first two are, and the last one 21 from the end of the
+    // row, which is the edge of the window. Real clicks on a Mac: none arrives 10 points from the right edge of a
+    // window and 8 from its top, and all do from 15 points on, so a drawing of 14 begins 14 from the edge.
+    let middles: Vec<_> = all
+        .iter()
+        .map(|button| {
+            let (frame, picture) = (button.frame(), button.image().expect("a drawing").size());
+            assert!(button.image().is_some_and(|picture| picture.isTemplate()), "the system gives it the bar's color");
+            frame.origin.x + (frame.size.width - picture.width) / 2.0 + 7.0
+        })
+        .collect();
+    let apart = middles[1] - middles[0];
+    assert!(apart >= 24.0 && (middles[2] - middles[1] - apart).abs() < 0.01, "evenly: {middles:?}");
+    assert!((row.width - middles[2] - 21.0).abs() < 0.01, "{middles:?} in {}", row.width);
+
+    let last = &all[2];
+    let empty = last.image().expect("a drawing");
+    let [inked, right] = ink(&empty);
+    assert!(inked > 30 && right > 0 && right < inked, "a frame: {inked} dots, {right} at the right");
     let mut lines = FRAME.to_vec();
     lines.extend([9.0, 9.5, 10.0, 10.5, 11.0, 11.5, 12.0].map(|x| [[x, 3.5], [x, 10.5]]));
-    draw_button(&window, &Face { lines: &lines, side: 14.0, thick: 1.1, says: "Hide" });
-    let full = button.image().expect("another drawing");
-    assert_eq!(button.toolTip().map(|says| says.to_string()).as_deref(), Some("Hide"));
-    let [more, more_right] = ink(&full);
-    assert!(more - all > 15 && more - all == more_right - right, "its right side is full: {more} and {more_right}");
+    draw_button(&window, 2, &Face { lines: &lines, side: 14.0, thick: 1.1, says: "Hide" });
+    let full = last.image().expect("another drawing");
+    assert_eq!(says(last).as_deref(), Some("Hide"));
+    assert_eq!(says(&all[1]).as_deref(), Some("Cut"), "only that one changed");
+    let [more, _] = ink(&full);
+    assert!(more - inked > 15, "its right side is full: {more} and {inked}");
 
-    assert_eq!(clicks.get(), 0);
-    for _ in 0..2 {
+    assert!(clicks.borrow().is_empty());
+    for which in [0, 2, 2, 1] {
         // SAFETY: it's sent by nobody, and what hears it takes anything.
-        unsafe { button.performClick(None) };
+        unsafe { all[which].performClick(None) };
     }
-    assert_eq!(clicks.get(), 2, "each click is told");
+    assert_eq!(*clicks.borrow(), [0, 2, 2, 1], "each click is told, and where it was");
     for _ in 0..2 {
-        show_button(&window, false);
+        show_buttons(&window, false);
     }
-    assert_eq!(window.titlebarAccessoryViewControllers().len(), 0, "the bar has nothing of it again");
-    assert!(button.window().is_none());
-    show_button(&window, true);
-    assert_eq!(self::button(&window), button, "and it's the same one when the bar is back");
-    assert_eq!(button.toolTip().map(|says| says.to_string()).as_deref(), Some("Hide"), "as it was drawn last");
+    assert_eq!(window.titlebarAccessoryViewControllers().len(), 0, "the bar has nothing of them again");
+    assert!(all.iter().all(|button| button.window().is_none()));
+    show_buttons(&window, true);
+    assert_eq!(buttons(&window), all, "and they are the same ones when the bar is back");
+    assert_eq!(says(last).as_deref(), Some("Hide"), "as it was drawn last");
     // SAFETY: as above.
-    unsafe { button.performClick(None) };
-    assert_eq!(clicks.get(), 3);
+    unsafe { last.performClick(None) };
+    assert_eq!(clicks.borrow().last(), Some(&2));
 }

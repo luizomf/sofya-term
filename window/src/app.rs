@@ -271,9 +271,7 @@ impl App {
         let used = self.windows.iter().find(|window| Some(window.id()) == self.used).or_else(|| self.windows.last());
         if saved.born == 0 {
             // The panel, the title bar and the status line are as in that window.
-            let like = used.map(TerminalWindow::saved).or_else(|| self.last.clone());
-            let like =
-                like.or_else(|| self.saved.closed.last().map(|closed| closed.window.clone())).unwrap_or_default();
+            let like = used.map_or_else(|| self.remembered(), TerminalWindow::saved);
             (saved.unfolded, saved.other_bar, saved.no_status) = (like.unfolded, like.other_bar, like.no_status);
         }
         let font_size = used.map_or_else(|| self.options.font_size(), TerminalWindow::font_size);
@@ -345,6 +343,14 @@ impl App {
     fn remember(&mut self) -> Outcome<()> {
         let keeper = if self.keeper.is_none() { Keeper::take(self.list.here())? } else { self.keeper.take() };
         if keeper.is_some() {
+            let mut found = Saved::read(self.list.here())?;
+            // A new app lists every machine. One that stayed after its last window has those of its tabs alone, so of
+            // none, and a tab that it wrote down would be taken for one whose session ended.
+            if let Some(found) = &found {
+                let closed = found.closed.iter().map(|closed| &closed.window);
+                let tabs = found.windows.iter().chain(closed).flat_map(|window| &window.tabs);
+                self.list.list_too(&tabs.flat_map(SavedTab::panes).filter_map(machine_of).collect());
+            }
             let mut listed = self.list.read()?;
             // The last app covered these. `sweep` decides what becomes of them.
             for pane in &mut listed.panes {
@@ -352,7 +358,6 @@ impl App {
             }
             // A window of another machine doesn't need a tab to go on.
             let awake = |pane| machine_of(pane).is_none() && self.list.is_awake(pane);
-            let mut found = Saved::read(self.list.here())?;
             let is_first = found.is_none() && !Saved::set_aside(self.list.here());
             self.is_new = is_first && listed.panes.is_empty();
             self.keeper = keeper; // only after the read, or this app would save an empty state over it
@@ -741,8 +746,11 @@ impl App {
                 return Ok(());
             }
         }
-        // Or a window of the last time that wasn't opened again.
+        // Or a window of the last time that wasn't opened again. The list has the machines of the tabs that are open,
+        // and this one may have a tab of another.
         let Some(window) = self.saved.windows.pop() else { return Ok(()) };
+        self.stale = true; // it's gone from what is written down, though nothing of it may be left to open
+        self.list.list_too(&window.tabs.iter().flat_map(SavedTab::panes).filter_map(machine_of).collect());
         self.open(events, window, &self.list.read()?.windows())
     }
 
@@ -1035,7 +1043,7 @@ impl ApplicationHandler<AppEvent> for App {
                 let _ = pane.parse().map(|pane| self.show(events, pane, from.map(|from| self.tab_for(pane, from))));
                 self.settle(events, Ok(()));
             }
-            AppEvent::Pin(id) => self.click_pin(events, id),
+            AppEvent::Clicked(id, does) => self.click_bar(events, id, does),
             AppEvent::Dropped(id, pieces, at) => {
                 if let Some(window) = self.windows.iter_mut().find(|window| window.id() == id) {
                     window.go_to_drop(at);
@@ -1177,13 +1185,21 @@ impl ApplicationHandler<AppEvent> for App {
 }
 
 impl App {
-    /// A click on the button in the title bar of this window that shows and hides its panel. It's the window's own,
-    /// whichever is in front.
-    fn click_pin(&mut self, events: &ActiveEventLoop, id: WindowId) {
+    /// How a window is that opens while there's none: as the last one, or the last that was closed, and as the first of
+    /// somebody if there was never any.
+    fn remembered(&self) -> SavedWindow {
+        let closed = || self.saved.closed.last().map(|closed| closed.window.clone());
+        self.last.clone().or_else(closed).unwrap_or_else(SavedWindow::first)
+    }
+
+    /// A click on a button in the title bar of this window, which does there what this key does. It's the window's
+    /// own, whichever is in front.
+    fn click_bar(&mut self, events: &ActiveEventLoop, id: WindowId, does: Shortcut) {
         self.calls.use_it();
         self.note_hands();
         self.end_walk();
-        let wish = self.windows.iter_mut().find(|window| window.id() == id).and_then(TerminalWindow::click_pin);
+        let window = self.windows.iter_mut().find(|window| window.id() == id);
+        let wish = window.and_then(|window| window.click_bar(does));
         self.grant(events, id, wish);
     }
 

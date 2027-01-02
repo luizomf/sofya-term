@@ -33,7 +33,7 @@ use objc2_app_kit::{
 use objc2_core_graphics::{CGEventSource, CGEventSourceStateID, CGEventType};
 use objc2_foundation::{NSAppleEventManager, NSNotification, NSRunLoop, NSString};
 
-pub use button::{Face, add_button, draw_button, show_button};
+pub use button::{Face, add_buttons, draw_button, show_buttons};
 pub use keyboard::key_above_tab;
 pub use menu::{
     HELP, Keys, Line, Needs, Own, Titled, WINDOW, close_aside, keep_one_full_screen, name_item, show_menus,

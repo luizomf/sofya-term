@@ -18,6 +18,7 @@ use crate::{
     address, block,
     dots::{self, Said},
     header::{self, Button},
+    keys::Shortcut,
     layout::{Floor, Layout, Line, Place},
     line,
     painter::Mark,
@@ -109,8 +110,9 @@ enum Under {
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Dragged {
     Tab,
-    /// A pane of the session, held this far from its left.
-    Window(u64, f64),
+    /// A pane of the session, held this far from its left. None until the mouse moves: a press also shows an order that
+    /// waited, which may have another one here.
+    Window(u64, Option<f64>),
     /// The line between two terminals, and how much the first part has since it moved.
     Line([u32; 2], Option<f64>),
     /// A terminal, by its header.
@@ -217,9 +219,9 @@ impl Chrome {
     pub fn new(
         window: Arc<Window>,
         take_drop: impl Fn(Vec<Piece>, [f64; 2]) + Send + 'static,
-        pin: impl Fn() + 'static,
+        click: impl Fn(Shortcut) + 'static,
     ) -> Self {
-        system::dress_new(&window, take_drop, pin);
+        system::dress_new(&window, take_drop, click);
         Self {
             window,
             pinned: false,
@@ -660,6 +662,7 @@ impl Chrome {
                 // winit also tells the place with each click.
                 let is_moved = mouse != self.mouse;
                 if is_moved {
+                    self.take_hold();
                     self.unsure = false;
                     self.mouse = mouse;
                     self.rows.moved(self.target().is_some(), Instant::now());
@@ -723,6 +726,14 @@ impl Chrome {
         }
     }
 
+    /// A click becomes a drag, from where the mouse still is.
+    fn take_hold(&mut self) {
+        let Some(Dragged::Window(id, None)) = self.dragged else { return };
+        let index = self.rows.shown().windows.iter().position(|window| window.id == id).unwrap_or(0);
+        let held = self.strip().hold(index, self.mouse.x * self.window.scale_factor());
+        self.dragged = Some(Dragged::Window(id, Some(held)));
+    }
+
     /// Where something that is dragged goes, with the mouse where it is now.
     fn pull(&mut self, dragged: Dragged) -> Touch {
         if let Dragged::Pane(pane) = dragged {
@@ -740,11 +751,11 @@ impl Chrome {
         let Rows { tabs, tab, windows, .. } = self.rows.shown();
         let (targets, own, place) = match dragged {
             Dragged::Tab => (tabs, *tab, self.row().nearest(x)),
-            Dragged::Window(id, held) => {
+            Dragged::Window(id, Some(held)) => {
                 let index = windows.iter().position(|window| window.id == id).unwrap_or(0);
                 (windows, id, self.strip().place(index, x - held))
             }
-            Dragged::Line(..) | Dragged::Pane(_) => return Touch::Taken,
+            Dragged::Window(_, None) | Dragged::Line(..) | Dragged::Pane(_) => return Touch::Taken,
         };
         if targets.get(place).is_none_or(|target| target.id == own) {
             return Touch::Taken; // it's there already
@@ -774,9 +785,7 @@ impl Chrome {
                 return tab;
             }
             (Under::Windows, Some(Touch::Window(id))) => {
-                let index = self.rows.shown().windows.iter().position(|window| window.id == id).unwrap_or(0);
-                let held = self.strip().hold(index, self.mouse.x * self.window.scale_factor());
-                self.dragged = Some(Dragged::Window(id, held));
+                self.dragged = Some(Dragged::Window(id, None));
                 return Touch::Window(id);
             }
             (Under::Header(..) | Under::Line(_), _) if button != MouseButton::Left => {}
@@ -868,16 +877,17 @@ impl Chrome {
                 borders.extend(self.block_look().border(area, block::edge(lit)));
             }
             let (dots, lines, carried) = (self.dots_of_terminals(), self.line_marks(), self.carried_marks());
-            marks.extend(among(header, borders, dots, lines, carried));
+            let mut status = vec![];
             // It takes a moment to make, and a plain terminal doesn't need it before the first Control B.
             if (self.has_strip() || self.waits) && self.font_size > 0.0 {
                 let look = self.strip_look.take();
                 let mut look = look.unwrap_or_else(|| strip::Look::new(self.font_size));
                 let hidden = Rows::default(); // only the light of Control B shows, as in a plain terminal
                 let rows = if self.has_strip() { self.rows.shown() } else { &hidden };
-                marks.extend(self.strip().marks(rows, self.waits, &mut look));
+                status = self.strip().marks(rows, self.waits, &mut look);
                 self.strip_look = Some(look);
             }
+            marks.extend(among(header, borders, dots, lines, status, carried));
             for over in &self.over {
                 let top = self.layout.place(over.pane).top(row.scale);
                 marks.extend(over.progress.map(|progress| line(progress, top, row.scale)));
@@ -1117,10 +1127,18 @@ const fn cursor(under: Under, several: bool) -> CursorIcon {
     }
 }
 
-/// What is among several terminals, the later over the earlier. A header is under the border, whose corners are round,
-/// and under the dots, which say that it can be held. Where a carried one would land is over them all.
-fn among(header: Vec<Mark>, borders: Vec<Mark>, dots: Vec<Mark>, lines: Vec<Mark>, carried: Vec<Mark>) -> Vec<Mark> {
-    [header, borders, dots, lines, carried].concat()
+/// What is among several terminals and under them, the later over the earlier. A header is under the border, whose
+/// corners are round, and under the dots, which say that it can be held. What is carried is over them all, and over
+/// the status line too: its name goes with the mouse as far down as that.
+fn among(
+    header: Vec<Mark>,
+    borders: Vec<Mark>,
+    dots: Vec<Mark>,
+    lines: Vec<Mark>,
+    status: Vec<Mark>,
+    carried: Vec<Mark>,
+) -> Vec<Mark> {
+    [header, borders, dots, lines, status, carried].concat()
 }
 
 /// What the dots of this terminal say, if it has them. Over its header they say nothing of those that it hides.
@@ -1277,10 +1295,11 @@ mod tests {
     }
 
     #[test]
-    fn the_dots_are_over_the_header_and_where_a_terminal_would_land_is_over_everything() {
+    fn the_dots_are_over_the_header_and_what_is_carried_is_over_everything_and_the_status_line_too() {
         let one = |shade: u8| vec![Mark { at: [0, 0], size: [1, 1], color: [shade; 3], image: None }];
-        let order: Vec<_> = among(one(1), one(2), one(3), one(4), one(5)).iter().map(|mark| mark.color[0]).collect();
-        assert_eq!(order, [1, 2, 3, 4, 5], "header, borders, dots, lines, and what is carried");
+        let marks = among(one(1), one(2), one(3), one(4), one(5), one(6));
+        let order: Vec<_> = marks.iter().map(|mark| mark.color[0]).collect();
+        assert_eq!(order, [1, 2, 3, 4, 5, 6], "header, borders, dots, lines, the status line, and what is carried");
     }
 
     #[test]

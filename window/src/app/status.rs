@@ -1,6 +1,6 @@
 //! `sofya set status off`, typed somewhere: which windows of the app it's for.
 
-use super::{App, Outcome, TerminalWindow};
+use super::{App, Outcome, SavedWindow, TerminalWindow};
 
 impl App {
     /// In the window that shows this pane, or in all of them and those that open later, or again.
@@ -8,8 +8,7 @@ impl App {
         let Some(pane) = pane else {
             self.windows.iter_mut().for_each(|window| window.show_status(shows));
             // While there's no window, the next one is as the last.
-            let closed = || self.saved.closed.last().map(|closed| closed.window.clone());
-            self.last.get_or_insert_with(|| closed().unwrap_or_default()).no_status = !shows;
+            self.last = Some(SavedWindow { no_status: !shows, ..self.remembered() });
             self.saved.closed.iter_mut().for_each(|closed| closed.window.no_status = !shows);
             self.stale = true;
             return Ok(());
