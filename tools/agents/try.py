@@ -251,8 +251,9 @@ def main() -> None:
     return None
 
 
-try:
-    main()
-except (TryError, subprocess.CalledProcessError, ValueError) as why:
-    print(f"Nothing could be tried:\n{why}", file=sys.stderr)
-    sys.exit(2)
+if __name__ == "__main__":
+    try:
+        main()
+    except (TryError, subprocess.CalledProcessError, ValueError) as why:
+        print(f"Nothing could be tried:\n{why}", file=sys.stderr)
+        sys.exit(2)
