@@ -48,6 +48,7 @@ USUAL = {
     "starts": "at rest",
     "works": "works",
     "answers": "answered",
+    "given nothing": "at rest",
     "asks": "asks",
     "allowed": "works",
     "ends": "answered",

@@ -26,8 +26,7 @@ Something broke? The fix is in the next alpha. The files of one that is out are 
 goes, its number isn't used again, and the notes of the next one say why: `gh release delete v0.1.0-alpha.2`. Then
 `gh release edit v0.1.0-alpha.1 --latest` has the links go to the one before.
 
-Later, once an alpha has settled, the workflow will make one by itself each night. A stable release comes after that: the very files of a
-build that somebody used for days with nothing broken, by `tools/release.sh`.
+A stable release comes later: the very files of a build that somebody used for days with nothing broken, by `tools/release.sh`.
 
 ## What was released is out
 
