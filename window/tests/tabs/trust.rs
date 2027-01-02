@@ -18,7 +18,7 @@ impl Machine {
 
     /// Does what `sofya` does there when it waits for the window, with this word. Whoever controls the machine can do
     /// that.
-    fn ask(&self, word: &str) -> PathBuf {
+    pub(super) fn ask(&self, word: &str) -> PathBuf {
         let asked = self.state().join("asked");
         let _ = DirBuilder::new().mode(0o700).create(&asked); // it may be there
         fs::write(asked.join(word), r#"{"pane":null,"folder":null}"#).unwrap();
@@ -65,8 +65,14 @@ impl Machine {
 
 impl App {
     /// Has the program in front print what `sofya` prints when it asks for the window. Nobody types that name.
-    fn print(&mut self, word: &str) {
-        self.say(&format!("text printf '\\033]7501;state=clear:id=%s/come/{word}\\007' sofya"));
+    pub(super) fn print(&mut self, word: &str) {
+        self.print_after(word, 0);
+    }
+
+    /// The same, some seconds later.
+    pub(super) fn print_after(&mut self, word: &str, seconds: u32) {
+        let prints = format!("printf '\\033]7501;state=clear:id=%s/come/{word}\\007' sofya");
+        self.say(&format!("text sleep {seconds}; {prints}"));
     }
 
     fn machines(&self) -> serde_json::Value {

@@ -295,6 +295,50 @@ fn sofya_in_an_ssh_beside_another_shell_opens_a_tab_of_that_machine() {
     assert!(app.columns() < whole);
 }
 
+/// A job with an ssh in it is no login, whatever the machine at its end prints, and that machine gets no tab for it.
+/// Neither in a shell beside another, with the keyboard or without it.
+#[test]
+fn a_job_with_an_ssh_in_a_shell_beside_another_gets_no_tab_for_what_that_machine_prints() {
+    let (mut app, machines, here, _) = begin("job-beside", &["box"]);
+    let (there, whole) = (&machines[0], app.columns());
+    app.split(1, Side::Right);
+    until("they come together", || app.columns() < whole, String::new);
+    // Its user typed `sofya` there once, so a tab went that way before.
+    app.ssh("box", &there.home());
+    app.say("text sofya");
+    let tabs = [here, App::there(1, "home")];
+    let tabs = tabs.each_ref().map(String::as_str);
+    app.until_tabs("a tab of its own", &tabs);
+    there.until_awake("a new window", &[1]);
+    app.press("18 1", "command");
+    app.until_panes("the first tab", &[1, far(1, 1)]);
+    app.say("text exit");
+    thread::sleep(Duration::from_secs(1));
+    assert_ne!(app.place(), there.home(), "the ssh is over, and this is the shell of here");
+
+    let machines = app.folder.join("far");
+    let job = format!("FAR={0} {0}/bin/ssh box\n: > {1}\n", machines.display(), app.folder.join("after").display());
+    fs::write(app.folder.join("job"), job).unwrap();
+    app.say(&format!("text /bin/sh {}", app.folder.join("job").display()));
+    assert_eq!(app.place(), there.home());
+    let stays = |app: &App, asked: &Path, front: u64, how: &str| {
+        thread::sleep(Duration::from_secs(3));
+        assert_eq!((app.tabs(), app.panes()), (tabs.map(str::to_owned).to_vec(), vec![front, far(1, 1)]), "{how}");
+        assert_eq!(app.seen(), [[1, 2], [1, 2]], "none is out of sight: {how}");
+        assert!(asked.exists(), "nobody went there, not even to ask: {how}");
+    };
+    let asked = there.ask(&"c".repeat(32));
+    app.print(&"c".repeat(32));
+    stays(&app, &asked, 1, "with the keyboard");
+    let asked = there.ask(&"d".repeat(32));
+    app.print_after(&"d".repeat(32), 2);
+    app.say(&format!("prefix {RIGHT}"));
+    assert_eq!(app.who(), "%2", "they're in the shell beside it");
+    thread::sleep(Duration::from_secs(2));
+    stays(&app, &asked, 2, "and without it");
+    assert!(!app.folder.join("after").exists(), "the job goes on");
+}
+
 /// On the window the key is for all its shells, and the question says how many those are.
 #[test]
 fn the_panel_ends_a_window_with_all_its_shells_and_first_asks_about_any_that_is_busy() {
