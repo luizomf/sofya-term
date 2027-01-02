@@ -1704,6 +1704,11 @@ impl<'a> Session<'a> {
     /// Applies the size that is waiting, unless the shell has something to do first: see `fit.rs`.
     fn refit(&mut self) -> Outcome<()> {
         let (at_prompt, now) = (self.terminal.is_cursor_at_prompt()?, Instant::now());
+        if at_prompt && self.terminal.cursor_x()? == 0 {
+            self.fit.end_row();
+        } else if at_prompt {
+            self.fit.draw_on();
+        }
         let Some(size) = self.fit.take(at_prompt, now) else { return Ok(()) };
         if at_prompt && [size.cols, size.rows] != [self.size.cols, self.size.rows] {
             self.fit.change(now);
