@@ -9,7 +9,7 @@ use winit::window::WindowId;
 use super::{App, TerminalWindow};
 use crate::{
     Outcome,
-    calls::{Heard, Sign, count_calls},
+    calls::{Calls, Hand, Heard, Sign, count_calls},
     far::{self, Does, machine_of},
     notice::{self, Notice, Room},
     system,
@@ -27,6 +27,14 @@ const NEEDS: &str = "needs you, and its sign stays until you answer";
 fn said((details, reports, doing, past, asked, since): Does) -> impl Iterator<Item = Heard> {
     let before = iter::once(Heard::Asked(asked)).chain(past.map(Heard::Past)).chain(doing.map(Heard::Doing));
     before.chain([Heard::Does(details, reports, since)])
+}
+
+/// Tells the rules what was typed for the programs, each key at its own time: it went to its server before this, and
+/// an agent may have answered by now.
+fn press_all(calls: &mut Calls, typed: Vec<(u32, Hand, Instant)>) {
+    for (pane, hand, at) in typed {
+        calls.press(pane, hand, at);
+    }
 }
 
 impl App {
@@ -118,10 +126,7 @@ impl App {
             for pane in left {
                 self.board.see(pane, Instant::now());
             }
-            // At the time of the key, which went to its server before this: an agent may have answered by now.
-            for (pane, hand, at) in self.windows[index].take_typed_for_programs() {
-                self.calls.press(pane, hand, at);
-            }
+            press_all(&mut self.calls, self.windows[index].take_typed_for_programs());
         }
     }
 
@@ -191,11 +196,30 @@ mod tests {
 
     use sofya_wire::{Activity, Details, Doing};
 
-    use super::said;
+    use std::collections::HashMap;
+
+    use sofya_wire::Stop;
+
+    use super::{press_all, said};
     use crate::{
-        calls::{Heard, Since},
+        calls::{Calls, Hand, Heard, Since},
         tab::place,
     };
+
+    /// An agent may answer between the key and the moment the app gets to note it, when the machine is busy. The
+    /// answer began after the key, so it's the answer to it.
+    #[test]
+    fn an_enter_has_the_time_of_its_key_and_not_of_when_the_app_noted_it() {
+        let (mut calls, now) = (Calls::default(), Instant::now());
+        let details = |activity| Details { at_prompt: Some(false), activity };
+        let since = |at, lasted| Some(Since { at, lasted: Duration::from_secs(lasted), heard: now });
+        calls.hear(7, Heard::Does(details(Activity::Stopped(Stop::Idle)), Some(true), since(5, 9)), now);
+        // The key was three seconds ago, and it was done two seconds ago.
+        press_all(&mut calls, vec![(7, Hand::Enter, now.checked_sub(Duration::from_secs(3)).unwrap())]);
+        calls.hear(7, Heard::Does(details(Activity::Stopped(Stop::Done(String::new()))), Some(true), since(9, 2)), now);
+        let called = calls.look(&HashMap::new(), now + Duration::from_secs(60));
+        assert_eq!(called, [(7, "Done".into())]);
+    }
 
     /// The rules tell two stops apart by this time, and know by it whether one is older than an Enter.
     #[test]

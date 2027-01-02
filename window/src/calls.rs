@@ -217,6 +217,9 @@ struct Agent {
     rang: bool,
     /// It was at work when its user last pressed Enter, as far as was known.
     was_busy: bool,
+    /// Whose it was, and whether it was lent, before that Enter changed it: news from before the Enter is taken with
+    /// these, as if the Enter hadn't come yet.
+    was: Option<(Owner, bool)>,
     /// It was heard to work since that Enter, by a time that its machine gave. So no stop after that is older than the
     /// Enter, whatever its time seems to say: see `Since::is_before`.
     took_it: bool,
@@ -294,6 +297,7 @@ impl Agent {
             paused: None,
             rang: false,
             was_busy: false,
+            was: None,
             took_it: false,
             given: false,
             wanted: false,
@@ -345,6 +349,7 @@ impl Agent {
         }
         (self.enter, self.is_opened, self.answered, self.unseen) = (Some(now), false, None, None);
         (self.was_busy, self.took_it) = (self.tells() && self.stop.is_none(), false);
+        self.was = self.reports.then_some((self.owner, self.lent));
         self.word.clear();
         if self.reports {
             self.lent = self.served && (self.lent || self.owner == Owner::Others);
@@ -447,6 +452,9 @@ impl Agent {
         let is_old = is_news && !self.was_busy && !self.took_it;
         if let Some(enter) = self.enter.filter(|enter| is_old && is_before(enter)) {
             self.enter = None;
+            if let Some((owner, lent)) = self.was.take() {
+                (self.owner, self.lent) = (owner, lent);
+            }
             self.take(details, says, so, now);
             // It stopped before that Enter, however late that is heard: work that follows is for whoever pressed it.
             self.since = self.since.min(enter);
@@ -1494,6 +1502,45 @@ mod tests {
             stage.stops(None, 700, 0).wait(30).stops(Some(done()), 760, 0);
             assert_eq!((stage.wait(300).heard(), stage.sign()), (vec!["Done".into()], Some(Sign::Ended)), "{timed}");
         }
+    }
+
+    /// Old news is taken as it happened: all is as if it had been heard before the Enter.
+    #[test]
+    fn a_stop_from_before_an_enter_ends_as_if_it_had_been_heard_first() {
+        for stop in [done(), asks(), Stop::Error("no".into()), Stop::Idle] {
+            for is_theirs in [false, true] {
+                let run = |is_late: bool| {
+                    let mut stage = Stage::new();
+                    stage.stops(Some(Stop::Idle), 5, 0);
+                    if is_theirs {
+                        stage.touch().enters().leave().stops(None, 10, 0).wait(30).stops(Some(done()), 40, 0);
+                    }
+                    stage.wait(400).heard();
+                    if is_late {
+                        stage.touch().enters().leave().wait(1).stops(Some(stop.clone()), 900, 300);
+                    } else {
+                        stage.touch().stops(Some(stop.clone()), 900, 300).enters().leave().wait(1);
+                    }
+                    let first = (stage.wait(30).heard(), stage.sign());
+                    stage.stops(None, 950, 0);
+                    let second = (stage.wait(30).heard(), stage.sign());
+                    stage.stops(Some(done()), 990, 0);
+                    (first, second, (stage.wait(300).heard(), stage.sign()))
+                };
+                assert_eq!(run(true), run(false), "{stop:?}, of their own agent: {is_theirs}");
+            }
+        }
+    }
+
+    /// An app that starts doesn't know whose the work of an agent is until its server says who began it, which comes
+    /// with the first news, after that Enter. What the Enter didn't change isn't taken back.
+    #[test]
+    fn an_old_question_of_an_agent_that_works_for_another_stays_the_others() {
+        let mut stage = Stage::again(true);
+        stage.touch().enters().leave().wait(1);
+        stage.calls.hear(PANE, Heard::Past(Past { by_hand: false, seen: true }), stage.now);
+        stage.stops(Some(asks()), 40, 300);
+        assert_eq!((stage.wait(30).heard(), stage.sign()), (vec![], Some(Sign::OtherAsks)));
     }
 
     /// The same first news, when it is the answer: the agent was fast. One that seems to be from a moment before the
