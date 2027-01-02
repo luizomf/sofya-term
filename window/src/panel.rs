@@ -794,7 +794,8 @@ impl Panel {
         self.press_key(&key, event.text.as_deref(), modifiers, shortcut, event.repeat)
     }
 
-    /// Does this without a key, as from a menu or a button. The panel has to take it: see `takes`.
+    /// Does this without a key, as from a menu. The panel has to take it: see `takes`.
+    #[cfg(target_os = "macos")]
     pub fn choose_shortcut(&mut self, shortcut: Shortcut) -> Wish {
         let no_key = Key::Unidentified(winit::keyboard::NativeKey::Unidentified);
         self.press_key(&no_key, None, ModifiersState::empty(), Some(shortcut), false)
