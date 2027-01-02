@@ -427,6 +427,16 @@ fn a_window_that_a_command_put_to_sleep_is_no_place_to_go_before_its_tab_hears_o
     drop(unheard);
     app.walk_down();
     app.until_in(&tabs, "and there once it's awake for the list as well", 3);
+
+    // The window used before, in a session that has three.
+    for pane in [5, 6] {
+        app.say("prefix 8 c");
+        app.until_in(&tabs, "one more window in this session", pane);
+        app.until_the_shell_answers();
+    }
+    let _unheard = Unheard::of(&app, 5);
+    app.say("prefix 37 l");
+    app.until_in(&tabs, "the one before the one that sleeps, in the session too", 3);
 }
 
 /// An open panel hears of the last visits a moment later.

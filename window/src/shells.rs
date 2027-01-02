@@ -432,7 +432,9 @@ fn both_say_awake(shown: Option<bool>, is_here: bool, listed: impl FnOnce() -> b
 mod tests {
     use std::cell::Cell;
 
-    use super::both_say_awake;
+    use sofya_panes::List;
+
+    use super::{Far, Shells, both_say_awake};
 
     #[test]
     fn a_pane_of_this_machine_is_awake_for_a_visit_only_if_its_tab_and_the_list_both_say_so() {
@@ -453,5 +455,19 @@ mod tests {
         assert_eq!(asked.take(), 2);
         assert!(says(Some(true), false, false), "another machine says a moment later that it woke");
         assert_eq!(asked.take(), 0);
+    }
+
+    /// Which of the two a pane is of is asked of its number.
+    #[test]
+    fn the_list_of_this_machine_is_asked_and_the_last_word_of_another_is_not() {
+        let state = std::env::temp_dir().join(format!("sofya-visits-{}", std::process::id()));
+        let shells = Shells::from(List::at(&state).unwrap());
+        let there = Far::pane(1, 1);
+        // No server is anywhere, and nothing is known of another machine: both lists say that it sleeps.
+        assert!(!shells.is_awake(1) && !shells.is_awake(there));
+        assert!(!shells.is_awake_for_a_visit(1, Some(true)), "here the list counts");
+        assert!(shells.is_awake_for_a_visit(there, Some(true)), "and there its tab says");
+        assert!(!shells.is_awake_for_a_visit(there, None), "unless no tab has it");
+        std::fs::remove_dir_all(&state).unwrap();
     }
 }
