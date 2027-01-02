@@ -358,6 +358,8 @@ impl Chrome {
             self.unsure = true;
             self.held = None;
             self.approach(self.inside.then_some(self.mouse));
+            // The same header may now be of a terminal with nowhere to go, or of one that has again.
+            self.window.set_cursor(cursor(self.under, self.has_several()));
         }
     }
 
@@ -424,8 +426,8 @@ impl Chrome {
 
     fn put_down(&mut self) {
         (self.dragged, self.landing, self.opens, self.drawn) = (None, None, None, None);
-        self.window.set_cursor(cursor(self.under));
         self.approach(self.inside.then_some(self.mouse));
+        self.window.set_cursor(cursor(self.under, self.has_several()));
         self.window.request_redraw();
     }
 
@@ -889,11 +891,11 @@ impl Chrome {
         if self.dots.is_empty() {
             return vec![];
         }
-        let (scale, headed) = (self.scale(), self.headed().filter(|_| self.carried().is_none()));
+        let scale = self.scale();
         let look = self.dots_look.take().filter(|look| look.scale.total_cmp(&scale).is_eq());
         let look = self.dots_look.insert(look.unwrap_or_else(|| dots::Look::new(scale)));
-        let dots = self.dots.iter().filter(|(pane, _)| Some(*pane) != headed); // the header is in their place
-        let said = |its: u32| dots.clone().find(|(pane, _)| *pane == its).map(|(_, said)| *said);
+        // Also over a header, where they say that it can be held.
+        let said = |its: u32| self.dots.iter().find(|(pane, _)| *pane == its).map(|(_, said)| *said);
         let blocks = self.layout.lit_blocks(self.lit).filter_map(|(pane, area, lit)| Some((area, said(pane)?, lit)));
         blocks.flat_map(|(area, said, lit)| look.marks(area, said, lit)).collect()
     }
@@ -931,8 +933,9 @@ impl Chrome {
             among.unwrap_or(Under::Terminal)
         };
         let ours = under != Under::Terminal;
-        if cursor(under) != cursor(self.under) {
-            self.window.set_cursor(cursor(under));
+        let several = self.has_several();
+        if cursor(under, several) != cursor(self.under, several) {
+            self.window.set_cursor(cursor(under, several));
         }
         if under != self.under {
             if [under, self.under].iter().any(|one| matches!(one, Under::Header(..) | Under::Line(_))) {
@@ -1088,11 +1091,14 @@ impl Chrome {
     }
 }
 
-const fn cursor(under: Under) -> CursorIcon {
+/// How the mouse looks over this. A header is what a terminal is carried by, so a hand says that it can be held: not
+/// over its buttons, which are clicked, and not where the terminal has `several` no more and nowhere to go.
+const fn cursor(under: Under, several: bool) -> CursorIcon {
     match under {
         Under::Terminal => CursorIcon::Text,
         Under::Line(Line { down: false, .. }) => CursorIcon::ColResize,
         Under::Line(_) => CursorIcon::RowResize,
+        Under::Header(_, None) if several => CursorIcon::Grab,
         _ => CursorIcon::Default,
     }
 }
@@ -1213,6 +1219,17 @@ fn announce(text: &str, [left, top, room, high]: [i32; 4], all: [i32; 2], scale:
 mod tests {
     use super::*;
     use crate::window::origin;
+
+    #[test]
+    fn a_hand_over_a_header_says_that_it_can_be_held_and_an_arrow_that_a_button_is_clicked() {
+        assert_eq!(cursor(Under::Header(2, None), true), CursorIcon::Grab);
+        for button in [Button::Split(sofya_panes::Side::Right), Button::Zoom, Button::Close] {
+            assert_eq!(cursor(Under::Header(2, Some(button)), true), CursorIcon::Default, "{button:?}");
+        }
+        assert_eq!(cursor(Under::Header(2, None), false), CursorIcon::Default, "one with all the room goes nowhere");
+        assert_eq!(cursor(Under::Terminal, true), CursorIcon::Text);
+        assert_eq!(cursor(Under::Tabs, true), CursorIcon::Default);
+    }
 
     #[test]
     fn a_long_notice_has_lines_and_loses_no_word() {

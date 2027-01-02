@@ -1,5 +1,6 @@
 //! The header of one of several terminals: what runs there, how it is, and four buttons. It comes over the first row
-//! while the mouse is at the top of that terminal, in the place of its dots, and nothing else moves.
+//! while the mouse is at the top of that terminal, under its dots, and nothing else moves. It's a little lighter than
+//! the terminal, or it would seem that the shell had changed what it wrote there.
 
 use std::{
     sync::Arc,
@@ -36,7 +37,8 @@ const FONT_SIZE: f32 = 14.0;
 const ASIDE: [f32; 2] = [16.0, 14.0];
 const HEIGHT: f32 = 32.0;
 const PADDING: f32 = 12.0;
-/// How much of the text's color that has behind the words, and in its border.
+/// How much of the text's color is behind the words, here and in what goes with the mouse, and in the border of that.
+/// As the panel, so that it's lighter in a dark theme and darker in a light one.
 const PLATE: f32 = 0.11;
 const EDGE: f32 = 0.24;
 /// How much of the text's color the less important words have, and the buttons.
@@ -154,7 +156,7 @@ impl Look {
     pub fn marks(&mut self, area: [i32; 4], said: &Said, lit: Option<Button>, now: u64) -> Vec<Mark> {
         let long = |length: f32| i32::from(whole(length * self.scale));
         let [left, top, width, height] = area;
-        let mut marks = vec![solid([left, top], [width, height], settings::now().theme.colors.background)];
+        let mut marks = self.behind(area);
         let buttons = buttons(area, self.scale);
         for (button, [x, y, side, _]) in &buttons {
             let Some(image) = BUTTONS.iter().position(|one| one == button).map(|at| &self.drawings[at]) else {
@@ -189,6 +191,15 @@ impl Look {
             marks.extend(labels.start(text, [from, end.into()], baseline, color));
             from += labels.width(text) + f64::from(long(BETWEEN));
         }
+        marks
+    }
+
+    /// What is behind it. Round at the top, as the border around it is, and straight where the terminal goes on.
+    fn behind(&self, [left, top, width, height]: [i32; 4]) -> Vec<Mark> {
+        let disc = &self.discs[1];
+        let mut marks = rounded([left, top], [width, height], disc, tint(PLATE));
+        let radius = i32::from(disc.size[0] / 2).min(height);
+        marks.push(solid([left, top + height - radius], [width, radius], tint(PLATE)));
         marks
     }
 
@@ -314,12 +325,66 @@ mod tests {
             let area = area(&place(width), 2.0).unwrap();
             let start = buttons(area, 2.0).first().map_or(area[0] + area[2], |(_, [x, ..])| *x);
             let marks = look.marks(area, &said, None, 240_000);
-            assert_eq!(marks[0].size.map(i32::from), [area[2], area[3]], "what is behind it doesn't show");
-            for mark in marks.iter().skip(1 + buttons(area, 2.0).len()) {
+            let behind = look.behind(area).len();
+            for mark in marks.iter().skip(behind + buttons(area, 2.0).len()) {
                 let [from, to] = [i32::from(mark.at[0]), i32::from(mark.at[0]) + i32::from(mark.size[0])];
                 assert!(from >= area[0] && to <= start, "{from} to {to}, of {area:?}");
             }
         }
+    }
+
+    /// The terminal is black and the header isn't, or it would seem that the shell wrote it. The border's corners are
+    /// round, and a square one would show outside of them.
+    #[test]
+    fn it_is_lighter_than_the_terminal_all_over_but_for_the_round_corners_at_the_top() {
+        let look = Look::new(2.0);
+        let area @ [left, top, width, height] = area(&place(800), 2.0).unwrap();
+        let marks = look.behind(area);
+        let background = settings::now().theme.colors.background;
+        assert!(marks.iter().all(|mark| mark.color == tint(PLATE)) && tint(PLATE) != background);
+        let covers = |x: i32, y: i32| {
+            let has = |mark: &&Mark| {
+                let [from, above] = mark.at.map(i32::from);
+                let [wide, high] = mark.size.map(i32::from);
+                mark.image.is_none() && (from..from + wide).contains(&x) && (above..above + high).contains(&y)
+            };
+            marks.iter().any(|mark| has(&mark))
+        };
+        let [right, bottom] = [left + width - 1, top + height - 1];
+        assert!(covers(left, bottom) && covers(right, bottom), "the terminal goes on below, so nothing is round there");
+        assert!(covers(left + width / 2, top) && covers(left, top + height / 2) && covers(right, top + height / 2));
+        assert!(!covers(left, top) && !covers(right, top), "a quarter of a disc is there");
+        let inside = |mark: &Mark| {
+            let [from, above] = mark.at.map(i32::from);
+            let [wide, high] = mark.size.map(i32::from);
+            from >= left && above >= top && from + wide <= left + width && above + high <= top + height
+        };
+        assert!(marks.iter().all(inside), "and nothing is out of it");
+    }
+
+    /// The dots are what says that it can be held, and they stay over it.
+    #[test]
+    fn nothing_of_it_is_written_over_the_dots_of_its_terminal() {
+        let mut look = Look::new(2.0);
+        let words = "Should the settings go with the others, and in which color? ".repeat(3);
+        let said = Said { name: "CLAUDE".into(), sign: Some(Sign::Needs), since: Some(0), words, ..Said::default() };
+        let place = place(800);
+        let area = area(&place, 2.0).unwrap();
+        let dots = crate::dots::Look::new(2.0).marks(place.block.unwrap(), crate::dots::Said::default(), true);
+        assert_eq!(dots.len(), 6, "three dots, each of two parts");
+        let behind = look.behind(area).len();
+        let written: Vec<_> = look.marks(area, &said, None, 240_000).into_iter().skip(behind).collect();
+        let meets = |one: &Mark, other: &Mark| {
+            let apart = |axis: usize| {
+                let [from, to] = [one, other].map(|mark| i32::from(mark.at[axis]));
+                let [long, wide] = [one, other].map(|mark| i32::from(mark.size[axis]));
+                from + long <= to || to + wide <= from
+            };
+            !apart(0) && !apart(1)
+        };
+        let middle = area[0] + area[2] / 2;
+        assert!(written.iter().any(|mark| i32::from(mark.at[0]) > middle), "the words go beyond the middle");
+        assert!(dots.iter().all(|dot| written.iter().all(|mark| !meets(dot, mark))), "{dots:?}");
     }
 
     #[test]
