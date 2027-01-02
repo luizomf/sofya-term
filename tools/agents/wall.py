@@ -24,6 +24,7 @@ import threading
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager, suppress
 from ipaddress import IPv4Address, IPv4Network, collapse_addresses
+from pathlib import Path
 from socketserver import BaseRequestHandler, TCPServer
 from typing import TYPE_CHECKING
 
@@ -33,7 +34,10 @@ if TYPE_CHECKING:
 BASE = "sofya-agents"
 # On all that a run makes, with the process that it is of: what a killed one left is cleared by the next.
 OWNER = f"{BASE}.owner"
-LABEL = ["--label", f"{OWNER}={socket.gethostname()}:{os.getpid()}"]
+# Where a process has its number: this machine, and on Linux the namespace, as in a container that uses the same Docker.
+NUMBERS = Path("/proc/self/ns/pid")
+PLACE = socket.gethostname() + (f"/{NUMBERS.readlink()}" if NUMBERS.is_symlink() else "")
+LABEL = ["--label", f"{OWNER}={PLACE}:{os.getpid()}"]
 # For each container: an agent and its tools fit, and one that runs away can't take the machine. Without
 # `NET_RAW`, since who writes its own packets sends them past the rules of the wall.
 LIMITS = ["--memory", "4g", "--pids-limit", "2000", "--cpus", "2", "--cap-drop", "NET_RAW", *LABEL]
@@ -105,13 +109,13 @@ def is_alive(process: int) -> bool:
 
 
 def clear() -> None:
-    """Removes what runs of this machine left that were killed. Another machine may use the same Docker."""
+    """Removes what killed runs left, if they were where this one is: of the others it can't know who lives."""
     for of, remove in (["ps", "-a"], ["rm", "-f"]), (["network", "ls"], ["network", "rm", "-f"]):
         listed = docker(*of, "--filter", f"label={OWNER}", "--format", f'{{{{.ID}}}} {{{{.Label "{OWNER}"}}}}')
         for line in listed.splitlines():
             identity, _, owner = line.partition(" ")
-            host, _, process = owner.rpartition(":")
-            if host == socket.gethostname() and not is_alive(int(process)):
+            place, _, process = owner.rpartition(":")
+            if place == PLACE and not is_alive(int(process)):
                 with suppress(TryError):  # another run may be at it too
                     docker(*remove, identity)
 
@@ -120,7 +124,8 @@ def ways(said: str) -> set[IPv4Network]:
     """Where the routes lead that `ip` or `netstat` lists. The second leaves out zeros at the end: `10.8/16`, `127`."""
     found = re.findall(r"^(?!default)(?:\w+ )?([\d.]+)(?:/(\d+))? ", said, re.MULTILINE)
     parts = [(address.split("."), bits) for address, bits in found]
-    return {IPv4Network((".".join([*some, "0", "0", "0"][:4]), int(bits or 8 * len(some)))) for some, bits in parts}
+    nets = {IPv4Network((".".join([*some, "0", "0", "0"][:4]), int(bits or 8 * len(some)))) for some, bits in parts}
+    return {net for net in nets if net.prefixlen >= WIDEST}
 
 
 def own() -> frozenset[IPv4Network]:
@@ -132,7 +137,7 @@ def own() -> frozenset[IPv4Network]:
     if sys.platform == "darwin":
         listed = subprocess.run(["/usr/sbin/netstat", "-rnf", "inet"], capture_output=True, text=True, check=True)
         said += listed.stdout
-    return frozenset(way for way in ways(said) if way.prefixlen >= WIDEST)
+    return frozenset(ways(said))
 
 
 @contextmanager
@@ -258,6 +263,13 @@ def knows_itself() -> None:
         address = IPv4Address(way.getsockname()[0])
     if not any(address in network for network in own()):
         why = f"The wall doesn't know that this machine is {address}"
+        raise TryError(why)
+    # As `ip` says it and as `netstat` does, of a VPN that takes the internet and some machines of its own.
+    if ways("0.0.0.0/1 dev tun0\n198.51.0.0/16 dev tun0\n128.0/1  utun0\n203.0  utun0\n") != {
+        IPv4Network("198.51.0.0/16"),
+        IPv4Network("203.0.0.0/16"),
+    }:
+        why = "The wall reads the routes of a VPN wrong"
         raise TryError(why)
 
 
