@@ -96,8 +96,8 @@ pub enum Outcome {
         from: Option<u32>,
     },
     Visit(Hop),
-    /// The app has to print its keys.
-    Keys,
+    /// The app has to print its keys: all of them, or those that answer to these words.
+    Keys(Vec<String>),
     /// The app has to show or hide the status line, where it shows this pane or everywhere.
     Status {
         pane: Option<u32>,
@@ -179,7 +179,7 @@ const COMMANDS: [(&str, &str, Command); 33] = [
     ("display-message", "display", display_message),
     ("set-option", "set", |list, arguments| status(list, arguments).map(|_| None)),
     ("look", "", look::look),
-    ("list-keys", "lsk", list_keys),
+    ("list-keys", "lsk", |_, arguments| key_words(arguments).map(|_| None)),
     ("install", "", install),
     ("relay", "", relay),
 ];
@@ -328,16 +328,20 @@ pub fn without_help_first(mut words: Vec<OsString>) -> Vec<OsString> {
 #[must_use]
 pub fn run(words: &[OsString]) -> Outcome {
     let Some((name, arguments)) = words.split_first() else { return Outcome::Over(ExitCode::from(2)) };
-    let (mut is_beside, mut is_of_keys, mut status_asked, mut asked) = (false, false, None, None);
+    let (mut is_beside, mut keys_asked, mut status_asked, mut asked) = (false, None, None, None);
     let here = |(whole, short, command): &(&'static str, &str, Command)| {
         asked = Some(*whole);
         if arguments.first().is_some_and(|first| help::asks(whole, first)) {
             return Err(Failure::Help);
         }
         let is_of_windows = ["new-window", "split-window", "join-pane", "move-pane", "break-pane", "select-pane"];
-        (is_beside, is_of_keys) = (is_of_windows.contains(whole), *whole == "list-keys");
+        is_beside = is_of_windows.contains(whole);
         check_beginning(name, [whole, short], arguments)?;
         let list = List::open()?;
+        if *whole == "list-keys" {
+            keys_asked = Some(key_words(arguments)?);
+            return Ok(None);
+        }
         if *whole == "set-option" {
             status_asked = Some(status(&list, arguments)?);
             return Ok(None);
@@ -358,7 +362,7 @@ pub fn run(words: &[OsString]) -> Outcome {
         named(name).and_then(here)
     };
     match done {
-        Ok(None) if is_of_keys => Outcome::Keys,
+        Ok(None) if let Some(words) = keys_asked => Outcome::Keys(words),
         Ok(None) if let Some((pane, shows)) = status_asked => Outcome::Status { pane, shows },
         Ok(None) => Outcome::Over(ExitCode::SUCCESS),
         Ok(Some((pane, from))) => match Place::of(is_from_afar(), is_somebody_elses(), is_beside) {
@@ -1138,8 +1142,11 @@ fn status(list: &List, arguments: &[OsString]) -> Result<(Option<u32>, bool), Fa
     Ok((Some(found.pane.unwrap_or_else(|| found.window.first()).number), shows))
 }
 
-fn list_keys(_: &List, arguments: &[OsString]) -> Done {
-    parse_alone("list-keys", arguments, "", "").map(|_| None)
+/// What `list-keys` is asked for: nothing for all the keys, or the words that they answer to. `run` leaves the rest to
+/// the app.
+fn key_words(arguments: &[OsString]) -> Result<Vec<String>, Failure> {
+    let given = parse("list-keys", arguments, "", "")?;
+    Ok(given.rest.iter().map(|word| word.to_string_lossy().into_owned()).collect())
 }
 
 /// Prints what a format says of the window. Without `-p` tmux shows it over the window, which doesn't exist here.

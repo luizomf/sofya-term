@@ -193,6 +193,11 @@ impl Panel {
         self.open.as_ref().is_some_and(|open| open.pinned)
     }
 
+    /// Whether a pinned one is in sight, which its key and its button would close. Out of sight they bring it.
+    pub fn shows_pinned(&self) -> bool {
+        self.is_pinned() && self.area().is_some()
+    }
+
     /// Opens the panel, with the keyboard if it's `typing`. `tell` gets the folders, on other threads.
     pub fn open(
         &mut self,
@@ -240,6 +245,7 @@ impl Panel {
     pub fn pin(&mut self, pinned: bool) {
         if let Some(open) = &mut self.open {
             open.pinned = pinned;
+            open.menu = None; // it was beside a row that is elsewhere now
         }
         self.settle();
     }
@@ -1485,10 +1491,13 @@ mod tests {
         let mut stage = Stage::new("pinned", 2);
         stage.open([true, false]);
         assert_eq!((stage.panel.room(), stage.panel.floats(), stage.panel.is_typing()), (736, false, false));
+        assert!(stage.panel.shows_pinned());
         let narrow = Place { size: [1450, 2100], ..PLACE };
         assert_eq!((stage.panel.fit(narrow), stage.panel.area()), (0, None), "there's no room for both");
+        assert!(!stage.panel.shows_pinned(), "so its button brings it");
         stage.panel.begin_typing();
         assert!(stage.panel.floats() && stage.panel.area().is_some(), "but it's there when it's called");
+        assert!(stage.panel.shows_pinned(), "and its button takes it away");
         stage.panel.leave();
         assert!(stage.panel.is_pinned() && stage.panel.area().is_none());
         assert_eq!(stage.panel.fit(PLACE), 736);
@@ -1498,6 +1507,7 @@ mod tests {
         assert!(!stage.panel.is_open());
         stage.open([false, true]);
         assert_eq!((stage.panel.room(), stage.panel.floats()), (0, true), "over the terminal, which keeps its size");
+        assert!(!stage.panel.shows_pinned(), "one that isn't pinned leaves its button as it was");
     }
 
     #[test]
