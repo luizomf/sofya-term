@@ -21,6 +21,7 @@ fn the_app_prints_the_keys_that_answer_to_the_word_typed_after_the_command() {
     };
     let (all, split, none, wrong) =
         (say(&["list-keys"]), say(&["lsk", "split"]), say(&["list-keys", "xyzzy"]), say(&["list-keys", "-x"]));
+    let second = say(&["list-keys", "split", "xyzzy"]);
     fs::remove_dir_all(&home).unwrap();
     let (code, said, error) = all;
     assert!(code == Some(0) && error.is_empty(), "{error}");
@@ -35,4 +36,5 @@ fn the_app_prints_the_keys_that_answer_to_the_word_typed_after_the_command() {
     assert_eq!((code, &*said), (Some(1), ""), "{error}");
     assert!(error.starts_with("sofya: no key answers to xyzzy. The groups: Tabs, "), "{error}");
     assert_eq!(wrong.0, Some(2), "{}", wrong.2);
+    assert_eq!((second.0, &*second.1), (Some(1), ""), "every word that was typed gets there: {}", second.2);
 }

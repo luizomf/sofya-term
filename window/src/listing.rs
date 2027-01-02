@@ -205,12 +205,13 @@ struct Section {
 }
 
 /// The keys of the app and then those after Control B, each under the title of its group. With words, only what
-/// answers to all of them, and if nothing does, the names of the groups, to say so.
+/// answers to all of them, and if nothing does, the names of the groups, to say so. Nothing answers to what has no
+/// word in it, such as a question mark.
 pub fn keys(asked: &[String]) -> Result<String, String> {
     let wanted: Vec<_> = asked.iter().flat_map(|word| words(word)).collect();
     let direct = sections(&SHORTCUTS, &shortcuts(), &wanted);
     let after = sections(&COMMANDS, &commands(), &wanted);
-    if direct.is_empty() && after.is_empty() {
+    if direct.is_empty() && after.is_empty() || wanted.is_empty() && !asked.is_empty() {
         let titles: Vec<_> = Group::ALL.into_iter().map(Group::title).collect();
         return Err(format!("no key answers to {}. The groups: {}", asked.join(" "), titles.join(", ")));
     }
@@ -473,7 +474,7 @@ mod tests {
     /// Nobody calls them shells side by side, or knows that a line says letters.
     #[test]
     fn a_word_brings_what_answers_to_it_and_nothing_else() {
-        for word in ["split", "pane", "tab", "window", "panel", "search", "copy", "font"] {
+        for word in ["split", "pane", "tab", "window", "panel", "search", "copy", "font", "zoom"] {
             assert!(said(&[word]).lines().count() > 2, "{word}");
             assert!(!said(&[word]).contains(MORE), "{word}: that's for whoever reads all of it");
         }
@@ -492,6 +493,7 @@ mod tests {
         let font = said(&["font"]);
         assert_eq!(titles(&font), ["The app"], "a line by what it says");
         assert_eq!(font.lines().filter(|line| line.contains("letters")).count(), font.lines().count() - 1);
+        assert!(said(&["zoom"]).contains("give all the room to this split"), "{}", said(&["zoom"]));
         let tab = said(&["tab"]);
         assert!(
             tab.contains("to the last tab") && tab.contains("hide the row of tabs"),
@@ -511,6 +513,10 @@ mod tests {
         let why = keys(&["xyzzy".into()]).unwrap_err();
         assert!(Group::ALL.iter().all(|group| why.contains(group.title())), "{why}");
         assert!(keys(&["split".into(), "xyzzy".into()]).is_err(), "one of the words");
+        for marks in ["?", "", " - "] {
+            assert!(keys(&[marks.into()]).is_err(), "{marks:?} is no word, and not the same as no word at all");
+        }
+        assert!(keys(&[]).is_ok_and(|all| all.contains(MORE)));
     }
 
     /// A group with no key on this system has no title, and the part after Control B no heading over nothing.
