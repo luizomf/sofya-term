@@ -27,6 +27,8 @@ use crate::{
 /// What to do with the pane that a machine answers with: one that has just begun, or the last one used there.
 pub(super) enum Then {
     Show(Spot),
+    /// In a new tab of this window, after the one with this id.
+    ShowAfter(WindowId, Option<u64>),
     /// Opens it in a window of its own, asked for in the tab with the pane `from`.
     Open {
         beside: Option<WindowId>,
@@ -90,13 +92,23 @@ impl App {
 
     /// The same, for a session that may have a name.
     pub(super) fn begin_there_as(&mut self, like: u32, beginning: Beginning, then: Then) -> Outcome<()> {
-        let begin = |like| Order::Begin(Beginning { like: Some(like), ..beginning });
-        let id = self.list.ask(like, begin)?;
-        self.waiting.insert(id, Wait { machine: machine_of(like), then, caller: None, asked: Some(self.asked()) });
+        self.ask_there(like, |like| Order::Begin(Beginning { like: Some(like), ..beginning }), then)
+    }
+
+    /// Asks the machine of this pane for a pane to go to. What its user types until then is for that one.
+    pub(super) fn ask_there(&mut self, like: u32, order: impl FnOnce(u32) -> Order, then: Then) -> Outcome<()> {
+        let id = self.ask_to_move(like, order, then)?;
         if let Some(window) = self.windows.iter_mut().find(|window| window.view().pane.number == like) {
             window.expect_window(id);
         }
         Ok(())
+    }
+
+    /// The same about a pane that there is already, so what its user types meanwhile goes to it as always.
+    pub(super) fn ask_to_move(&mut self, pane: u32, order: impl FnOnce(u32) -> Order, then: Then) -> Outcome<u64> {
+        let id = self.list.ask(pane, order)?;
+        self.waiting.insert(id, Wait { machine: machine_of(pane), then, caller: None, asked: Some(self.asked()) });
+        Ok(id)
     }
 
     /// Whether these tabs have to wait for a machine that isn't connected, since nobody knows what became of them. They
@@ -146,13 +158,18 @@ impl App {
 
     /// Puts a window of another machine to sleep, or ends it, after a question if something runs there.
     pub(super) fn end_there(&mut self, pane: u32, fate: Fate) -> Outcome<()> {
-        let known = self.list.known(pane).unwrap_or_default();
-        let front = known.status.and_then(|status| status.programs.into_iter().next());
-        let busy = front.filter(|program| known.awake && !SHELLS.contains(&program.trim_start_matches('-')));
+        let busy = self.runs_there(pane);
         let proxy = self.proxy.clone();
         let process = self.shell_there(pane);
         let later = move || drop(proxy.send_event(AppEvent::Sure { pane, process, fate }));
         if may_end(fate, busy.as_slice(), later) { self.end_there_now(pane, fate) } else { Ok(()) }
+    }
+
+    /// What runs in a window of another machine besides its shell, as far as that machine has said.
+    pub(super) fn runs_there(&self, pane: u32) -> Option<String> {
+        let known = self.list.known(pane).unwrap_or_default();
+        let front = known.status.and_then(|status| status.programs.into_iter().next());
+        front.filter(|program| known.awake && !SHELLS.contains(&program.trim_start_matches('-')))
     }
 
     /// The process of the shell in a window of another machine, as far as that machine has said.
@@ -223,7 +240,12 @@ impl App {
                 self.let_go(machine);
             }
             Told::Answered(Answer { id, pane, wrong }) => {
-                let Some(wait) = self.waiting.remove(&id) else { return };
+                let Some(wait) = self.waiting.remove(&id) else {
+                    if self.list.was_a_move(id) {
+                        self.end_move(wrong);
+                    }
+                    return;
+                };
                 if let Then::Turn(asker, last) = &wait.then
                     && self.is_given_up(asker)
                 {
@@ -276,6 +298,15 @@ impl App {
                 self.tell_who_asked(events, asker.as_ref(), done, arrival);
                 self.let_go(machine);
             }
+        }
+    }
+
+    /// Something that the user moved on another machine is there now, or has to go back to where that machine has it.
+    fn end_move(&mut self, wrong: Option<String>) {
+        let Some(why) = wrong else { return };
+        self.refresh(false);
+        if let Some(used) = self.used_index() {
+            self.windows[used].remark(format!("it stays where it was: {why}"));
         }
     }
 
@@ -391,6 +422,10 @@ impl App {
             (Then::Leave(slept), _) => self.leave(events, slept),
             (Then::Reopen(closed), _) => self.reopen(events, closed, since).map(drop),
             (Then::Show(spot), Some(pane)) => self.bring(events, pane, spot, arrival),
+            (Then::ShowAfter(..), Some(pane)) if arrival == Arrival::Aside => {
+                self.bring(events, pane, Spot { from: None, new_tab: true }, arrival)
+            }
+            (Then::ShowAfter(window, after), Some(pane)) => self.show_after(events, window, pane, after),
             // A new window would open over the one where they type.
             (Then::Open { from, .. }, Some(pane)) if arrival == Arrival::Aside => {
                 self.bring(events, pane, Spot { from: Some(from), new_tab: true }, arrival)
@@ -401,6 +436,9 @@ impl App {
             (Then::Replace { mut closed, ended }, Some(pane)) => {
                 self.replace_closed(ended, pane);
                 closed.window.tabs.iter_mut().filter(|tab| tab.pane == ended).for_each(|tab| tab.pane = pane);
+                if self.regrow_there(&mut closed, pane, ended, since) {
+                    return Ok(());
+                }
                 self.reopen(events, closed, since).map(drop)
             }
             (then, None) => {
@@ -415,10 +453,10 @@ impl App {
 
     fn open_there(&mut self, events: &ActiveEventLoop, pane: u32, beside: Option<WindowId>) -> Outcome<()> {
         let area = self.area_beside(beside);
-        let panes = self.list.read()?;
-        let found = panes.iter().find(|one| one.number == pane).ok_or("it ended already")?;
+        let listed = self.list.read()?;
+        let found = listed.pane(pane).ok_or("it ended already")?;
         let window = SavedWindow { area, tabs: vec![SavedTab::from(found)], ..SavedWindow::default() };
-        self.open(events, window, &panes)
+        self.open(events, window, &listed.windows())
     }
 
     /// The machine of the pane in front, if it's another one.

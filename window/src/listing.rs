@@ -1,6 +1,7 @@
 //! The output of `sofya list-keys`. It asks the code that handles the keys about each possible one, so it can't be
 //! wrong.
 
+use sofya_panes::Side;
 use sofya_wire::{Scroll, Seek};
 use winit::keyboard::{Key, ModifiersState, NamedKey};
 
@@ -47,7 +48,7 @@ const ABOVE_TAB: &str = "Control and the key above Tab";
 const TABS: usize = 8;
 const WINDOWS: usize = 9;
 
-pub const SHORTCUTS: [(Shortcut, &str); 50] = [
+pub const SHORTCUTS: [(Shortcut, &str); 59] = [
     (Shortcut::Copy, "copy what is selected"),
     (Shortcut::CopyOutput, "copy what the last command printed"),
     (Shortcut::Paste, "paste"),
@@ -74,7 +75,8 @@ pub const SHORTCUTS: [(Shortcut, &str); 50] = [
     (Shortcut::OpenTab, "a new tab"),
     (Shortcut::Open, "a new window of the app"),
     (Shortcut::Reopen, "bring back the last tab that was closed"),
-    (Shortcut::Close, "close the tab, whose shell goes on"),
+    (Shortcut::Close, "close the tab, whose shell goes on, or this shell of several in it"),
+    (Shortcut::CloseTab, "close the tab with all its shells"),
     (Shortcut::CloseAll, "close the window of the app, with all its tabs"),
     (Shortcut::End, "end the shell of the tab, or the window that is lit in the panel"),
     (Shortcut::Quit, "quit; the next time the windows are back with their tabs"),
@@ -82,6 +84,14 @@ pub const SHORTCUTS: [(Shortcut, &str); 50] = [
     (Shortcut::Tab(usize::MAX), "to the last tab"),
     (Shortcut::NextTab, "to the next tab"),
     (Shortcut::PreviousTab, "to the tab before"),
+    (Shortcut::Split(Side::Right), "another shell, at the right of this one"),
+    (Shortcut::Split(Side::Down), "another shell, below this one"),
+    (Shortcut::Go(Side::Left), "to the shell at that side"),
+    (Shortcut::NextShell, "to the next shell of this window"),
+    (Shortcut::PreviousShell, "to the one before"),
+    (Shortcut::Zoom, "give all the room to this shell, or back to the others"),
+    (Shortcut::Stretch(Side::Left), "move the line beside this shell to that side"),
+    (Shortcut::Even, "give all the shells of this window the same room"),
     (Shortcut::Row, "hide the row of tabs, or show it"),
     (Shortcut::Status, "hide the status line, with the windows of the session, or show it"),
     (Shortcut::Bar, "show the title bar, or hide it"),
@@ -100,7 +110,7 @@ pub const SHORTCUTS: [(Shortcut, &str); 50] = [
     (Shortcut::Type("\x15"), "delete to the beginning of the line"),
 ];
 
-pub const COMMANDS: [(Command, &str); 14] = [
+pub const COMMANDS: [(Command, &str); 21] = [
     (Command::Open, "open a window in this session"),
     (Command::Go(1), "to that window"),
     (Command::Next, "to the next window"),
@@ -108,6 +118,12 @@ pub const COMMANDS: [(Command, &str); 14] = [
     (Command::Last, "to the last awake window that you were in"),
     (Command::LastSession, "to the last awake session that you were in"),
     (Command::Leave, "leave the session"),
+    (Command::Split(Side::Right), "another shell, at the right of this one"),
+    (Command::Split(Side::Down), "another shell, below this one"),
+    (Command::BreakOff, "make this shell a window of its own"),
+    (Command::Toward(Side::Left), "to the shell at that side"),
+    (Command::NextShell, "to the next shell of this window"),
+    (Command::Zoom, "give all the room to this shell, or back to the others"),
     (Command::MoveLeft, "move the window to the left"),
     (Command::MoveRight, "move the window to the right"),
     (Command::NameWindow, "name the window"),
@@ -115,6 +131,7 @@ pub const COMMANDS: [(Command, &str); 14] = [
     (Command::Panel, "the panel, with every session and window"),
     (Command::Sleep, "put the window to sleep"),
     (Command::End, "end the window for good"),
+    (Command::CloseTab, "close the tab with all its shells"),
 ];
 
 pub fn keys() -> String {
@@ -129,28 +146,36 @@ pub fn keys() -> String {
     )
 }
 
-fn of<T: Copy + PartialEq + Numbered>(all: &[(String, T)], wanted: T) -> String {
+fn of<T: Copy + PartialEq + Several>(all: &[(String, T)], wanted: T) -> String {
     let its = all.iter().filter(|(_, found)| *found == wanted);
     let its: Vec<_> =
-        its.map(|(key, _)| wanted.up_to().map_or_else(|| key.clone(), |last| format!("{key} to {last}"))).collect();
+        its.map(|(key, _)| wanted.told().map_or_else(|| key.clone(), |with| with.replace("{}", key))).collect();
     its.join(", ")
 }
 
-/// Shortcuts that differ only by a number.
-trait Numbered {
-    /// The key of the last one, if this is the first.
-    fn up_to(self) -> Option<usize>;
+/// Shortcuts that differ only by a number or a side share a line.
+trait Several {
+    /// What to say of all of them, if this is the first. `{}` is for its key.
+    fn told(self) -> Option<String>;
 }
 
-impl Numbered for Shortcut {
-    fn up_to(self) -> Option<usize> {
-        (self == Self::Tab(0)).then_some(TABS)
+impl Several for Shortcut {
+    fn told(self) -> Option<String> {
+        match self {
+            Self::Tab(0) => Some(format!("{{}} to {TABS}")),
+            Self::Go(Side::Left) | Self::Stretch(Side::Left) => Some("{} or another arrow".into()),
+            _ => None,
+        }
     }
 }
 
-impl Numbered for Command {
-    fn up_to(self) -> Option<usize> {
-        (self == Self::Go(1)).then_some(WINDOWS)
+impl Several for Command {
+    fn told(self) -> Option<String> {
+        match self {
+            Self::Go(1) => Some(format!("{{}} to {WINDOWS}")),
+            Self::Toward(Side::Left) => Some("an arrow".into()),
+            _ => None,
+        }
     }
 }
 
@@ -206,11 +231,14 @@ mod tests {
     fn every_key_that_does_something_is_told_with_what_it_does() {
         for (key, shortcut) in shortcuts() {
             let is_told = SHORTCUTS.iter().any(|(told, _)| *told == shortcut);
-            assert!(is_told || matches!(shortcut, Shortcut::Tab(1..TABS)), "{key}: {shortcut:?}");
+            assert!(
+                is_told || matches!(shortcut, Shortcut::Tab(1..TABS) | Shortcut::Go(_) | Shortcut::Stretch(_)),
+                "{key}: {shortcut:?}"
+            );
         }
         for (key, command) in commands() {
             let is_told = COMMANDS.iter().any(|(told, _)| *told == command);
-            assert!(is_told || matches!(command, Command::Go(2..=WINDOWS)), "{key}: {command:?}");
+            assert!(is_told || matches!(command, Command::Go(2..=WINDOWS) | Command::Toward(_)), "{key}: {command:?}");
         }
         for (command, _) in COMMANDS {
             assert_ne!(of(&commands(), command), "", "{command:?}");

@@ -535,6 +535,54 @@ fn an_answer_in_a_window_that_they_only_went_through_is_still_not_seen() {
     until_saved(&app, [&[], &[]], "whoever types there has come");
 }
 
+/// All its shells show for that moment, and nobody looked at any of them.
+#[test]
+fn a_window_with_several_shells_that_they_only_went_through_has_all_of_them_still_not_seen() {
+    let mut app = App::with_two("glimpsed-two");
+    app.say("focus");
+    let until_marked = |app: &App, what: &str, wanted: &[u64]| {
+        far::until(what, || app.saved("marked") == wanted, || format!("{:?}", app.saved("marked")));
+    };
+    let mark = |app: &mut App| app.press("32 u", "shift+command");
+    let go_to = |app: &mut App, pane: u64| {
+        while app.shown() != Some(pane) {
+            let before = app.shown();
+            app.walk_down();
+            far::until("a step", || app.shown() != before, String::new);
+        }
+    };
+    mark(&mut app);
+    until_marked(&app, "one shell", &[2]);
+    app.say(&format!("prefix {}", split::RIGHT));
+    app.until("the shell beside", &["garden"], 3);
+    mark(&mut app);
+    until_marked(&app, "and the other", &[2, 3]);
+    app.open_tab();
+    app.until_at("another tab", 4);
+    app.until_the_shell_answers();
+    for _ in 0..3 {
+        app.walk_down();
+    }
+    app.until_at("round, through the window with both", 4);
+    thread::sleep(3 * LONG_ENOUGH);
+    assert_eq!(app.saved("marked"), [2, 3]);
+    go_to(&mut app, 3);
+    until_marked(&app, "they stay a moment, and both are in front of them", &[]);
+
+    mark(&mut app);
+    app.say(&format!("prefix {}", split::LEFT));
+    app.until_at("the first shell", 2);
+    mark(&mut app);
+    until_marked(&app, "both again", &[2, 3]);
+    app.say("prefix 6 z");
+    let is_zoomed = || fs::read_to_string(app.folder.join("windows.json")).unwrap().contains("zoomed");
+    far::until("one has all the room", is_zoomed, String::new);
+    go_to(&mut app, 4);
+    thread::sleep(3 * LONG_ENOUGH);
+    go_to(&mut app, 2);
+    until_marked(&app, "only the one that shows was seen", &[3]);
+}
+
 #[test]
 fn only_the_app_where_they_typed_calls() {
     let (mut near, _machines) = App::with_machines("call", &[]);

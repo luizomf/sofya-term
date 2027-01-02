@@ -18,6 +18,7 @@ use std::{
 
 #[cfg(target_os = "linux")]
 mod bring;
+mod closing;
 mod covered;
 mod empty;
 mod exhausted;
@@ -32,6 +33,7 @@ mod respawn;
 mod round;
 mod several;
 mod signed;
+mod split;
 
 use sofya_panes::{List, Pane};
 
@@ -510,7 +512,10 @@ fn what_makes_no_sense_changes_nothing_and_says_why() {
         (&["kill-window", "-t", "abc:2"], 1, "sofya: there's no window 2 in the session abc"),
         (&["list-windows", "-t", "abc", "-x"], 2, "sofya: list-windows doesn't know -x; "),
         (&["list-windows", "-F", "#{pane_sync}"], 2, "sofya: "),
-        (&["split-window", "-t", "abc"], 2, "sofya: "),
+        (&["swap-pane", "-t", "abc"], 2, "sofya: "),
+        (&["split-window", "-t", "abc", "-l", "x"], 2, "sofya: "),
+        (&["resize-pane", "-t", "abc", "-L"], 1, "sofya: nothing is beside %1"),
+        (&["break-pane", "-s", "abc"], 1, "sofya: %1 is alone in its window"),
         (&["wait-for", "built"], 2, "sofya: there's no wait-for here: wait-window"),
         (&["kill-window", "-t", ""], 2, "sofya: -t takes a window, as %17, and is empty"),
         (&["type", "-t", "--enter", "x"], 2, "sofya: -t takes a window, as %17, and --enter came instead"),
@@ -674,6 +679,7 @@ fn a_command_says_how_it_is_used_and_does_nothing() {
         (&["kill-window", "-t", "%1", "--help"][..], &["kill-window", "--help"][..]),
         (&["kill-w", "-t", "%1", "--help"], &["kill-window", "--help"]),
         (&["type", "-t", "%1", "--enter", "--help", "exit"], &["type", "--help"]),
+        (&["split-window", "-h", "--help"], &["split-window", "--help"]), // where -h is a side
         (&["--host", "box", "--help"], &["--help"]),
     ] {
         let said = home.run(line).unwrap();

@@ -25,13 +25,13 @@ impl TerminalWindow {
     /// Marks this pane, if it's here, and makes it the one that its tab shows next.
     pub fn mark(&mut self, pane: u32) -> bool {
         let Some(index) = self.tabs.iter().position(|tab| tab.has(pane)) else { return false };
-        let shown = self.view().pane.number;
-        let tab = &mut self.tabs[index];
-        let view = tab.views.iter().position(|view| view.pane.number == pane).unwrap_or(0);
+        let is_shown = self.shown().contains(&pane);
         if index != self.current {
-            tab.front = view;
+            self.tabs[index].turn_to_pane(pane);
         }
-        tab.views[view].rang |= pane != shown;
+        if let Some(view) = self.view_of(pane) {
+            view.rang |= !is_shown;
+        }
         self.stale = true;
         self.name(true);
         true
@@ -58,7 +58,7 @@ impl TerminalWindow {
 
     /// Starts this pane without showing it, and gives it what was typed for it.
     pub fn give_aside(&mut self, pane: u32, typed: &[Request]) {
-        let (list, tell, grid) = (self.list.clone(), teller(&self.proxy), self.layout.grid);
+        let (list, tell, grid) = (self.list.clone(), teller(&self.proxy), self.layout.front().grid);
         let Some(view) = self.view_of(pane) else { return };
         view.wake(&list, move |id, news| tell(AppEvent::Link(id, news)));
         // A shell begins with the size of its first window, and not before.

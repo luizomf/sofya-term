@@ -13,7 +13,7 @@ use std::{
 };
 
 use sofya_cli::{Hop, Order};
-use sofya_panes::{List, Pane, Start, check_session, free_session, name_after};
+use sofya_panes::{List, Pane, Splits, Spot, Start, Windows, check_session, free_session, name_after, without_damaged};
 use sofya_wire::{Status, VERSIONS};
 
 use crate::{
@@ -26,6 +26,54 @@ use crate::{
     visits::Visits,
 };
 
+/// The shells of the list, and which of them show together, as they were at one moment.
+#[derive(Clone, Debug, Default)]
+pub struct Listed {
+    pub panes: Vec<Pane>,
+    pub splits: Splits,
+}
+
+impl Listed {
+    pub fn windows(&self) -> Windows<'_> {
+        Windows::of(&self.panes, &self.splits)
+    }
+
+    pub fn pane(&self, number: u32) -> Option<&Pane> {
+        self.panes.iter().find(|pane| pane.number == number)
+    }
+
+    pub fn has(&self, number: u32) -> bool {
+        self.pane(number).is_some()
+    }
+
+    /// Whether nothing wakes when somebody goes to the window of this pane: it shows all its shells, and wakes those
+    /// that sleep. One that the list doesn't have is asked alone.
+    pub fn is_all_awake(&self, pane: u32, is_awake: impl Fn(u32) -> bool) -> bool {
+        let windows = self.windows();
+        let Some(window) = windows.of_pane(pane) else { return is_awake(pane) };
+        window.panes().all(|shell| is_awake(shell.number))
+    }
+}
+
+/// Each of them alone.
+impl From<Vec<Pane>> for Listed {
+    fn from(panes: Vec<Pane>) -> Self {
+        Self { panes, splits: Splits::default() }
+    }
+}
+
+/// See `Shells::split_off`.
+pub struct SplitOff {
+    pane: u32,
+    all: Arc<Mutex<HashSet<u32>>>,
+}
+
+impl Drop for SplitOff {
+    fn drop(&mut self) {
+        lock(&self.all).remove(&self.pane);
+    }
+}
+
 #[derive(Clone)]
 pub struct Shells {
     here: List,
@@ -34,6 +82,12 @@ pub struct Shells {
     /// The last status of each shell of this machine that is followed.
     said: Arc<Mutex<HashMap<u32, Status>>>,
     visits: Arc<Mutex<Visits>>,
+    /// The panes of this machine that are being closed out of a split window. They end, or go on as a window of their
+    /// own, and show nowhere until that's known.
+    split_off: Arc<Mutex<HashSet<u32>>>,
+    /// The orders to other machines that change where something is. The window already shows it there, and nobody waits
+    /// for the answer.
+    moves: Arc<Mutex<HashSet<u64>>>,
     /// When somebody last went to a pane in this app, on any machine, in milliseconds since 1970.
     visited: Arc<AtomicU64>,
 }
@@ -44,7 +98,15 @@ fn lock<T>(shared: &Mutex<T>) -> MutexGuard<'_, T> {
 
 impl From<List> for Shells {
     fn from(here: List) -> Self {
-        Self { here, far: None, said: Arc::default(), visits: Arc::default(), visited: Arc::default() }
+        Self {
+            here,
+            far: None,
+            said: Arc::default(),
+            visits: Arc::default(),
+            split_off: Arc::default(),
+            moves: Arc::default(),
+            visited: Arc::default(),
+        }
     }
 }
 
@@ -83,6 +145,20 @@ impl Shells {
         machine_of(pane)?;
         let sent = self.far().and_then(|far| far.order(pane, order(far::number(pane))));
         Some(sent.map(drop).map_err(|error| io::Error::other(error.to_string())))
+    }
+
+    /// The same, for what the user moves. See `was_a_move`.
+    fn move_there(&self, pane: u32, order: impl FnOnce(u32) -> Order) -> Option<io::Result<()>> {
+        machine_of(pane)?;
+        let sent = self.ask(pane, order).map_err(|error| io::Error::other(error.to_string()));
+        Some(sent.map(|id| {
+            lock(&self.moves).insert(id);
+        }))
+    }
+
+    /// Whether this answer is to something that the user moved. It's so only once.
+    pub fn was_a_move(&self, id: u64) -> bool {
+        lock(&self.moves).remove(&id)
     }
 
     /// The same, for a caller that waits for the answer. That is a `Told::Answered` with this number.
@@ -161,8 +237,9 @@ impl Shells {
         self.far.as_ref().map_or_default(Far::take_words)
     }
 
-    pub fn read(&self) -> io::Result<Vec<Pane>> {
-        self.read_here().map(|panes| self.with_far(panes))
+    pub fn read(&self) -> io::Result<Listed> {
+        let Listed { panes, splits } = self.read_all()?;
+        Ok(Listed { panes: without_damaged(panes), splits })
     }
 
     /// The panes of this machine, with visits that aren't in the list yet.
@@ -170,19 +247,23 @@ impl Shells {
         let visits = lock(&self.visits).clone(); // first, or they may be written to the list in between
         let mut panes = self.here.read()?;
         visits.tell(&mut panes);
+        let split_off = lock(&self.split_off);
+        panes.retain(|pane| !split_off.contains(&pane.number));
+        drop(split_off);
         Ok(panes)
     }
 
-    pub fn read_all(&self) -> io::Result<Vec<Pane>> {
+    /// The same, with those that can't be read.
+    pub fn read_all(&self) -> io::Result<Listed> {
         let visits = lock(&self.visits).clone(); // first, as in `read_here`
-        let mut panes = self.here.read_all()?;
+        let (mut panes, mut splits) = self.here.read_windows()?;
         visits.tell(&mut panes);
-        Ok(self.with_far(panes))
-    }
-
-    fn with_far(&self, mut panes: Vec<Pane>) -> Vec<Pane> {
+        let split_off = lock(&self.split_off);
+        panes.retain(|pane| !split_off.contains(&pane.number));
+        drop(split_off);
         panes.extend(self.far.iter().flat_map(Far::panes));
-        panes
+        self.far.iter().for_each(|far| far.take_splits(&mut splits));
+        Ok(Listed { panes, splits })
     }
 
     pub fn without_waiting(&self) -> Self {
@@ -210,7 +291,23 @@ impl Shells {
     /// Whether a pane that wasn't in the list has ended: see `List::is_gone`. For another machine, only what it said
     /// last is known.
     pub fn is_gone(&self, pane: u32) -> bool {
-        machine_of(pane).is_some() || self.here.is_gone(pane)
+        machine_of(pane).is_some() || lock(&self.split_off).contains(&pane) || self.here.is_gone(pane)
+    }
+
+    /// Hides a pane of this machine that is being closed out of a split window, until the result is dropped.
+    pub fn split_off(&self, pane: u32) -> SplitOff {
+        lock(&self.split_off).insert(pane);
+        SplitOff { pane, all: Arc::clone(&self.split_off) }
+    }
+
+    /// Closes a pane of a split window on another machine.
+    pub fn close_split_there(&self, pane: u32) -> Outcome<()> {
+        self.far()?.close_split(pane).map(drop)
+    }
+
+    /// See `List::close_window`. Another machine does it by itself.
+    pub fn close_window_there(&self, pane: u32, asleep_too: bool) -> Outcome<()> {
+        self.ask(pane, |pane| Order::CloseWindow(pane, asleep_too)).map(drop)
     }
 
     pub fn is_there(&self, pane: u32) -> bool {
@@ -222,20 +319,26 @@ impl Shells {
         machine_of(pane).is_none() || self.far.as_ref().is_some_and(|far| far.lists(pane))
     }
 
-    /// Notes that somebody is in this pane now, as soon as the list is free. Not if its machine can't be reached.
-    /// Another machine is told too, for its other users, but this app only trusts its own notes: see `Far::note_visit`.
-    pub fn visit(&self, pane: u32) {
+    /// Notes that somebody is in this pane now, as soon as the list is free, and returns the time. Not if its machine
+    /// can't be reached. Another machine is told too, for its other users, but this app only trusts its own notes: see
+    /// `Far::note_visit`.
+    pub fn visit(&self, pane: u32) -> Option<u64> {
         if self.known(pane).is_some_and(|known| known.trouble.is_some()) {
-            return;
+            return None;
         }
+        let at = self.now();
         match self.order(pane, Order::Visit) {
-            Some(Ok(())) => self.far.iter().for_each(|far| far.note_visit(pane, self.now())),
-            Some(Err(error)) => eprintln!("that somebody was in %{pane} is not written down: {error}"),
+            Some(Ok(())) => self.far.iter().for_each(|far| far.note_visit(pane, at)),
+            Some(Err(error)) => {
+                eprintln!("that somebody was in %{pane} is not written down: {error}");
+                return None;
+            }
             None => {
-                lock(&self.visits).add(pane, UNIX_EPOCH + Duration::from_millis(self.now()));
+                lock(&self.visits).add(pane, UNIX_EPOCH + Duration::from_millis(at));
                 self.write_visits();
             }
         }
+        Some(at)
     }
 
     /// Saves what is known of the other machines, as the app quits.
@@ -258,10 +361,14 @@ impl Shells {
 
     pub fn name_window(&self, pane: u32, name: &str) -> io::Result<bool> {
         if let Some(sent) = self.order(pane, |pane| Order::NameWindow(pane, name.into())) {
-            self.far.iter().for_each(|far| far.note(pane, |pane| pane.name = name.into()));
+            let listed = self.read()?;
+            let windows = listed.windows();
+            for pane in windows.of_pane(pane).iter().flat_map(|window| window.panes()) {
+                self.far.iter().for_each(|far| far.note(pane.number, |pane| pane.name = name.into()));
+            }
             return sent.map(|()| true);
         }
-        self.here.edit(pane, |pane| pane.name = name.into())
+        self.here.name_window(pane, name)
     }
 
     /// Names the session of this pane, or removes its name if this is empty. Returns what is wrong with the name.
@@ -271,7 +378,7 @@ impl Shells {
         if machine_of(pane.number).is_none() && new != *old {
             self.here.free_name(name)?;
         }
-        let panes = self.read()?;
+        let Listed { panes, .. } = self.read()?;
         let taken = new != *old && panes.iter().any(|pane| pane.session == new && !pane.is_unnamed());
         if let Some(sent) = self.order(pane.number, |pane| Order::NameSession(pane, name.into())) {
             if taken || !name.is_empty() && check_session(name).is_err() {
@@ -289,13 +396,35 @@ impl Shells {
     }
 
     pub fn swap(&self, one: u32, other: u32) -> io::Result<()> {
-        let sent = self.order(one, |one| Order::Swap(one, far::number(other)));
+        let sent = self.move_there(one, |one| Order::Swap(one, far::number(other)));
         sent.unwrap_or_else(|| self.here.swap(one, other).map(drop))
     }
 
     pub fn move_after(&self, pane: u32, left: &[u32]) -> io::Result<()> {
-        let sent = self.order(pane, |pane| Order::MoveAfter(pane, left.iter().copied().map(far::number).collect()));
+        let sent =
+            self.move_there(pane, |pane| Order::MoveAfter(pane, left.iter().copied().map(far::number).collect()));
         sent.unwrap_or_else(|| self.here.move_after(pane, left).map(drop))
+    }
+
+    /// See `List::join`.
+    pub fn join(&self, pane: u32, spot: Spot) -> io::Result<()> {
+        let sent = self.move_there(pane, |pane| Order::Join(pane, spot.renumbered(far::number)));
+        sent.unwrap_or_else(|| {
+            self.here.set_splits_aside()?;
+            self.here.join(pane, spot)?.map_err(io::Error::other)
+        })
+    }
+
+    /// See `List::exchange`.
+    pub fn exchange(&self, one: u32, other: u32) -> io::Result<()> {
+        let sent = self.move_there(one, |one| Order::Exchange(one, far::number(other)));
+        sent.unwrap_or_else(|| self.here.exchange(one, other)?.map_err(io::Error::other))
+    }
+
+    /// See `List::share`.
+    pub fn share(&self, [one, other]: [u32; 2], share: f64) -> io::Result<()> {
+        let sent = self.move_there(one, |one| Order::Share(one, far::number(other), share));
+        sent.unwrap_or_else(|| self.here.share(one, other, share)?.map_err(io::Error::other))
     }
 
     /// See `sessions::folder_in_sight`. None if it's on another machine.

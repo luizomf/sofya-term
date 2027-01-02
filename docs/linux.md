@@ -64,7 +64,7 @@ and `sofya list-keys` prints them.
 - **Quit with `Ctrl+Shift+Q`** to have your app windows back the next time. If you only close the last one, the app ends and what runs goes on,
   but only the shells come back: they're in the panel.
 
-The app window has the title bar of the desktop. GNOME draws none, so there Sofya has its own. `Ctrl+Shift+Alt+D` takes it away: then the edges still
+The app window has the title bar of the desktop. GNOME draws none, so there Sofya has its own. `Ctrl+Shift+F11` takes it away: then the edges still
 resize, and the three dots at the top move the window.
 
 ## Fonts

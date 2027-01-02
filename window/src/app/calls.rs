@@ -3,14 +3,14 @@
 
 use std::{collections::HashMap, io::ErrorKind, iter, mem, time::Instant};
 
-use sofya_panes::{Pane, index, is_plain, is_spent};
+use sofya_panes::{Pane, is_spent};
 use winit::window::WindowId;
 
 use super::{App, TerminalWindow};
 use crate::{
     Outcome,
     calls::{Heard, Sign, count_calls},
-    far::machine_of,
+    far::{self, machine_of},
     notice::{self, Notice, Room},
     system,
     tab::{AppEvent, one_line, place},
@@ -106,7 +106,9 @@ impl App {
     pub(super) fn note_hands(&mut self) {
         for index in 0..self.windows.len() {
             let mut left = self.windows[index].take_left();
-            left.retain(|pane| !self.passes(*pane));
+            // A window that was only passed showed all its shells for that moment.
+            left.retain(|shown| !shown.iter().any(|pane| self.passes(*pane)));
+            let left: Vec<_> = left.into_iter().flatten().collect();
             self.calls.see(&left, Instant::now());
             for pane in left {
                 self.board.see(pane, Instant::now());
@@ -121,8 +123,11 @@ impl App {
     pub(super) fn look_after_agents(&mut self) {
         self.note_hands();
         let now = Instant::now();
-        let eyes: HashMap<_, _> =
-            self.windows.iter().filter_map(TerminalWindow::eyes).filter(|(pane, _)| !self.passes(*pane)).collect();
+        let eyes = self.windows.iter().filter_map(TerminalWindow::eyes);
+        // A window that is only passed shows all its shells for that moment.
+        let eyes = eyes.filter(|(panes, _)| !panes.iter().any(|pane| self.passes(*pane)));
+        let eyes = eyes.flat_map(|(panes, touched)| panes.into_iter().map(move |pane| (pane, touched)));
+        let eyes: HashMap<_, _> = eyes.collect();
         for (pane, touched) in &eyes {
             self.board.see(*pane, *touched);
         }
@@ -157,17 +162,17 @@ impl App {
 
     /// The notification for an agent. Its window may have no tab, so the name comes from the list.
     fn call(&self, pane: u32, what: &str) -> Option<Notice> {
-        let panes = self.list.read().unwrap_or_default();
-        let pane = panes.iter().find(|one| one.number == pane)?;
+        let listed = self.list.read().unwrap_or_default();
+        let (pane, windows) = (listed.pane(pane)?, listed.windows());
         let mut view = View::new(pane.clone());
         if let Some(status) = self.list.status(pane.number) {
             view.note(status);
         }
         let host = self.list.known(pane.number).map(|known| known.host);
-        let place = if is_plain(&panes, &pane.session) {
+        let place = if windows.is_plain(&pane.session) {
             place(&view.place(), None, host.as_deref())
         } else {
-            place(&pane.session, Some((index(&panes, pane), &view.label())), host.as_deref())
+            place(&pane.session, Some((&far::spot(&windows, pane), &view.label())), host.as_deref())
         };
         let subtitle = view.own_title().unwrap_or_default().into();
         Some(Notice { pane: pane.number, title: place, subtitle, body: one_line(what), calls: true })
@@ -181,9 +186,13 @@ mod tests {
     #[test]
     fn a_call_from_another_machine_says_which_however_long_its_names() {
         assert_eq!(place("bash · home", None, Some("box")), "bash · home · box");
-        assert_eq!(place("home\u{1f}1", Some((2, "vim · my-mac")), Some("box")), "home:2 · box · vim · my-mac");
-        assert_eq!(place("home", Some((2, "vim")), None), "home:2 · vim");
-        for window in [None, Some((1, "vim"))] {
+        assert_eq!(place("home\u{1f}1", Some(("2", "vim · my-mac")), Some("box")), "home:2 · box · vim · my-mac");
+        assert_eq!(place("home", Some(("2", "vim")), None), "home:2 · vim");
+        // A shell with others in its window, as `-t` takes it, and one that the list no longer has.
+        assert_eq!(place("home\u{1f}1", Some(("2.1", "vim")), Some("box")), "home:2.1 · box · vim");
+        assert_eq!(place("home", Some(("2.1", "vim")), None), "home:2.1 · vim");
+        assert_eq!(place("home\u{1f}1", Some(("", "vim")), Some("box")), "home · box · vim");
+        for window in [None, Some(("1", "vim")), Some(("1.12", "vim"))] {
             let called = place(&"a ".repeat(200), window, Some("box"));
             let long = window.map(|(number, _)| (number, "b ".repeat(200)));
             let called =

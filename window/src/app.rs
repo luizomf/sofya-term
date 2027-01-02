@@ -1,6 +1,7 @@
 //! The app: all its windows, in one process, since a Mac gives each process an icon in the Dock.
 
 mod calls;
+mod closing;
 mod come;
 mod ending;
 mod going;
@@ -11,6 +12,7 @@ mod machines;
 mod menus;
 mod offer;
 mod short;
+mod splitting;
 mod status;
 mod walk;
 
@@ -31,7 +33,7 @@ use rustix::process::{Pid, getppid};
 use short::{is_short, tell_damaged};
 use sofya_cli::Hop;
 use sofya_kernel::{Changes, Notices};
-use sofya_panes::{Damage, List, Pane};
+use sofya_panes::{Damage, List, Pane, Side, Windows};
 use winit::{
     application::ApplicationHandler,
     event::{StartCause, WindowEvent},
@@ -45,6 +47,7 @@ use crate::{
     calls::Calls,
     door::{self, Ask, Caller, door},
     far::{self, machine_of},
+    group::Group,
     keys::{Shortcut, without_window},
     leftover::Leftovers,
     link::News,
@@ -56,9 +59,10 @@ use crate::{
     saved::{Area, Closed, Keeper, Saved, SavedTab, SavedWindow},
     sessions::{Named, SpawnRequest, begin},
     settings,
-    shells::Shells,
+    shells::{Listed, Shells},
     system,
     tab::{AppEvent, Tab},
+    view::View,
     walk::{Landing, Walk, Way},
     window::{TerminalWindow, is_act},
 };
@@ -96,16 +100,29 @@ impl Options {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Wish {
     Open,
     OpenTab,
     Reopen,
+    /// Opens another shell at this side of the one with the keyboard.
+    Split(Side),
+    /// Makes the shell with the keyboard a window of its own.
+    BreakOff,
+    /// Takes this shell to that place in another session.
+    CarryTo(u32, sofya_panes::Spot),
+    /// Makes this shell a session of its own, in a tab after the one with this id, or before all.
+    CarryOut(u32, Option<u64>),
+    /// One shell of a split window, or the tab if it's alone.
     Close,
+    CloseTab,
     CloseAll,
     /// Opens another window in the session in front.
     OpenWindow,
+    /// Ends the shell with the keyboard.
     End,
+    /// The same for all the shells of its window.
+    EndWindow,
     /// Puts the pane in front to sleep, until somebody goes there.
     Sleep,
     GoBack,
@@ -240,11 +257,11 @@ struct App {
 impl App {
     /// Opens a window with these tabs, in its old place. Tabs that another window shows are left out, and so are those
     /// whose shell is gone.
-    fn open(&mut self, events: &ActiveEventLoop, mut saved: SavedWindow, panes: &[Pane]) -> Outcome<()> {
+    fn open(&mut self, events: &ActiveEventLoop, mut saved: SavedWindow, windows: &Windows<'_>) -> Outcome<()> {
         let taken = self.sessions();
         let front = saved.tabs.get(saved.front).map(|tab| tab.session.clone());
         let tabs = saved.tabs.iter().filter(|tab| !taken.contains(&tab.session));
-        let tabs: Vec<_> = tabs.filter_map(|tab| Tab::new(tab, panes)).collect();
+        let tabs: Vec<_> = tabs.filter_map(|tab| Tab::new(tab, windows)).collect();
         if tabs.is_empty() {
             return Ok(());
         }
@@ -279,20 +296,21 @@ impl App {
 
     /// The same, with the names that they have in this list.
     fn taken(&self, panes: &[Pane]) -> HashSet<String> {
-        let shown = self.tabs().flat_map(|tab| &tab.views).map(|view| view.pane.number).collect();
+        let shown = self.tabs().flat_map(Tab::views).map(|view| view.pane.number).collect();
         back::sessions_of(panes, &shown)
     }
 
     /// Reads the list. Tells the user about panes that can't be read, once for each, since no tab shows them.
-    fn read_list(&mut self) -> Outcome<Vec<Pane>> {
-        let (damaged, panes): (Vec<_>, _) = self.list.read_all()?.into_iter().partition(|pane| pane.damage.is_some());
+    fn read_list(&mut self) -> Outcome<Listed> {
+        let Listed { panes, splits } = self.list.read_all()?;
+        let (damaged, panes): (Vec<_>, _) = panes.into_iter().partition(|pane| pane.damage.is_some());
         let now = damaged.iter().filter_map(|pane| Some((pane.number, pane.damage.clone()?))).collect();
         let before = mem::replace(&mut self.damaged, now);
         let news: Vec<_> = damaged.iter().filter(|pane| before.get(&pane.number) != pane.damage.as_ref()).collect();
         if !news.is_empty() {
             report(&*Box::<dyn std::error::Error>::from(tell_damaged(self.list.here(), &news)));
         }
-        Ok(panes)
+        Ok(Listed { panes, splits })
     }
 
     /// Opens the windows of the last time, or a new session if there are none.
@@ -300,12 +318,12 @@ impl App {
         // Before the list is read, or a panel would open with the windows of a machine that has no tab any more.
         let tabs = self.saved.windows.iter().flat_map(|window| &window.tabs);
         self.list.list_only(&self.machines_of(tabs.flat_map(SavedTab::panes)));
-        let panes = self.read_list()?;
+        let listed = self.read_list()?;
         let windows = mem::take(&mut self.saved.windows);
         let mut opened = Ok(());
         for window in windows {
             let saved = window.clone();
-            if let Err(error) = self.open(events, window, &panes) {
+            if let Err(error) = self.open(events, window, &listed.windows()) {
                 self.saved.windows.push(saved); // or it wouldn't be saved for the next start
                 opened = Err(error);
             }
@@ -323,28 +341,28 @@ impl App {
     fn remember(&mut self) -> Outcome<()> {
         let keeper = if self.keeper.is_none() { Keeper::take(self.list.here())? } else { self.keeper.take() };
         if keeper.is_some() {
-            let mut panes = self.list.read()?;
+            let mut listed = self.list.read()?;
             // The last app covered these. `sweep` decides what becomes of them.
-            for pane in &mut panes {
+            for pane in &mut listed.panes {
                 pane.covered |= pane.way;
             }
             // A window of another machine doesn't need a tab to go on.
             let awake = |pane| machine_of(pane).is_none() && self.list.is_awake(pane);
             let mut found = Saved::read(self.list.here())?;
             let is_first = found.is_none() && !Saved::set_aside(self.list.here());
-            self.is_new = is_first && panes.is_empty();
+            self.is_new = is_first && listed.panes.is_empty();
             self.keeper = keeper; // only after the read, or this app would save an empty state over it
             if let Some(found) = &mut found {
                 let coming = self.coming_back(); // this app saved these itself, and has them already
                 found.closed.retain(|closed| !coming.contains(&closed));
             }
-            self.saved = Saved::begin(found, &panes, awake);
+            self.saved = Saved::begin(found, &listed.windows(), awake);
             self.last = self.last.take().or_else(|| self.saved.last.take());
             let known = [&*self.saved.waiting, &*self.saved.speaking];
             self.calls.take_back(&self.saved.marked, &self.saved.answers, known);
             // Lists only the tabs that this app has now. The last list may have more, and `sweep` would keep those.
             self.tell_tabs();
-            self.leftovers.sweep(&self.list, &panes, &self.saved);
+            self.leftovers.sweep(&self.list, &listed.panes, &self.saved);
         }
         Ok(())
     }
@@ -367,7 +385,7 @@ impl App {
     fn open_new(&mut self, events: &ActiveEventLoop, area: Option<Area>, request: SpawnRequest) -> Outcome<()> {
         let pane = begin(self.list.here(), request, Named::Automatically)?;
         let tabs = vec![SavedTab::from(&pane)];
-        self.open(events, SavedWindow { area, tabs, ..SavedWindow::default() }, &self.list.read()?)
+        self.open(events, SavedWindow { area, tabs, ..SavedWindow::default() }, &self.list.read()?.windows())
     }
 
     fn open_beside(&mut self, events: &ActiveEventLoop, id: Option<WindowId>) -> Outcome<()> {
@@ -397,14 +415,14 @@ impl App {
 
     /// The same, without bringing the app to the front. Returns the window that shows it, or None if it's a new one.
     fn show_here(&mut self, events: &ActiveEventLoop, pane: u32, from: Option<u32>) -> Outcome<Option<usize>> {
-        let panes = self.list.read()?;
-        let found = panes.iter().find(|one| one.number == pane);
+        let listed = self.list.read()?;
+        let (found, windows) = (listed.pane(pane), listed.windows());
         let tab = SavedTab::from(found.ok_or_else(|| format!("there's no window %{pane}"))?);
-        self.follow_list(&panes, true); // the windows may know an older list
+        self.follow_list(&listed, true); // the windows may know an older list
         self.drop_empty();
         let mut shown = self.windows.iter_mut().position(|window| window.go_to(pane));
         if let Some(from) = from.filter(|_| shown.is_none()) {
-            let turn = |window: &mut TerminalWindow| Tab::new(&tab, &panes).is_some_and(|tab| window.turn(from, tab));
+            let turn = |window: &mut TerminalWindow| Tab::new(&tab, &windows).is_some_and(|tab| window.turn(from, tab));
             shown = self.windows.iter_mut().position(turn);
         }
         let index = shown.or_else(|| self.used_index());
@@ -412,9 +430,9 @@ impl App {
             self.forget_closed(found);
         }
         if shown.is_none() {
-            match (index.map(|index| &mut self.windows[index]), Tab::new(&tab, &panes)) {
+            match (index.map(|index| &mut self.windows[index]), Tab::new(&tab, &windows)) {
                 (Some(window), Some(tab)) => window.add(tab, window.next()),
-                _ => self.open(events, SavedWindow { tabs: vec![tab], ..SavedWindow::default() }, &panes)?,
+                _ => self.open(events, SavedWindow { tabs: vec![tab], ..SavedWindow::default() }, &windows)?,
             }
         }
         Ok(index)
@@ -422,7 +440,7 @@ impl App {
 
     /// Forgets that this pane was closed, since it's about to have a tab again.
     fn forget_closed(&mut self, pane: &Pane) {
-        for Closed { window, .. } in &mut self.saved.closed {
+        for Closed { window, .. } in self.saved.closed.iter_mut().filter(|closed| closed.split.is_none()) {
             window.tabs.retain(|tab| !tab.is_of(pane));
         }
         for window in &mut self.saved.windows {
@@ -435,7 +453,22 @@ impl App {
     /// Has the windows follow the list. When a session ends, its tab goes back to the one that it showed before. A tab
     /// that never showed another closes, unless it's the only one, since it was opened just for that. So does one whose
     /// user chose to leave the earlier session.
-    fn follow_list(&mut self, panes: &[Pane], asked: bool) {
+    ///
+    /// A command may carry the last pane of a session to another one that has a tab. Then the first tab follows it there,
+    /// with nothing of its own any more, and it's the one that goes.
+    fn follow_list(&mut self, listed: &Listed, asked: bool) {
+        self.follow_but(listed, asked, &HashSet::new());
+        let mut tabs: Vec<_> = self.tabs().collect();
+        tabs.sort_by_key(|tab| tab.since);
+        let mut sessions = HashSet::new();
+        let twice: HashSet<_> = tabs.iter().filter(|tab| !sessions.insert(&tab.session)).map(|tab| tab.id).collect();
+        if !twice.is_empty() {
+            self.follow_but(listed, asked, &twice);
+        }
+    }
+
+    fn follow_but(&mut self, listed: &Listed, asked: bool, twice: &HashSet<u64>) {
+        let (panes, windows) = (&listed.panes, listed.windows());
         let mut taken = self.taken(panes);
         let is_only = self.tabs().count() == 1;
         // Without the keeper, another app may be showing the sessions that have no tab here.
@@ -447,17 +480,16 @@ impl App {
             let awake = |pane| list.is_free(pane);
             // A tab stays on its machine, or goes back to where it came from.
             let machine = far::machine_of_session(&tab.session);
-            let is_near = |pane: &&Pane| {
+            let is_near = |pane: &Pane| {
                 machine_of(pane.number) == machine || before.is_some_and(|spot| spot.session == pane.session)
             };
-            let left = tab.before.as_ref().filter(|spot| spot.left).and_then(|spot| spot.find(panes));
-            let is_near = |pane: &&Pane| is_near(pane) && left.is_none_or(|left| left.session != pane.session);
-            let near: Vec<_> = panes.iter().filter(is_near).cloned().collect();
-            let next = goes.then(|| back::after_end(&near, before, &taken, awake)).flatten()?;
+            let left = tab.before.as_ref().filter(|spot| spot.left).and_then(|spot| spot.find(&windows));
+            let is_near = |pane: &Pane| is_near(pane) && left.is_none_or(|left| left.session != pane.session);
+            let next = goes.then(|| back::after_end(&windows, is_near, before, &taken, awake)).flatten()?;
             taken.insert(next.session.clone());
             Some(SavedTab::from(next))
         };
-        self.windows.iter_mut().for_each(|window| window.sync(panes, asked, &mut back));
+        self.windows.iter_mut().for_each(|window| window.sync(listed, asked, twice, &mut back));
     }
 
     /// Whether a tab may go to this pane by itself: it's awake, and shown here or nowhere.
@@ -465,9 +497,15 @@ impl App {
         self.tabs().any(|tab| tab.is_here(pane)) && self.list.is_awake(pane) || self.list.is_free(pane)
     }
 
-    /// Goes from a pane that was put to sleep to the one used before it. If nothing is awake, it stays.
+    /// Goes from a pane that was put to sleep to the one used before it. If nothing is awake, it stays. So it does
+    /// while another shell of its window is awake, since the window still shows.
     fn leave(&mut self, events: &ActiveEventLoop, slept: u32) -> Outcome<()> {
-        let mut panes = self.list.read()?;
+        let is_awake = |view: &View| view.pane.number != slept && view.is_awake();
+        let still_shows = |group: &Group| group.has(slept) && group.views.iter().any(is_awake);
+        if self.tabs().any(|tab| tab.groups.iter().any(still_shows)) {
+            return Ok(());
+        }
+        let Listed { mut panes, .. } = self.list.read()?;
         let Some(slept) = panes.iter().find(|pane| pane.number == slept).cloned() else { return Ok(()) };
         if self.keeper.is_none() {
             panes.retain(|pane| pane.session == slept.session); // another app may show the other sessions
@@ -479,13 +517,15 @@ impl App {
     /// Goes to the session that was used before the one of this pane, in its own tab if it has one. If none is awake,
     /// it says so.
     fn go_back(&mut self, events: &ActiveEventLoop, from: u32) -> Outcome<()> {
-        let panes = self.list.read()?;
+        let listed = self.list.read()?;
+        let panes = &listed.panes;
         let Some(here) = panes.iter().find(|pane| pane.number == from) else { return Ok(()) };
         // Another machine takes a moment to report that a window woke there, and the tab that has it knows already.
-        let views = self.tabs().flat_map(|tab| &tab.views).filter(|view| view.is_awake());
+        let views = self.tabs().flat_map(Tab::views).filter(|view| view.is_awake());
         let shown: HashSet<_> = views.map(|view| view.pane.number).collect();
         let is_awake = |pane| self.list.is_awake_for_a_visit(pane, shown.contains(&pane).then_some(true));
-        let next = back::before(&panes, &here.session, is_awake);
+        // Going there wakes every shell that the window shows, so one that sleeps beside it counts too.
+        let next = back::before(panes, &here.session, |pane| listed.is_all_awake(pane, is_awake));
         let Some(next) = next else {
             if let Some(window) = self.windows.iter_mut().find(|window| window.view().pane.number == from) {
                 window.remark(back::NO_SESSION.into());
@@ -498,7 +538,7 @@ impl App {
     /// Goes from a session back to the plain terminal that this tab was before. If there was none, or it ended or has a
     /// tab of its own, a new one begins in the same folder. In a plain terminal this does nothing.
     fn leave_session(&mut self, events: &ActiveEventLoop, from: u32) -> Outcome<()> {
-        let panes = self.list.read()?;
+        let Listed { panes, .. } = self.list.read()?;
         let found = self.windows.iter().find_map(|window| Some((window, window.tabs().find(|tab| tab.has(from))?)));
         let is_away = |tab: &Tab| machine_of(from).is_some() || !tab.through.is_empty();
         let Some((window, tab)) = found.filter(|(_, tab)| is_away(tab) || !tab.is_plain()) else { return Ok(()) };
@@ -515,12 +555,16 @@ impl App {
         Ok(())
     }
 
-    /// When the pane in front ended, goes to the one used before it, if a tab of the same window has that.
+    /// When the pane in front ended, goes to the one used before it, if a tab of the same window has that. If it had
+    /// others beside it, the tab goes to one of those by itself.
     fn move_on(&mut self, panes: &[Pane]) {
         let used = self.used_index().map(|index| &mut self.windows[index]);
         let Some(window) = used.filter(|window| !window.is_empty()) else { return };
         let ended = window.view().pane.number;
         if panes.iter().any(|pane| pane.number == ended) || !self.list.is_gone(ended) {
+            return;
+        }
+        if panes.iter().any(|pane| window.tab().group().has(pane.number)) {
             return;
         }
         let is_beside = |pane: &Pane| window.tabs().any(|tab| tab.has(pane.number));
@@ -574,7 +618,7 @@ impl App {
 
     /// The panes of all tabs, in front or not, and those that the tabs can go back to.
     fn had(&self) -> impl Iterator<Item = u32> {
-        self.tabs().flat_map(|tab| tab.views.iter().map(|view| view.pane.number).chain(tab.behind()))
+        self.tabs().flat_map(|tab| tab.views().map(|view| view.pane.number).chain(tab.behind()))
     }
 
     /// Writes down which panes have a tab, before any of them ends. Without the keeper it says nothing, since another
@@ -694,7 +738,7 @@ impl App {
         }
         // Or a window of the last time that wasn't opened again.
         let Some(window) = self.saved.windows.pop() else { return Ok(()) };
-        self.open(events, window, &self.list.read()?)
+        self.open(events, window, &self.list.read()?.windows())
     }
 
     /// What was closed last. If its machine didn't answer a moment ago, an earlier one goes first, or that one would
@@ -727,18 +771,37 @@ impl App {
         if self.has_to_wait_for_its_end(&closed, asked) {
             return Ok(true);
         }
-        let mut panes = self.list.read()?;
+        if let Some(split) = closed.split.take() {
+            let whole = Closed { split: Some(split.clone()), ..closed.clone() };
+            if self.join_again(events, whole, split.clone(), asked)? {
+                return Ok(true);
+            }
+            // Nothing that it showed with is left, so it's a tab of its own.
+            closed
+                .window
+                .tabs
+                .iter_mut()
+                .for_each(|tab| tab.folder = tab.folder.take().or_else(|| split.folder.clone()));
+        }
+        let mut listed = self.list.read()?;
         let taken = self.sessions();
         // It may have another name by now, or another pane in front.
         for index in 0..closed.window.tabs.len() {
             let tab = &mut closed.window.tabs[index];
             let ended = tab.pane;
-            let pane = match (tab.find(&panes), tab.folder.clone()) {
+            let pane = match (tab.find(&listed.windows()), tab.folder.clone()) {
                 (Some(pane), _) => Some(pane.clone()),
                 (None, Some(folder)) if machine_of(ended).is_some() => {
                     return self.begin_there_again(closed, ended, &folder, asked).map(|()| true);
                 }
-                (None, Some(folder)) => Some(self.begin_again(ended, &folder)?),
+                (None, Some(folder)) => {
+                    let pane = self.begin_again(ended, &folder)?;
+                    if let Some(former) = &tab.former {
+                        self.regrow(pane.number, ended, former);
+                        listed = self.list.read()?;
+                    }
+                    Some(pane)
+                }
                 (None, None) => None,
             };
             *tab = pane.as_ref().map_or_default(|pane| SavedTab {
@@ -746,11 +809,13 @@ impl App {
                 shell: tab.shell,
                 ..pane.into()
             });
-            panes.extend(pane.filter(|_| panes.iter().all(|pane| pane.number != tab.pane)));
+            let new = pane.filter(|_| !listed.has(tab.pane));
+            listed.panes.extend(new);
         }
-        let Closed { window, left } = closed;
+        let Closed { window, left, .. } = closed;
+        let windows = listed.windows();
         let tabs = window.tabs.iter().filter(|tab| !taken.contains(&tab.session));
-        let tabs: Vec<_> = tabs.filter_map(|tab| Tab::new(tab, &panes)).collect();
+        let tabs: Vec<_> = tabs.filter_map(|tab| Tab::new(tab, &windows)).collect();
         if tabs.is_empty() {
             return Ok(false);
         }
@@ -768,7 +833,7 @@ impl App {
                 used.add_aside(tab, place);
             }
         } else {
-            self.open(events, window, &panes)?;
+            self.open(events, window, &windows)?;
         }
         Ok(true)
     }
@@ -783,6 +848,9 @@ impl App {
 
     fn replace_closed(&mut self, ended: u32, pane: u32) {
         for closed in &mut self.saved.closed {
+            if let Some(split) = &mut closed.split {
+                split.spot = split.spot.renumbered(|one| if one == ended { pane } else { one });
+            }
             closed.left.iter_mut().filter(|left| **left == ended).for_each(|left| *left = pane);
         }
     }
@@ -903,14 +971,14 @@ impl ApplicationHandler<AppEvent> for App {
     fn user_event(&mut self, events: &ActiveEventLoop, event: AppEvent) {
         match event {
             AppEvent::Link(link, News::Asks { token, ssh }) => {
-                let from = self.tabs().flat_map(|tab| &tab.views).find(|view| view.hears(link));
+                let from = self.tabs().flat_map(Tab::views).find(|view| view.hears(link));
                 let from = from.map(|view| view.pane.number);
                 let went = from.map_or(Ok(()), |from| self.come(events, from, Word::Token(token), ssh.as_deref()));
                 self.settle(events, went);
             }
             AppEvent::Link(link, news) => {
                 let over = matches!(news, News::Over(_));
-                let view = self.tabs().flat_map(|tab| &tab.views).find(|view| view.hears(link));
+                let view = self.tabs().flat_map(Tab::views).find(|view| view.hears(link));
                 let pane = view.map(|view| view.pane.number);
                 let mut news = self.calls.take(pane, news, Instant::now());
                 for window in &mut self.windows {
@@ -962,8 +1030,9 @@ impl ApplicationHandler<AppEvent> for App {
                 let _ = pane.parse().map(|pane| self.show(events, pane, from.map(|from| self.tab_for(pane, from))));
                 self.settle(events, Ok(()));
             }
-            AppEvent::Dropped(id, pieces) => {
+            AppEvent::Dropped(id, pieces, at) => {
                 if let Some(window) = self.windows.iter_mut().find(|window| window.id() == id) {
+                    window.go_to_drop(at);
                     window.take_dropped(pieces);
                 }
             }
@@ -1010,6 +1079,7 @@ impl ApplicationHandler<AppEvent> for App {
             }
             self.windows.iter().for_each(TerminalWindow::blink);
             self.windows.iter_mut().for_each(TerminalWindow::turn_rings);
+            self.windows.iter_mut().for_each(TerminalWindow::open_under_carried);
             self.windows.iter_mut().for_each(TerminalWindow::enter_full_screen);
             self.windows.iter_mut().for_each(TerminalWindow::glide);
             self.windows.iter_mut().for_each(TerminalWindow::rest);
@@ -1101,15 +1171,8 @@ impl App {
         self.note_hands();
         let Some(window) = self.windows.iter_mut().find(|window| window.id() == id) else { return };
         match wish {
-            Some(Wish::Close) => {
-                let shown = window.tab().id;
-                let is_beside = |pane: &Pane| window.tabs().any(|tab| tab.id != shown && tab.has(pane.number));
-                let panes = self.list.read().unwrap_or_default(); // without the list, the tab beside this one is shown
-                let next = back::last_awake(&panes, is_beside, |pane| self.list.is_free(pane));
-                let closed = window.close(next.map(|pane| pane.number));
-                self.keep_closed(closed);
-                self.settle(events, Ok(()));
-            }
+            Some(Wish::Close) if window.tab().group().is_split() => self.close_split(events, id),
+            Some(Wish::Close | Wish::CloseTab) => self.close_tab(events, id),
             Some(Wish::CloseAll) => {
                 let closed = window.close_all();
                 self.keep_closed(closed);
@@ -1124,9 +1187,12 @@ impl App {
                 let opened = window.open_window();
                 self.settle(events, opened);
             }
-            Some(wish @ (Wish::Sleep | Wish::End)) if Self::elsewhere(window).is_some() => {
+            Some(wish @ (Wish::Sleep | Wish::End | Wish::EndWindow)) if Self::elsewhere(window).is_some() => {
+                if wish == Wish::EndWindow && window.tab().group().is_split() {
+                    return self.end_all_shown(events, id);
+                }
                 let pane = window.view().pane.number;
-                let ended = self.end_there(pane, if wish == Wish::End { Fate::End } else { Fate::Sleep });
+                let ended = self.end_there(pane, if wish == Wish::Sleep { Fate::Sleep } else { Fate::End });
                 self.settle(events, ended);
             }
             Some(Wish::Sleep) => {
@@ -1168,7 +1234,8 @@ impl App {
                 let begun = self.begin_as(events, id, name);
                 self.settle(events, begun);
             }
-            Some(Wish::End) => self.end_shown(events, id),
+            Some(Wish::EndWindow) if window.tab().group().is_split() => self.end_all_shown(events, id),
+            Some(Wish::End | Wish::EndWindow) => self.end_shown(events, id),
             Some(Wish::OpenTab) => {
                 let opened = if let Some(pane) = Self::elsewhere(window) {
                     self.begin_there(pane, false, Then::Show(Spot { from: Some(pane), new_tab: true }))
@@ -1182,6 +1249,10 @@ impl App {
                 let opened = self.open_beside(events, Some(id));
                 self.settle(events, opened);
             }
+            Some(Wish::Split(side)) => self.split(events, id, side),
+            Some(Wish::BreakOff) => self.break_off(events, id),
+            Some(Wish::CarryTo(pane, spot)) => self.carry_to(events, pane, spot),
+            Some(Wish::CarryOut(pane, after)) => self.carry_out(events, id, pane, after),
             Some(Wish::Settings) => settings::show(),
             Some(Wish::Reload) => self.reload(),
             Some(Wish::Quit) => self.quit(events),

@@ -41,6 +41,7 @@ fn a_window_that_cannot_be_looked_at_neither_sleeps_nor_is_to_be_ended() {
             &["kill-session", "-t", "nowhere"],
             &["renamew", "-t", "%4", "e"],
             &["wait-window", "-t", "%5"],
+            &["display", "-p", "-t", "%1", "#{pane_asleep}#{window_asleep}"],
         ] {
             let Output { status, stdout, stderr } = finish(&mut with_files(files, &home.command(None, line)));
             let said = String::from_utf8([stdout, stderr].concat()).unwrap();
@@ -54,6 +55,7 @@ fn a_window_that_cannot_be_looked_at_neither_sleeps_nor_is_to_be_ended() {
                 assert_eq!(said.lines().filter(|line| line.contains(" awake ")).count(), 3, "with {files}: {said}");
                 right += 1;
             }
+            assert!(line[0] != "display" || !status.success() || said == "00\n", "with {files}: {said}");
             if status.success() && line[0] == "ls" {
                 assert_eq!(said.matches(", 1 awake").count(), 3, "with {files}: {said}");
             }

@@ -121,3 +121,67 @@ fn the_same_key_goes_on_to_another_machine_and_back() {
     until_at(&app, "back", 1);
     assert_eq!(near.list.process(2).unwrap(), None, "what sleeps there still does");
 }
+
+impl App {
+    /// One step, and where it led.
+    fn step(&mut self) -> u64 {
+        let before = self.shown();
+        self.walk_down();
+        until("a step", || self.shown() != before, || format!("{before:?}"));
+        self.shown().unwrap()
+    }
+}
+
+/// Its shells show together, so a step to each would show the same window again.
+#[test]
+fn a_window_with_several_shells_is_one_stop_at_the_shell_where_its_user_was_last() {
+    let mut app = App::with_two("stops");
+    app.say("focus");
+    app.say(&format!("prefix {}", split::RIGHT));
+    app.until("the shell beside", &["garden"], 3);
+    app.open_tab();
+    app.until_at("another tab", 4);
+    app.until_the_shell_answers();
+    let mut round = [app.step(), app.step(), app.step()];
+    assert_eq!(round[2], 4, "round in three steps: {round:?}");
+    round.sort_unstable();
+    assert_eq!(round, [1, 3, 4], "and never to the shell beside");
+}
+
+/// A command may put a shell in another window during a walk, and the order that the walk keeps has it as a stop of
+/// its own.
+#[test]
+fn a_shell_that_joined_another_window_during_a_walk_is_no_second_stop_there() {
+    let mut app = App::with_two("joined");
+    app.say("focus");
+    app.say(&format!("prefix {}", split::RIGHT));
+    app.until("the shell beside", &["garden"], 3);
+    app.open_tab();
+    app.until_at("another tab", 4);
+    app.until_the_shell_answers();
+    assert_eq!(app.step(), 3, "the window with two");
+    app.run(&["join-pane", "-d", "-s", "%1", "-t", "%2"]);
+    let windows = || {
+        let (panes, splits) = app.list.read_windows().unwrap();
+        sofya_panes::Windows::of(&panes, &splits).iter().count()
+    };
+    until("it has three now", || windows() == 2, || windows().to_string());
+    assert_eq!(app.step(), 4, "on to the next window, and not to the shell that came");
+}
+
+/// Going to a window wakes every shell that it shows, and a walk wakes none. Whoever means that window still gets there.
+#[test]
+fn a_window_with_a_shell_that_sleeps_is_passed_over_and_the_key_for_what_was_not_seen_still_goes_there() {
+    let mut app = App::with_two("beside-asleep");
+    app.say("focus");
+    app.press("32 u", "shift+command");
+    app.open_tab();
+    app.until_at("another tab", 4);
+    app.until_the_shell_answers();
+    app.put_to_sleep(3);
+    assert_eq!([app.step(), app.step()], [1, 4], "round, with that window left out");
+    assert_eq!(app.list.process(3).unwrap(), None, "it still sleeps");
+    app.press("38 j", "command");
+    app.until_at("where something wasn't seen", 2);
+    app.until_awake("and whoever goes there wakes what it shows", &[1, 2, 3, 4]);
+}

@@ -6,6 +6,8 @@ use std::{
     time::{Duration, Instant},
 };
 
+use sofya_panes::agents::Agent;
+
 use crate::signs::State;
 
 /// How long after the mouse moved somebody may still be on their way to something.
@@ -24,6 +26,8 @@ pub struct Target {
     /// Nothing moves when only this changes.
     pub state: Option<State>,
     pub asleep: bool,
+    /// The agent in each shell that shows with others there, or none for any other program.
+    pub inside: Vec<Option<&'static Agent>>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

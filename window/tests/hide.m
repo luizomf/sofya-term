@@ -4,17 +4,20 @@
 // - `text ls`: types that and Enter. `keys garden` presses each letter instead.
 // - `down 35 p`: presses the key with this code. `again` repeats it, and `up` releases it. After the key may come others
 //   that are held, such as `shift+command`, `control` or `option`. `down 36 enter` is Enter.
-// - `prefix 7 x`: Control B, and then this key.
-// - `compose ´`: an accent that waits for its letter. `composing` writes to a file whether one still does.
+// - `prefix 7 x`: Control B, and then this key. `prefix 26 & shift` for one that needs Shift and is no letter.
+// - `compose ´`: an accent that waits for its letter. `composing` writes to a file whether one still does. `insert é` is what
+//   came of it, or any other text that no key types.
 // - `hold control`: that one goes down by itself, and stays. `hold nothing`: whatever was down goes up, with no other key.
 // - `click 100 300`: that far from the left and from the top. With `command` or `control` after it, that key is held.
+// - `grab 100 300`: the button goes down there, and stays. `drag 200 300` moves the mouse with it, and `release 200 300`
+//   lets go.
 // - `right-click 100 300`: the same with the other button.
 // - `point 100 18`: moves the mouse there, with Command held, or with `control` after it.
 // - `wheel 700 200 -3`: turns the wheel there, three notches down.
 // - `copy ls`: puts this into the clipboard, with `\n` for a line break. The app has a clipboard of its own here.
 // - `copy-file /a b.png`: the same for a file, as the Finder does it. `copy-picture /a.png` takes only what is in it.
 // - `copied`: writes the text of the clipboard to a file.
-// - `drop /a b.png`: drags this file into the window.
+// - `drop /a b.png`: drags this file into the window. `drop-at 700 300 /a b.png` says where, as `click` does.
 // - `size 700 640`: the new width and height of the window.
 // - `focus` and `blur`: the window gets the keyboard, or another app does. Nothing else tells it that here.
 // - `answer 7`: a click on the notification of the pane 7.
@@ -101,23 +104,36 @@ static int place(unichar letter) {
     return letter == 'n' ? 45 : letter == 'o' ? 31 : letter == ' ' ? 49 : letter == 'm' ? 46 : letter == '.' ? 47 : 0;
 }
 
+static NSEvent *at_mouse(NSView *view, double x, double y, NSEventModifierFlags modifiers, NSEventType type) {
+    return [NSEvent mouseEventWithType:type
+                              location:[view convertPoint:NSMakePoint(x, view.isFlipped ? y : view.bounds.size.height - y)
+                                                   toView:nil]
+                         modifierFlags:modifiers
+                             timestamp:0
+                          windowNumber:0
+                               context:nil
+                           eventNumber:0
+                            clickCount:1
+                              pressure:1];
+}
+
 static void click(NSView *view, double x, double y, NSEventModifierFlags modifiers, BOOL moves_only) {
-    NSPoint at = [view convertPoint:NSMakePoint(x, view.isFlipped ? y : view.bounds.size.height - y) toView:nil];
-    NSEvent * (^event)(NSEventType) = ^(NSEventType type) {
-        return [NSEvent mouseEventWithType:type
-                                  location:at
-                             modifierFlags:modifiers
-                                 timestamp:0
-                              windowNumber:0
-                                   context:nil
-                               eventNumber:0
-                                clickCount:1
-                                  pressure:1];
-    };
-    [view mouseMoved:event(NSEventTypeMouseMoved)];
+    [view mouseMoved:at_mouse(view, x, y, modifiers, NSEventTypeMouseMoved)];
     if (moves_only) return;
-    [view mouseDown:event(NSEventTypeLeftMouseDown)];
-    [view mouseUp:event(NSEventTypeLeftMouseUp)];
+    [view mouseDown:at_mouse(view, x, y, modifiers, NSEventTypeLeftMouseDown)];
+    [view mouseUp:at_mouse(view, x, y, modifiers, NSEventTypeLeftMouseUp)];
+}
+
+// A drag in its parts: `grab`, `drag` and `release`.
+static void drag(NSView *view, NSString *part, double x, double y) {
+    if ([part isEqual:@"grab"]) {
+        click(view, x, y, 0, YES);
+        [view mouseDown:at_mouse(view, x, y, 0, NSEventTypeLeftMouseDown)];
+    } else if ([part isEqual:@"drag"]) {
+        [view mouseDragged:at_mouse(view, x, y, 0, NSEventTypeLeftMouseDragged)];
+    } else {
+        [view mouseUp:at_mouse(view, x, y, 0, NSEventTypeLeftMouseUp)];
+    }
 }
 
 static void right_click(NSView *view, double x, double y) {
@@ -164,6 +180,7 @@ static void put_file(NSPasteboard *board, NSString *path) {
 // The part of a drag that the app asks about.
 @interface Drag : NSObject
 @property NSPasteboard *draggingPasteboard;
+@property NSPoint draggingLocation;
 @end
 @implementation Drag
 @end
@@ -365,6 +382,8 @@ static BOOL type(NSString *line) {
             BOOL command = [held isEqual:@"command"], control = [held isEqual:@"control"];
             NSEventModifierFlags flags = command ? NSEventModifierFlagCommand : control ? NSEventModifierFlagControl : 0;
             click(view, words[1].doubleValue, words[2].doubleValue, flags, NO);
+        } else if ([@[ @"grab", @"drag", @"release" ] containsObject:words[0]]) {
+            drag(view, words[0], words[1].doubleValue, words[2].doubleValue);
         } else if ([words[0] isEqual:@"right-click"]) {
             right_click(view, words[1].doubleValue, words[2].doubleValue);
         } else if ([words[0] isEqual:@"point"]) {
@@ -374,6 +393,8 @@ static BOOL type(NSString *line) {
             turn(view, words[1].doubleValue, words[2].doubleValue, words[3].intValue);
         } else if ([words[0] isEqual:@"compose"]) {
             [(id)view setMarkedText:words[1] selectedRange:NSMakeRange(1, 0) replacementRange:NSMakeRange(NSNotFound, 0)];
+        } else if ([words[0] isEqual:@"insert"]) {
+            [(id)view insertText:[line substringFromIndex:7] replacementRange:NSMakeRange(NSNotFound, 0)];
         } else if ([words[0] isEqual:@"composing"]) {
             NSString *file = [@(getenv("SOFYA_STATE_DIR")) stringByAppendingPathComponent:words[0]];
             NSString *answer = [(id)view hasMarkedText] ? @"yes" : @"no";
@@ -392,10 +413,14 @@ static BOOL type(NSString *line) {
         } else if ([words[0] isEqual:@"copy-picture"]) {
             [clipboard() clearContents];
             [clipboard() setData:[NSData dataWithContentsOfFile:[line substringFromIndex:13]] forType:NSPasteboardTypePNG];
-        } else if ([words[0] isEqual:@"drop"]) {
+        } else if ([words[0] hasPrefix:@"drop"]) {
+            BOOL has_place = [words[0] isEqual:@"drop-at"];
+            NSPoint at = has_place ? NSMakePoint(words[1].doubleValue, words[2].doubleValue) : NSZeroPoint;
+            NSArray<NSString *> *file = [words subarrayWithRange:NSMakeRange(has_place ? 3 : 1, words.count - (has_place ? 3 : 1))];
             Drag *drag = [Drag new];
             drag.draggingPasteboard = board(@"dragged");
-            put_file(drag.draggingPasteboard, [line substringFromIndex:5]);
+            drag.draggingLocation = [view convertPoint:at toView:nil];
+            put_file(drag.draggingPasteboard, [file componentsJoinedByString:@" "]);
             [(id)view performDragOperation:(id)drag];
         } else if ([words[0] isEqual:@"focus"]) {
             [window.delegate windowDidBecomeKey:[NSNotification notificationWithName:NSWindowDidBecomeKeyNotification object:window]];
@@ -427,7 +452,7 @@ static BOOL type(NSString *line) {
             NSString *text = control ? [NSString stringWithFormat:@"%c", [letter characterAtIndex:0] & 0x1f] : letter;
             key(view, shift ? text.uppercaseString : text, letter, words[1].intValue, modifiers, [words[0] characterAtIndex:0]);
         } else {
-            BOOL shift = ![words[2] isEqual:words[2].lowercaseString];
+            BOOL shift = words.count > 3 || ![words[2] isEqual:words[2].lowercaseString];
             press(view, @"\x02", @"b", 11, NSEventModifierFlagControl);
             press(view, words[2], words[2], words[1].intValue, shift ? NSEventModifierFlagShift : 0);
         }

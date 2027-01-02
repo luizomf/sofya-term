@@ -4,7 +4,7 @@
 use super::*;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Fall {
+pub(super) enum Fall {
     Dead,
     /// First the shells are told, and zsh then reports a normal end. The servers are next.
     Told,
@@ -16,7 +16,7 @@ fn docker(words: &[&str], then: &[&str]) {
     assert!(done.status.success(), "{}", String::from_utf8_lossy(&done.stderr));
 }
 
-fn turn_off(how: Fall) {
+pub(super) fn turn_off(how: Fall) {
     if how == Fall::Told {
         let ends = "for one in $(pgrep -x sofya-server); do pkill -HUP -P $one; done; sleep 1; pkill -x sofya-server; sleep 0.5";
         docker(&["exec"], &["sh", "-c", ends]);
@@ -24,7 +24,7 @@ fn turn_off(how: Fall) {
     docker(&["stop", "-t", "0"], &[]);
 }
 
-fn turn_on() {
+pub(super) fn turn_on() {
     docker(&["start"], &[]);
     until("it lets somebody in", || on("again", "echo in") == "in", String::new);
 }

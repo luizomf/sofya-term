@@ -31,7 +31,7 @@ use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use serde::{Deserialize, Deserializer, Serialize, de::DeserializeOwned};
 use serde_json::Value;
 use sofya_kernel::Changes;
-use sofya_panes::{List, Pane, find, text};
+use sofya_panes::{List, Pane, Splits, Windows, text};
 use sofya_wire::{COMMANDS, Details, Doing, Inbox, Notice, Past, Reply, Request, Status, pack};
 
 use crate::{
@@ -71,17 +71,26 @@ pub struct Greeting {
 }
 
 /// A line of `sofya relay`. The first has all the windows, and the next ones what changed.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct News {
     pub machine: String,
     pub windows: Vec<Window>,
     pub gone: Vec<u32>,
+    /// Which windows are one on the screen, all of them, each time that it changes. The first line has it if any are.
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "shapes")]
+    pub splits: Option<Splits>,
     /// The user's home folder there, to show it as `~`. Only the first line has it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub home: Option<PathBuf>,
     /// The answers to orders. What they changed is in this line, or in one before.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub answers: Vec<Answer>,
+}
+
+impl News {
+    const fn is_empty(&self) -> bool {
+        self.windows.is_empty() && self.gone.is_empty() && self.answers.is_empty() && self.splits.is_none()
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -120,6 +129,16 @@ pub struct Word {
 /// A field that this build can't read, since a newer one wrote it, is None.
 fn known<'from, D: Deserializer<'from>, T: DeserializeOwned>(from: D) -> Result<Option<T>, D::Error> {
     Value::deserialize(from).map(|value| serde_json::from_value(value).ok())
+}
+
+/// Which windows are one, from a build that may write it in another way. Then each pane is alone: None would say that
+/// nothing changed.
+///
+/// # Errors
+/// When it's no JSON at all.
+pub fn shapes<'from, D: Deserializer<'from>>(from: D) -> Result<Option<Splits>, D::Error> {
+    let read = |value| serde_json::from_value(value).unwrap_or_else(|why| Splits::unknown(why.to_string()));
+    Value::deserialize(from).map(|value| Some(read(value)))
 }
 
 /// The part of `Status` that goes between machines. That one may change with the version of the messages, and this one
@@ -199,7 +218,9 @@ pub fn relay(list: &List, arguments: &[OsString]) -> Done {
         }
         [window] => {
             let window = window.to_str().ok_or_else(|| Failure::Other("a window is text".into()))?;
-            pass(list, find(&list.read_all()?, window)?)
+            let (panes, splits) = list.read_windows()?;
+            let found = Windows::of(&panes, &splits).find(window, None)?.pane;
+            pass(list, found.ok_or_else(|| format!("{window} is more than one shell: say which one by its %NUMBER"))?)
         }
         _ => Err(Failure::Usage("relay takes one window, or none for the list".into())),
     }
@@ -327,6 +348,29 @@ fn tell(list: &List, silent: Option<Sender<Done>>) -> Done {
     done
 }
 
+/// What the list said when it was last read.
+#[derive(Default)]
+struct Listed {
+    panes: Vec<Pane>,
+    splits: Splits,
+    /// The same, while the other side wasn't told.
+    changed: Option<Splits>,
+}
+
+impl Listed {
+    fn read(&mut self, list: &List, before: Option<&BTreeMap<u32, Window>>) -> io::Result<()> {
+        let (panes, splits) = list.read_windows()?;
+        self.panes = keep_known(panes, before);
+        // If the file makes no sense, each pane is a window here, and so it is for the other side: the next split begins
+        // from what its user sees.
+        if splits != self.splits {
+            self.changed = Some(splits.clone());
+            self.splits = splits;
+        }
+        Ok(())
+    }
+}
+
 fn report(list: &List, machine: &str, tell: &Sender<Event>, told: &Receiver<Event>) -> Done {
     let mut answers = vec![];
     // The awake windows, with their status once they told it.
@@ -334,7 +378,7 @@ fn report(list: &List, machine: &str, tell: &Sender<Event>, told: &Receiver<Even
     // Those whose server exists and doesn't answer.
     let mut hung = HashSet::new();
     let mut heard: HashMap<u32, Heard> = HashMap::new();
-    let mut panes = vec![];
+    let mut listed = Listed::default();
     let mut said: Option<BTreeMap<u32, Window>> = None;
     // Whether to read the list again now, and whether to do it again later though nothing says that it changed.
     let (mut stale, mut looks_again) = (true, false);
@@ -343,13 +387,13 @@ fn report(list: &List, machine: &str, tell: &Sender<Event>, told: &Receiver<Even
     loop {
         if mem::take(&mut stale) {
             looks_again = false;
-            match list.read_all() {
-                Ok(read) => panes = keep_known(read, said.as_ref()),
+            match listed.read(list, said.as_ref()) {
+                Ok(()) => {}
                 Err(error) if said.is_none() => return Err(error.into()),
                 Err(_) => looks_again = true, // this program may be out of files for a moment, and that ended no window
             }
             hung.clear();
-            for number in panes.iter().map(|pane| pane.number) {
+            for number in listed.panes.iter().map(|pane| pane.number) {
                 if awake.contains_key(&number) {
                     continue;
                 }
@@ -379,10 +423,11 @@ fn report(list: &List, machine: &str, tell: &Sender<Event>, told: &Receiver<Even
                 let status = awake.get(&pane.number).cloned().flatten();
                 heard.get(&pane.number).cloned().unwrap_or_default().of(pane, is_awake, status)
             };
-            let now = panes.iter().map(|pane| (pane.number, window(pane))).collect();
+            let now = listed.panes.iter().map(|pane| (pane.number, window(pane))).collect();
             let home = if said.is_none() { env::home_dir() } else { None };
-            let news = News { answers: mem::take(&mut answers), home, ..compare(machine, said.as_ref(), &now) };
-            if said.is_none() || !(news.windows.is_empty() && news.gone.is_empty() && news.answers.is_empty()) {
+            let (answers, splits) = (mem::take(&mut answers), listed.changed.take());
+            let news = News { splits, home, answers, ..compare(machine, said.as_ref(), &now) };
+            if said.is_none() || !news.is_empty() {
                 say(&news, said.is_none())?;
                 soon = Instant::now() + PACE;
             }
@@ -449,6 +494,7 @@ fn compare(machine: &str, before: Option<&BTreeMap<u32, Window>>, now: &BTreeMap
         machine: machine.into(),
         windows: changed.map(|(_, window)| window.clone()).collect(),
         gone: gone.copied().collect(),
+        splits: None,
         home: None,
         answers: vec![],
     }
@@ -585,7 +631,8 @@ mod tests {
             asked: vec![],
             word: None,
         };
-        let mut news = News { machine: "a1".into(), windows: vec![window], gone: vec![3], home: None, answers: vec![] };
+        let mut news = compare("a1", None, &BTreeMap::new());
+        (news.windows, news.gone) = (vec![window], vec![3]);
         let line = concat!(
             r#"{"machine":"a1","windows":[{"number":17,"pane":{"session":"notes","name":"","order":0,"folder":"/a","#,
             r#""command":[],"rerun":false,"visited":0,"size":null},"awake":true,"status":{"shell":7,"#,
@@ -593,6 +640,13 @@ mod tests {
         );
         assert_eq!(serde_json::to_string(&news).unwrap(), line);
         assert_eq!(serde_json::from_str::<News>(line).unwrap(), news);
+        let shapes = r#"{"windows":[{"shape":{"across":0.5,"first":17,"second":19}}]}"#;
+        let split = News { splits: serde_json::from_str(shapes).unwrap(), ..news.clone() };
+        let whole = line.replace(r#""gone":[3]"#, &format!(r#""gone":[3],"splits":{shapes}"#));
+        assert_eq!(serde_json::to_string(&split).unwrap(), whole);
+        assert_eq!(serde_json::from_str::<News>(&whole).unwrap(), split);
+        let newer = serde_json::from_str::<News>(&whole.replace("across", "around")).unwrap();
+        assert!(newer.splits.is_some_and(|splits| splits.damage().is_some()), "from one that splits in other ways");
         let newer = line.replace(r#""gone""#, r#""later":{"a":1},"gone""#);
         assert_eq!(serde_json::from_str::<News>(&newer).unwrap(), news, "from a build that says more");
         let blocked = Stop::Blocked { kind: "question".into(), why: "tea?".into() };

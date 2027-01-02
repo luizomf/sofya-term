@@ -1,7 +1,11 @@
 //! What surrounds the terminal: the title bar, the row of tabs, the row with the panes of a session, and the handle
 //! that moves a window without a bar.
 
-use std::{mem, sync::Arc, time::Instant};
+use std::{
+    mem,
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 use sofya_wire::{Colors, Progress, Rgb, Scrolled, State};
 use winit::{
@@ -12,9 +16,13 @@ use winit::{
 
 use crate::{
     address, block,
-    layout::{Floor, Layout},
+    dots::{self, Said},
+    header::{self, Button},
+    layout::{Floor, Layout, Line, Place},
+    line,
     painter::Mark,
-    row::{self, Look, Row, Wanted, rounded},
+    panel::changes_in,
+    row::{self, Look, Row, Slot, Wanted, rounded, tint},
     search::{self, Shown},
     settings, signs,
     still::{Rows, Still, Target},
@@ -27,11 +35,10 @@ use crate::{
 const NEAR: f64 = 150.0;
 /// The handle, in the middle of the top.
 const HANDLE: LogicalSize<f64> = LogicalSize::new(90.0, 14.0);
-/// The three dots of the handle: their size, the distance between them, and to the top. They're above the first row, so
-/// they never cover a letter.
-const DOT: u16 = 3;
-const STEP: i16 = 7;
+/// From the top to its dots, which are above the first row, so that they never cover a letter. With several terminals
+/// below it's a bit more.
 const DROP: i16 = 3;
+const ABOVE: i16 = 5;
 /// The height of the line that shows the progress of a program.
 const LINE: u16 = 2;
 /// The mark that shows how far the terminal is scrolled, in logical pixels: its width, the distance to the edge, and
@@ -47,8 +54,14 @@ const TALL: f32 = 30.0;
 /// The height of a line in it, and the most lines.
 const STEP_DOWN: f32 = 18.0;
 const LINES: usize = 6;
+/// The least width of a terminal where it has only the room of that.
+const READABLE: f32 = 300.0;
+/// How much of the text's color there is where a terminal that is carried would land.
+const ZONE: f32 = 0.1;
+/// A tab opens when something has been carried over it for this long.
+const OPENS: Duration = Duration::from_millis(500);
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Touch {
     /// The terminal has it.
     Through,
@@ -62,6 +75,16 @@ pub enum Touch {
     Window(u64),
     /// A pane was dragged to the right of these.
     MoveWindow { window: u64, left: Vec<u64> },
+    /// A click on the header of this terminal, or on one of its buttons.
+    Header(u32, Option<Button>),
+    /// The line between these two terminals goes with the mouse: how much of the room the first part has now.
+    Line([u32; 2], f64),
+    /// The button is up, and the line stays there.
+    LineStays([u32; 2], f64),
+    /// This terminal goes with the mouse, which is here, in pixels.
+    Carry(u32, [f64; 2]),
+    /// The button is up there.
+    Drop(u32, [f64; 2]),
     /// A click on the search bar.
     Search,
     /// The panel has it.
@@ -73,6 +96,10 @@ pub enum Touch {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Under {
     Terminal,
+    /// The header of this one, and the button there.
+    Header(u32, Option<Button>),
+    /// The line between two of them.
+    Line(Line),
     Tabs,
     Windows,
     Search,
@@ -86,6 +113,40 @@ enum Dragged {
     Tab,
     /// A pane of the session, held this far from its left.
     Window(u64, f64),
+    /// The line between two terminals, and how much the first part has since it moved.
+    Line([u32; 2], Option<f64>),
+    /// A terminal, by its header.
+    Pane(u32),
+}
+
+/// What the mouse has in its hand, far out of its own row.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Pulled {
+    Tab,
+    Window,
+}
+
+/// Where a terminal that is carried would land.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Landing {
+    /// There, in pixels. True if the one that is there comes to its place.
+    In([i32; 4], bool),
+    /// In the tab with this id.
+    Tab(u64),
+    /// In a tab before the one that has this place now. True if that tab is a new one.
+    Between(usize, bool),
+    /// Nowhere, since there's no room for it under the mouse.
+    Nowhere,
+}
+
+/// What is over a terminal.
+#[derive(Debug, Default)]
+struct Over {
+    pane: u32,
+    /// Why there's nothing to type in.
+    notice: Option<String>,
+    progress: Option<Progress>,
+    scrolled: Scrolled,
 }
 
 /// The size of the window, its scale, and whether the handle shows.
@@ -109,18 +170,22 @@ pub struct Chrome {
     panel: Option<([i32; 4], bool)>,
     /// How much of the width only the panel has.
     aside: u32,
-    /// Why there's nothing to type in.
-    notice: Option<String>,
+    /// One for each terminal that shows, in no order.
+    over: Vec<Over>,
+    dots: Vec<(u32, Said)>,
+    /// What the header under the mouse says, and when a time in it changes.
+    header: header::Said,
+    changes: Option<Instant>,
     wanted: Wanted,
     /// Whether its user wants the status line, where there's one.
     status: bool,
-    progress: Option<Progress>,
-    scrolled: Scrolled,
     search: Option<Shown>,
-    /// The address of the link under the mouse, and whether it shows at the top.
-    address: Option<(address::Shown, bool)>,
+    /// The address of the link under the mouse, whether it shows at the top, and the pane where it is.
+    address: Option<(address::Shown, bool, u32)>,
     look: Option<Look>,
     block_look: Option<block::Look>,
+    dots_look: Option<dots::Look>,
+    header_look: Option<header::Look>,
     /// Made for the font and the size of the terminal, when it's first needed.
     strip_look: Option<strip::Look>,
     lengths: Lengths,
@@ -132,6 +197,13 @@ pub struct Chrome {
     /// Where a button went down on the handle, over a tab. It may still become a click on the tab.
     pressed: Option<LogicalPosition<f64>>,
     dragged: Option<Dragged>,
+    landing: Option<Landing>,
+    /// The tabs where that one can't go.
+    barred: Vec<u64>,
+    /// The tab that opens soon, since something is carried over it, and when.
+    opens: Option<(u64, Instant)>,
+    /// The button that went down, and the terminal that it's of. It counts if it's still under the mouse when it's up.
+    held: Option<(u32, Button)>,
     /// How many buttons went down on the terminal. It has the mouse until all are up.
     lent: u8,
 }
@@ -141,8 +213,8 @@ impl Chrome {
         system::attributes(attributes).with_theme(Some(shade()))
     }
 
-    /// `take_drop` gets what is dropped into the window.
-    pub fn new(window: Arc<Window>, take_drop: impl Fn(Vec<Piece>) + Send + 'static) -> Self {
+    /// `take_drop` gets what is dropped into the window, and where: in points, from the corner at the top left.
+    pub fn new(window: Arc<Window>, take_drop: impl Fn(Vec<Piece>, [f64; 2]) + Send + 'static) -> Self {
         system::dress_new(&window, take_drop);
         Self {
             window,
@@ -156,15 +228,18 @@ impl Chrome {
             waits: false,
             panel: None,
             aside: 0,
-            notice: None,
+            over: vec![],
+            dots: vec![],
+            header: header::Said::default(),
+            changes: None,
             wanted: Wanted::Shown,
             status: true,
-            progress: None,
-            scrolled: Scrolled::default(),
             search: None,
             address: None,
             look: None,
             block_look: None,
+            dots_look: None,
+            header_look: None,
             strip_look: None,
             lengths: Lengths::default(),
             drawn: None,
@@ -174,6 +249,10 @@ impl Chrome {
             inside: false,
             pressed: None,
             dragged: None,
+            landing: None,
+            barred: vec![],
+            opens: None,
+            held: None,
             lent: 0,
         }
     }
@@ -221,6 +300,7 @@ impl Chrome {
             // A tab came or went, so the one that was dragged may not be in front.
             Dragged::Tab => shown.tabs.len() == before.tabs.len(),
             Dragged::Window(id, _) => shown.windows.iter().any(|window| window.id == *id),
+            Dragged::Line(..) | Dragged::Pane(_) => true, // the layout knows
         });
         self.drawn = None;
         self.window.request_redraw();
@@ -244,7 +324,9 @@ impl Chrome {
     /// Shows or hides the status line, in every tab of this window.
     pub fn show_status(&mut self, shows: bool) {
         self.status = shows;
-        self.dragged = None; // a window has nowhere to go now
+        if matches!(self.dragged, Some(Dragged::Window(..))) {
+            self.dragged = None; // it has nowhere to go now
+        }
         self.drawn = None;
         self.approach(self.inside.then_some(self.mouse)); // something else may be under the mouse now
     }
@@ -258,8 +340,135 @@ impl Chrome {
         }
         if layout != self.layout {
             self.layout = layout;
+            self.over.retain(|over| self.layout.places().any(|place| place.pane == over.pane));
+            self.drawn = None;
+            self.follow_layout();
+        }
+    }
+
+    /// What was under the mouse may be elsewhere now, and something else there, as the button of another terminal. A
+    /// click would be meant for what was there before.
+    fn follow_layout(&mut self) {
+        if let Some(Dragged::Line(between, _)) = self.dragged
+            && self.line(between).is_none()
+        {
+            self.dragged = None; // one of them ended
+        }
+        if matches!(self.under, Under::Header(..) | Under::Line(_)) && self.dragged.is_none() {
+            self.unsure = true;
+            self.held = None;
+            self.approach(self.inside.then_some(self.mouse));
+        }
+    }
+
+    fn has_several(&self) -> bool {
+        self.layout.places().nth(1).is_some()
+    }
+
+    /// The terminal that goes with the mouse.
+    pub const fn carried(&self) -> Option<u32> {
+        if let Some(Dragged::Pane(pane)) = self.dragged { Some(pane) } else { None }
+    }
+
+    /// The tab or the window that goes with the mouse, once that is farther from its row than the row is high.
+    pub fn pulled(&self) -> Option<Pulled> {
+        let [_, y] = self.at();
+        match self.dragged? {
+            Dragged::Tab => (y > f64::from(2 * self.row().depth())).then_some(Pulled::Tab),
+            Dragged::Window(..) => {
+                let Floor { at: [_, top], cell: [_, height], .. } = self.layout.floor;
+                (y < f64::from(top - height)).then_some(Pulled::Window)
+            }
+            Dragged::Line(..) | Dragged::Pane(_) => None,
+        }
+    }
+
+    /// From now on the mouse carries this terminal, and no tab or window. `said` is what goes with the mouse.
+    pub fn lift(&mut self, pane: u32, said: header::Said) {
+        (self.dragged, self.header, self.drawn) = (Some(Dragged::Pane(pane)), said, None);
+        self.window.set_cursor(CursorIcon::Grabbing);
+        self.window.request_redraw();
+    }
+
+    /// The line that goes with the mouse, and how much of the room it gives to what is before it.
+    pub const fn moved_line(&self) -> Option<([u32; 2], f64)> {
+        if let Some(Dragged::Line(between, Some(share))) = self.dragged { Some((between, share)) } else { None }
+    }
+
+    /// Takes where that one would land, the tabs where it can't, and the one under it that opens if the mouse stays.
+    pub fn show_landing(&mut self, landing: Option<Landing>, barred: Vec<u64>, opens: Option<u64>) {
+        (self.landing, self.barred) = (landing, barred);
+        let before = self.opens.filter(|(tab, _)| Some(*tab) == opens);
+        self.opens = before.or_else(|| Some((opens?, Instant::now() + OPENS)));
+        self.drawn = None;
+        self.window.request_redraw();
+    }
+
+    pub fn opens_at(&self) -> Option<Instant> {
+        self.opens.map(|(_, when)| when)
+    }
+
+    /// The tab that it's time to open. It's told once.
+    pub fn opened(&mut self, now: Instant) -> Option<u64> {
+        self.opens.take_if(|(_, when)| *when <= now).map(|(tab, _)| tab)
+    }
+
+    /// Ends what the mouse does with a terminal or a line, as its user gives up. False if it does none of that.
+    pub fn give_up(&mut self) -> bool {
+        let gives_up = matches!(self.dragged, Some(Dragged::Pane(_) | Dragged::Line(..)));
+        if gives_up {
+            self.put_down();
+        }
+        gives_up
+    }
+
+    fn put_down(&mut self) {
+        (self.dragged, self.landing, self.opens, self.drawn) = (None, None, None, None);
+        self.window.set_cursor(cursor(self.under));
+        self.approach(self.inside.then_some(self.mouse));
+        self.window.request_redraw();
+    }
+
+    fn line(&self, between: [u32; 2]) -> Option<&Line> {
+        self.layout.lines().iter().find(|line| line.between == between)
+    }
+
+    /// The terminal whose header shows.
+    pub const fn headed(&self) -> Option<u32> {
+        if let Under::Header(pane, _) = self.under { Some(pane) } else { None }
+    }
+
+    /// Takes what the header that shows says.
+    pub fn say_in_header(&mut self, said: header::Said) {
+        if said != self.header {
+            self.header = said;
+            self.drawn = None;
+            self.window.request_redraw();
+        }
+    }
+
+    /// Takes the header away until the mouse moves, since it's over a row that its user wants to see.
+    pub fn hide_header(&mut self) {
+        if matches!(self.under, Under::Header(..)) {
+            self.under = Under::Terminal;
+            self.window.set_cursor(CursorIcon::Text);
+            self.drawn = None;
+            self.window.request_redraw();
+        }
+    }
+
+    /// When a time in the header changes, if it shows one.
+    pub fn header_ticks(&self) -> Option<Instant> {
+        self.changes.filter(|_| self.headed().is_some())
+    }
+
+    /// Whether that time has come, and the header has to be painted again. It's true once for each change.
+    pub fn tick(&mut self, now: Instant) -> bool {
+        let is_time = self.changes.take_if(|changes| *changes <= now).is_some() && self.headed().is_some();
+        if is_time {
             self.drawn = None;
         }
+        is_time
     }
 
     /// Tells it whether the terminal has the keyboard.
@@ -296,34 +505,76 @@ impl Chrome {
         }
     }
 
-    pub fn show_notice(&mut self, notice: Option<String>) {
-        if notice != self.notice {
-            self.notice = notice;
+    fn over(&mut self, pane: u32) -> &mut Over {
+        let at = self.over.iter().position(|over| over.pane == pane).unwrap_or_else(|| {
+            self.over.push(Over { pane, ..Over::default() });
+            self.over.len() - 1
+        });
+        &mut self.over[at]
+    }
+
+    /// What is behind a terminal whose background isn't that of the window.
+    /// Above that, and still behind the letters, is where a terminal that is carried would land.
+    pub fn behind(&mut self, place: &Place, color: Option<Rgb>) -> Vec<Mark> {
+        let zone = if let Some(Landing::In(zone, _)) = self.landing { Some(zone) } else { None };
+        let is_first = place.pane == self.layout.front().pane;
+        let look = self.block_look();
+        let mut marks = place.block.zip(color).map_or_default(|(area, color)| look.fill(area, color));
+        if let Some(zone) = zone {
+            if is_first {
+                marks.extend(look.fill(zone, tint(ZONE))); // the whole of it, since this is painted before the others
+            } else if let Some(color) = color {
+                let lit = mix(color, settings::now().theme.colors.foreground, ZONE);
+                marks.extend(common(zone, place.inside).map(|area| block::solid(area, lit)));
+            }
+        }
+        marks
+    }
+
+    fn block_look(&mut self) -> &block::Look {
+        let scale = self.scale();
+        let look = self.block_look.take().filter(|look| look.scale.total_cmp(&scale).is_eq());
+        self.block_look.insert(look.unwrap_or_else(|| block::Look::new(scale)))
+    }
+
+    pub fn show_notice(&mut self, pane: u32, notice: Option<String>) {
+        let over = self.over(pane);
+        if notice != over.notice {
+            over.notice = notice;
             self.drawn = None;
             self.window.request_redraw();
         }
     }
 
-    pub fn show_progress(&mut self, progress: Option<Progress>) {
-        if progress != self.progress {
-            self.progress = progress;
+    pub fn show_progress(&mut self, pane: u32, progress: Option<Progress>) {
+        let over = self.over(pane);
+        if progress != over.progress {
+            over.progress = progress;
             self.drawn = None; // the caller paints
+        }
+    }
+
+    /// Takes what the dots of each terminal say, where there are several. None has any if it's the only one.
+    pub fn show_dots(&mut self, dots: Vec<(u32, Said)>) {
+        if dots != self.dots {
+            self.dots = dots;
+            self.drawn = None;
+            self.window.request_redraw();
         }
     }
 
     /// At the end of the output each new line changes `above`, but there's nothing to draw.
-    pub fn show_scrolled(&mut self, scrolled: Scrolled) {
-        let before = self.thumb();
-        self.scrolled = scrolled;
-        if self.thumb() != before {
+    pub fn show_scrolled(&mut self, pane: u32, scrolled: Scrolled) {
+        let before = mem::replace(&mut self.over(pane).scrolled, scrolled);
+        if self.thumb(pane, scrolled) != self.thumb(pane, before) {
             self.drawn = None; // the caller paints
         }
     }
 
-    fn thumb(&self) -> Option<Mark> {
-        let Layout { inside: [left, _, width, _], origin: [_, top], grid, .. } = self.layout;
+    fn thumb(&self, pane: u32, scrolled: Scrolled) -> Option<Mark> {
+        let &Place { inside: [left, _, width, _], origin: [_, top], grid, .. } = self.layout.place(pane);
         let line = i32::from(grid.cell[1]);
-        thumb(self.scrolled, [left + width, top.into()], [grid.rows.into(), line], self.scale())
+        thumb(scrolled, [left + width, top.into()], [grid.rows.into(), line], self.scale())
     }
 
     pub fn show_search(&mut self, search: Option<Shown>) {
@@ -334,12 +585,12 @@ impl Chrome {
         }
     }
 
-    /// Shows the address of the link under the mouse, away from the mouse.
-    pub fn show_address(&mut self, address: Option<&str>) {
-        let [_, top, _, height] = self.layout.inside;
+    /// Shows the address of the link under the mouse, which is over this pane, away from the mouse.
+    pub fn show_address(&mut self, pane: u32, address: Option<&str>) {
+        let [_, top, _, height] = self.layout.place(pane).inside;
         let mouse = self.mouse.y * self.window.scale_factor();
         let is_under = address::is_under(mouse, top + height, self.scale());
-        let address = address.map(|address| (address::readable(address), is_under));
+        let address = address.map(|address| (address::readable(address), is_under, pane));
         if address != self.address {
             self.address = address;
             self.drawn = None;
@@ -354,7 +605,7 @@ impl Chrome {
 
     /// Where the search bar goes: its corner and size, in pixels.
     pub fn search_area(&self) -> [i32; 4] {
-        search::area(self.layout.inside, self.scale())
+        search::area(self.layout.front().inside, self.scale())
     }
 
     /// Shows or hides the title bar. The size of the window stays, so the terminal's changes.
@@ -391,16 +642,27 @@ impl Chrome {
                 self.inside = true;
                 let mouse = position.to_logical(self.window.scale_factor());
                 // winit also tells the place with each click.
-                if mouse != self.mouse {
+                let is_moved = mouse != self.mouse;
+                if is_moved {
                     self.unsure = false;
                     self.mouse = mouse;
                     self.rows.moved(self.target().is_some(), Instant::now());
                 }
                 if self.pressed.is_some_and(|from| has_slipped(from, self.mouse)) {
                     self.pressed = None;
-                    self.drag();
+                    match self.under {
+                        Under::Header(pane, _) if self.has_several() => {
+                            self.dragged = Some(Dragged::Pane(pane));
+                            self.window.set_cursor(CursorIcon::Grabbing);
+                        }
+                        Under::Header(..) => {}
+                        _ => self.drag(),
+                    }
                 }
                 if let Some(dragged) = self.dragged {
+                    if matches!(dragged, Dragged::Line(..)) && !is_moved {
+                        return Touch::Taken;
+                    }
                     return self.pull(dragged);
                 }
                 self.approach(Some(self.mouse));
@@ -413,15 +675,30 @@ impl Chrome {
             WindowEvent::MouseWheel { .. } if self.under == Under::Panel => Touch::Panel,
             WindowEvent::CursorLeft { .. } => {
                 self.inside = false;
-                self.approach(None);
+                if self.carried().is_none() {
+                    self.approach(None);
+                }
                 Touch::Through
             }
             WindowEvent::MouseInput { state: ElementState::Pressed, button, .. } => self.press(*button),
             WindowEvent::MouseInput { state: ElementState::Released, .. } => {
-                self.dragged = None;
+                if let Some(pane) = self.carried() {
+                    self.put_down();
+                    return Touch::Drop(pane, self.at());
+                }
+                if let Some(Dragged::Line(between, share)) = self.dragged.take() {
+                    self.drawn = None; // without how much each side has
+                    self.window.request_redraw();
+                    self.approach(self.inside.then_some(self.mouse));
+                    return share.map_or(Touch::Taken, |share| Touch::LineStays(between, share));
+                }
                 if self.lent > 0 {
                     self.lent -= 1;
                     return Touch::Through;
+                }
+                if let Some((pane, button)) = self.held.take() {
+                    let is_there = self.under == Under::Header(pane, Some(button));
+                    return if is_there { Touch::Header(pane, Some(button)) } else { Touch::Taken };
                 }
                 let clicked = self.pressed.take().and_then(|_| self.target());
                 clicked.unwrap_or(Touch::Taken)
@@ -431,7 +708,18 @@ impl Chrome {
     }
 
     /// Where something that is dragged goes, with the mouse where it is now.
-    fn pull(&self, dragged: Dragged) -> Touch {
+    fn pull(&mut self, dragged: Dragged) -> Touch {
+        if let Dragged::Pane(pane) = dragged {
+            return Touch::Carry(pane, self.at());
+        }
+        if let Dragged::Line(between, before) = dragged {
+            let at = self.at();
+            let share = self.line(between).and_then(|line| line.share(at));
+            self.dragged = Some(Dragged::Line(between, share.or(before)));
+            self.drawn = None; // what it says is beside the mouse
+            self.window.request_redraw();
+            return share.map_or(Touch::Taken, |share| Touch::Line(between, share));
+        }
         let x = self.mouse.x * self.window.scale_factor();
         let Rows { tabs, tab, windows, .. } = self.rows.shown();
         let (targets, own, place) = match dragged {
@@ -440,6 +728,7 @@ impl Chrome {
                 let index = windows.iter().position(|window| window.id == id).unwrap_or(0);
                 (windows, id, self.strip().place(index, x - held))
             }
+            Dragged::Line(..) | Dragged::Pane(_) => return Touch::Taken,
         };
         if targets.get(place).is_none_or(|target| target.id == own) {
             return Touch::Taken; // it's there already
@@ -473,6 +762,19 @@ impl Chrome {
                 let held = self.strip().hold(index, self.mouse.x * self.window.scale_factor());
                 self.dragged = Some(Dragged::Window(id, held));
                 return Touch::Window(id);
+            }
+            (Under::Header(..) | Under::Line(_), _) if button != MouseButton::Left => {}
+            (Under::Header(pane, Some(button)), _) => self.held = Some((pane, button)),
+            (Under::Header(pane, None), _) => {
+                self.pressed = Some(self.mouse); // it may still be to carry it
+                return Touch::Header(pane, None);
+            }
+            (Under::Line(line), _) => {
+                let share = self.grip.is_double_click().then_some(0.5);
+                self.dragged = Some(Dragged::Line(line.between, share));
+                self.drawn = None;
+                self.window.request_redraw();
+                return share.map_or(Touch::Taken, |share| Touch::Line(line.between, share));
             }
             (Under::Search, _) => return Touch::Search,
             (Under::Tabs, None) | (Under::Windows | Under::Panel, _) => {}
@@ -512,36 +814,46 @@ impl Chrome {
 
     pub fn marks(&mut self) -> &[Mark] {
         let row = self.row();
-        let handle = self.near && !self.is_full_screen();
+        let header = self.header_marks(); // first, since what it says may have changed
+        // With several terminals it has a place of its own, where it always shows.
+        let is_above = !self.bar && self.row().tabs < 2 && !self.dots.is_empty();
+        // What is carried brings the tabs to where these dots are.
+        let handle = (self.near || is_above) && !self.is_full_screen() && self.carried().is_none();
         let size = self.window.inner_size();
         let key = (size, row.scale, handle);
         if self.drawn.as_ref().is_none_or(|(old, _)| *old != key) {
             let mut marks = vec![];
             let has_row = row::height(row.tabs, row.scale) > 0;
-            if has_row || self.search.is_some() || self.address.is_some() || self.notice.is_some() {
+            let has_notice = self.over.iter().any(|over| over.notice.is_some());
+            if has_row || self.search.is_some() || self.address.is_some() || has_notice {
                 let look = self.look.take().filter(|look| look.scale.total_cmp(&row.scale).is_eq());
                 let look = look.unwrap_or_else(|| Look::new(row.scale));
-                let (area, inside) = (self.search_area(), self.layout.inside);
+                let area = self.search_area();
+                let room = [self.width(), size.height].map(|length| i32::try_from(length).unwrap_or(i32::MAX));
                 let look = self.look.insert(look);
                 if has_row {
                     let Rows { tabs, tab, .. } = self.rows.shown();
                     marks.extend(row.marks(tabs, *tab, look));
                 }
-                if let Some(notice) = &self.notice {
-                    marks.extend(announce(notice, self.layout.middle(), row.scale, look));
+                for Over { pane, notice, .. } in &self.over {
+                    let area = self.layout.middle(self.layout.place(*pane));
+                    marks.extend(notice.iter().flat_map(|notice| announce(notice, area, room, row.scale, look)));
                 }
                 if let Some(search) = &self.search {
                     marks.extend(search.marks(area, row.scale, look));
                 }
-                if let Some((address, at_top)) = &self.address {
+                if let Some((address, at_top, pane)) = &self.address {
+                    let inside = self.layout.place(*pane).inside;
                     marks.extend(address::marks(address, inside, *at_top, row.scale, look));
                 }
             }
-            if let Some(area) = self.layout.block {
-                let look = self.block_look.take().filter(|look| look.scale.total_cmp(&row.scale).is_eq());
-                let look = self.block_look.insert(look.unwrap_or_else(|| block::Look::new(row.scale)));
-                marks.extend(look.border(area, block::edge(self.lit)));
+            marks.extend(header); // below the border, whose corners are round
+            for (_, area, lit) in self.layout.clone().lit_blocks(self.lit) {
+                marks.extend(self.block_look().border(area, block::edge(lit)));
             }
+            marks.extend(self.dots_of_terminals());
+            marks.extend(self.line_marks());
+            marks.extend(self.carried_marks());
             // It takes a moment to make, and a plain terminal doesn't need it before the first Control B.
             if (self.has_strip() || self.waits) && self.font_size > 0.0 {
                 let look = self.strip_look.take();
@@ -551,20 +863,39 @@ impl Chrome {
                 marks.extend(self.strip().marks(rows, self.waits, &mut look));
                 self.strip_look = Some(look);
             }
-            marks.extend(self.progress.map(|progress| line(progress, self.layout.top(row.scale), row.scale)));
-            marks.extend(self.thumb());
+            for over in &self.over {
+                let top = self.layout.place(over.pane).top(row.scale);
+                marks.extend(over.progress.map(|progress| line(progress, top, row.scale)));
+                marks.extend(self.thumb(over.pane, over.scrolled));
+            }
             let calls = hides_a_call(self.rows.shown(), self.in_row(), self.status);
             if handle || calls {
                 let middle = i16::try_from(row.width / 2).unwrap_or(i16::MAX);
-                let scale = if row.scale < 1.5 { 1 } else { 2 };
+                let scale = dots::step(row.scale);
                 // Between the edge of the window and the tabs there's hardly any room.
-                let drop = if row.tabs > 1 { scale / 2 } else { DROP * scale };
-                let color = if calls { settings::now().theme.colors.palette[3] } else { row::tint(0.7) };
-                marks.extend(dots([middle, drop], scale, color));
+                let drop = match (row.tabs > 1, is_above) {
+                    (true, _) => scale / 2,
+                    (false, true) => ABOVE * scale,
+                    (false, false) => DROP * scale,
+                };
+                marks.extend(dots::of_window([middle, drop], row.scale, calls, is_above));
             }
             self.drawn = Some((key, marks));
         }
         self.drawn.as_ref().map_or(&[], |(_, marks)| marks)
+    }
+
+    fn dots_of_terminals(&mut self) -> Vec<Mark> {
+        if self.dots.is_empty() {
+            return vec![];
+        }
+        let (scale, headed) = (self.scale(), self.headed().filter(|_| self.carried().is_none()));
+        let look = self.dots_look.take().filter(|look| look.scale.total_cmp(&scale).is_eq());
+        let look = self.dots_look.insert(look.unwrap_or_else(|| dots::Look::new(scale)));
+        let dots = self.dots.iter().filter(|(pane, _)| Some(*pane) != headed); // the header is in their place
+        let said = |its: u32| dots.clone().find(|(pane, _)| *pane == its).map(|(_, said)| *said);
+        let blocks = self.layout.lit_blocks(self.lit).filter_map(|(pane, area, lit)| Some((area, said(pane)?, lit)));
+        blocks.flat_map(|(area, said, lit)| look.marks(area, said, lit)).collect()
     }
 
     #[expect(clippy::cast_possible_truncation, reason = "a screen's scale is 1, 2 or something between")]
@@ -581,6 +912,7 @@ impl Chrome {
         let at = at.filter(|_| self.lent == 0);
         let target = at.and_then(|_| self.target());
         let on_panel = at.is_some_and(|at| self.is_on_panel(at));
+        let among = at.and_then(|_| self.among_terminals());
         let on_search = at.is_some_and(|at| self.search.is_some() && self.is_on_search(at));
         let at = at.filter(|_| !self.bar && !self.is_full_screen());
         let width = f64::from(self.width()) / self.window.scale_factor();
@@ -596,13 +928,19 @@ impl Chrome {
         } else if on_search {
             Under::Search
         } else {
-            Under::Terminal
+            among.unwrap_or(Under::Terminal)
         };
         let ours = under != Under::Terminal;
-        if ours != (self.under != Under::Terminal) {
-            self.window.set_cursor(if ours { CursorIcon::Default } else { CursorIcon::Text });
+        if cursor(under) != cursor(self.under) {
+            self.window.set_cursor(cursor(under));
         }
-        self.under = under;
+        if under != self.under {
+            if [under, self.under].iter().any(|one| matches!(one, Under::Header(..) | Under::Line(_))) {
+                self.drawn = None;
+                self.window.request_redraw();
+            }
+            self.under = under;
+        }
         if ours {
             self.window.set_cursor_visible(true); // a key may have hidden it
         }
@@ -610,6 +948,120 @@ impl Chrome {
             self.near = near;
             self.window.request_redraw();
         }
+    }
+
+    /// The header or the line under the mouse, where there are several terminals. Once a header shows, the mouse keeps
+    /// it anywhere on it.
+    fn among_terminals(&self) -> Option<Under> {
+        if self.dots.is_empty() {
+            return None;
+        }
+        let at: [f64; 2] = self.mouse.to_physical::<f64>(self.window.scale_factor()).into();
+        if let Some(line) = self.layout.lines().iter().find(|line| is_in(line.area, at)) {
+            return Some(Under::Line(*line));
+        }
+        let scale = self.scale();
+        self.layout.places().find_map(|place| {
+            if self.search.is_some() && place.pane == self.layout.front().pane {
+                return None; // its bar is there
+            }
+            let area = header::area(place, scale)?;
+            let reach = if self.headed() == Some(place.pane) { area } else { header::door(place, scale)? };
+            is_in(reach, at).then(|| Under::Header(place.pane, header::find(area, at[0], scale)))
+        })
+    }
+
+    /// Where the mouse is, in pixels.
+    pub fn at(&self) -> [f64; 2] {
+        self.mouse.to_physical::<f64>(self.window.scale_factor()).into()
+    }
+
+    /// What goes with the mouse in the place of the terminal that it carries, and the border of where that would land.
+    fn carried_marks(&mut self) -> Vec<Mark> {
+        if self.carried().is_none() {
+            return vec![];
+        }
+        let (at, scale) = (self.at(), self.scale());
+        let to = match self.landing {
+            Some(Landing::In(_, true)) => "\u{2192} swap places".into(),
+            Some(Landing::Tab(id)) => {
+                let tab = self.rows.shown().tabs.iter().find(|tab| tab.id == id);
+                tab.map_or_default(|tab| format!("\u{2192} {}", tab.text))
+            }
+            Some(Landing::Between(_, true)) => "\u{2192} new tab".into(),
+            Some(Landing::Nowhere) => "no room there".into(),
+            _ => String::new(),
+        };
+        let mut marks = vec![];
+        if let Some(Landing::In(zone, _)) = self.landing {
+            marks.extend(self.block_look().border(zone, block::edge(true)));
+        }
+        marks.extend(self.tabs_marks());
+        let room = [self.width(), self.window.inner_size().height];
+        let look = self.header_look.take().filter(|look| look.scale.total_cmp(&scale).is_eq());
+        let look = self.header_look.insert(look.unwrap_or_else(|| header::Look::new(scale)));
+        marks.extend(look.carried(at, room, &self.header, &to));
+        marks
+    }
+
+    /// The tabs while something is carried, which also come over a window that shows none.
+    fn tabs_marks(&mut self) -> Vec<Mark> {
+        let (row, scale) = (self.carried_row(), self.scale());
+        let look = self.look.take().filter(|look| look.scale.total_cmp(&scale).is_eq());
+        let look = self.look.insert(look.unwrap_or_else(|| Look::new(scale)));
+        let Rows { tabs, tab, .. } = self.rows.shown();
+        let on = if let Some(Landing::Tab(id)) = self.landing { id } else { *tab };
+        let wide = i32::try_from(row.width).unwrap_or(i32::MAX);
+        let mut marks = vec![block::solid([0, 0, wide, row.depth()], settings::now().theme.colors.background)];
+        marks.extend(row.marks_for(tabs, [*tab, on], &self.barred, look));
+        if let Some(Landing::Between(index, _)) = self.landing {
+            marks.push(block::solid(row.line(index), tint(1.0)));
+        }
+        marks
+    }
+
+    fn carried_row(&self) -> Row {
+        Row { tabs: self.rows.shown().tabs.len(), ..self.row() }
+    }
+
+    /// Where what is carried is over the tabs, and the ids of these. The first number is how much of the top they take.
+    pub fn slot(&self) -> (i32, Option<Slot>, Vec<u64>) {
+        let row = self.carried_row();
+        (row.depth(), row.slot(self.at()), self.rows.shown().tabs.iter().map(|tab| tab.id).collect())
+    }
+
+    /// The header under the mouse.
+    fn header_marks(&mut self) -> Vec<Mark> {
+        self.changes = None;
+        let Under::Header(pane, button) = self.under else { return vec![] };
+        if self.carried().is_some() {
+            return vec![];
+        }
+        let scale = self.scale();
+        let Some(area) = header::area(self.layout.place(pane), scale) else { return vec![] };
+        let now = header::now();
+        self.changes = self.header.since.map(|since| Instant::now() + changes_in(since, now));
+        let look = self.header_look.take().filter(|look| look.scale.total_cmp(&scale).is_eq());
+        let look = self.header_look.insert(look.unwrap_or_else(|| header::Look::new(scale)));
+        look.marks(area, &self.header, button, now)
+    }
+
+    /// The line under the mouse, and how much each side has while it's dragged.
+    fn line_marks(&mut self) -> Vec<Mark> {
+        let dragged =
+            if let Some(Dragged::Line(between, _)) = self.dragged { self.line(between).copied() } else { None };
+        let under = if let Under::Line(line) = self.under { Some(line) } else { None };
+        let Some(line) = dragged.or(under) else { return vec![] };
+        let scale = self.scale();
+        let mut marks = vec![line::mark(&line, scale)];
+        if dragged.is_some() {
+            let grids = line.between.map(|pane| self.layout.place(pane).grid);
+            let at = self.mouse.to_physical::<f64>(self.window.scale_factor()).into();
+            let look = self.look.take().filter(|look| look.scale.total_cmp(&scale).is_eq());
+            let look = self.look.insert(look.unwrap_or_else(|| Look::new(scale)));
+            marks.extend(line::counts(&line, grids, at, look));
+        }
+        marks
     }
 
     fn is_on_search(&self, at: LogicalPosition<f64>) -> bool {
@@ -634,6 +1086,26 @@ impl Chrome {
             eprintln!("the window can't be moved: {error}");
         }
     }
+}
+
+const fn cursor(under: Under) -> CursorIcon {
+    match under {
+        Under::Terminal => CursorIcon::Text,
+        Under::Line(Line { down: false, .. }) => CursorIcon::ColResize,
+        Under::Line(_) => CursorIcon::RowResize,
+        _ => CursorIcon::Default,
+    }
+}
+
+/// What two areas share.
+fn common(one: [i32; 4], other: [i32; 4]) -> Option<[i32; 4]> {
+    let along = |axis: usize| {
+        let from = one[axis].max(other[axis]);
+        let to = (one[axis] + one[2 + axis]).min(other[axis] + other[2 + axis]);
+        (from < to).then_some([from, to - from])
+    };
+    let ([left, width], [top, height]) = (along(0)?, along(1)?);
+    Some([left, top, width, height])
 }
 
 /// Whether somebody calls where no row says so: a tab, with this many in the row of tabs, or another window of the session
@@ -711,9 +1183,14 @@ fn lines(text: &str, fits: impl Fn(&str) -> bool) -> Vec<String> {
     lines
 }
 
-/// A box with this text, in the middle of this area.
-fn announce(text: &str, [left, top, room, high]: [i32; 4], scale: f32, look: &mut Look) -> Vec<Mark> {
-    let [padding, tall, step] = [PADDING, TALL, STEP_DOWN].map(|length| i32::from(row::whole(length * scale)));
+/// A box with this text, in the middle of this area. Over a narrow terminal it takes some of what is beside that, and
+/// it's never out of the window, whose size is `all`.
+fn announce(text: &str, [left, top, room, high]: [i32; 4], all: [i32; 2], scale: f32, look: &mut Look) -> Vec<Mark> {
+    let [padding, tall, step, readable] =
+        [PADDING, TALL, STEP_DOWN, READABLE].map(|length| i32::from(row::whole(length * scale)));
+    let wide = room.max(readable.min(all[0]));
+    let left = (left + (room - wide) / 2).clamp(0, (all[0] - wide).max(0));
+    let room = wide;
     let most = room - 2 * padding;
     let lines = lines(text, |line| look.labels.width(line) <= f64::from(most - 2 * padding));
     let widest = lines.iter().map(|line| look.labels.width(line)).fold(0.0, f64::max);
@@ -721,24 +1198,15 @@ fn announce(text: &str, [left, top, room, high]: [i32; 4], scale: f32, look: &mu
     let width = (widest.ceil() as i32 + 2 * padding).min(most).max(0);
     let starts: Vec<_> = (0..).step_by(usize::try_from(step).unwrap_or(1).max(1)).take(lines.len()).collect();
     let height = tall + starts.last().copied().unwrap_or(0);
-    let [left, top] = [left + (room - width) / 2, i32::midpoint(top, top + high) - height / 2];
-    let mut marks = rounded([left, top], [width, height], &look.disc, row::tint(0.21));
+    let top = (i32::midpoint(top, top + high) - height / 2).clamp(0, (all[1] - height).max(0));
+    let left = left + (room - width) / 2;
+    let mut marks = rounded([left, top], [width, height], &look.disc, tint(0.21));
     let room = [left + padding, left + width - padding].map(f64::from);
     for (line, start) in lines.iter().zip(starts) {
         let baseline = look.labels.baseline(top + start, tall);
-        marks.extend(look.labels.center(line, room, baseline, row::tint(1.0)));
+        marks.extend(look.labels.center(line, room, baseline, tint(1.0)));
     }
     marks
-}
-
-/// Each dot is a square without its corners, which looks round at this size.
-fn dots([middle, top]: [i16; 2], scale: i16, color: Rgb) -> [Mark; 6] {
-    let size = DOT * scale.unsigned_abs();
-    let corner = |step| [middle - size.cast_signed() / 2 + step * scale, top];
-    let across = |[x, y]: [i16; 2]| Mark { at: [x, y + 1], size: [size, size - 2], color, image: None };
-    let down = |[x, y]: [i16; 2]| Mark { at: [x + 1, y], size: [size - 2, size], color, image: None };
-    let [left, center, right] = [-STEP, 0, STEP].map(corner);
-    [across(left), down(left), across(center), down(center), across(right), down(right)]
 }
 
 #[cfg(test)]
@@ -761,7 +1229,7 @@ mod tests {
         let mut look = Look::new(1.0);
         let said = "This tab stays where it is. me@box: me can't write in /home/me/.local there, where Sofya goes";
         let mut high = |room| {
-            let marks = announce(said, [0, 0, room, 400], 1.0, &mut look);
+            let marks = announce(said, [0, 0, room, 400], [room, 400], 1.0, &mut look);
             let [left, right] = [
                 marks.iter().map(|mark| mark.at[0]).min(),
                 marks.iter().map(|mark| mark.at[0] + mark.size[0].cast_signed()).max(),
@@ -773,6 +1241,28 @@ mod tests {
         let [wide, narrow] = [high(1200), high(300)];
         assert_eq!(wide, 30);
         assert!(narrow > 60, "{narrow}");
+    }
+
+    #[test]
+    fn over_a_narrow_terminal_in_a_corner_it_is_wider_than_that_and_not_cut() {
+        let mut look = Look::new(1.0);
+        let mut size = |said, area| {
+            let marks = announce(said, area, [960, 640], 1.0, &mut look);
+            let edge = |axis: usize| {
+                let ends = marks.iter().map(move |mark| (mark.at[axis], mark.at[axis] + mark.size[axis].cast_signed()));
+                let (starts, ends): (Vec<_>, Vec<_>) = ends.unzip();
+                [starts.into_iter().min().unwrap(), ends.into_iter().max().unwrap()]
+            };
+            [edge(0), edge(1)]
+        };
+        let [across, down] = size("there's no room here for another shell", [850, 580, 100, 50]);
+        assert!(across[0] >= 660 && across[1] <= 960 && across[1] - across[0] > 100, "{across:?}");
+        assert!(down[1] - down[0] == 30 && down[1] <= 640, "in one line: {down:?}");
+        let long = "a notice with many words, which takes several lines also there ".repeat(4);
+        for area in [[850, 620, 100, 20], [0, 0, 100, 20]] {
+            let [across, down] = size(&long, area);
+            assert!(across[0] >= 0 && across[1] <= 960 && down[0] >= 0 && down[1] <= 640, "{across:?} {down:?}");
+        }
     }
 
     #[test]

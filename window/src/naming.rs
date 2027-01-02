@@ -115,7 +115,7 @@ mod tests {
     }
 
     fn tab(list: &Shells, session: &str) -> Tab {
-        Tab::new(&SavedTab { session: session.into(), ..SavedTab::default() }, &list.read().unwrap()).unwrap()
+        Tab::new(&SavedTab { session: session.into(), ..SavedTab::default() }, &list.read().unwrap().windows()).unwrap()
     }
 
     /// Types this instead of the old name, and Enter.

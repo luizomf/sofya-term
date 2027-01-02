@@ -251,8 +251,9 @@ impl Desktop {
         self.send();
     }
 
-    /// From now on `take` gets what is dropped on this window, on a thread of its own.
-    pub fn take_drops(&self, window: &impl HasWindowHandle, take: impl Fn(Dropped) + Send + 'static) {
+    /// From now on `take` gets what is dropped on this window, and how far that is from its left and its top, on a
+    /// thread of its own.
+    pub fn take_drops(&self, window: &impl HasWindowHandle, take: impl Fn(Dropped, [f64; 2]) + Send + 'static) {
         if let Some(surface) = self.surface(window) {
             let mut known = look(&self.known);
             known.takers.retain(|(surface, _)| surface.is_alive()); // some windows may be gone

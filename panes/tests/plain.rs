@@ -9,7 +9,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use sofya_panes::{List, Pane, is_plain, listen};
+use sofya_panes::{List, Pane, Windows, listen};
 
 struct Home(PathBuf);
 
@@ -39,10 +39,11 @@ fn add(list: &List, session: &str) -> u32 {
 }
 
 fn plain(list: &List) -> Vec<String> {
-    let panes = list.read().unwrap();
+    let (panes, splits) = list.read_windows().unwrap();
+    let windows = Windows::of(&panes, &splits);
     let mut found: Vec<_> = panes.iter().map(|pane| pane.session.clone()).collect();
     found.dedup();
-    found.retain(|session| is_plain(&panes, session));
+    found.retain(|session| windows.is_plain(session));
     found
 }
 

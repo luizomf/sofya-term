@@ -59,7 +59,8 @@ const MOMENT: Duration = Duration::from_secs(1);
 /// waited for its hooks.
 const LAG: Duration = Duration::from_secs(10);
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// The first asks most.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Sign {
     Needs,
     /// It has an answer, or stopped, and nobody has seen that yet.

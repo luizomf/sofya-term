@@ -652,6 +652,7 @@ impl Follower {
                 Next::News(mut news) => {
                     let was_unsure = late.take().is_some();
                     let (weighed, answers) = (weigh(&news), mem::take(&mut news.answers));
+                    let has_closed = !answers.is_empty();
                     let take = |machine: &mut Machine| {
                         let was_doubted = machine.reach.is_doubted;
                         let has_answered =
@@ -670,7 +671,9 @@ impl Follower {
                     // It may have said this before the way was gone, and still owes its answer.
                     late = is_doubted.then(|| Instant::now() + PATIENCE);
                     self.far.save(changed);
-                    if was_unsure || was_doubted && !is_doubted || !(news.windows.is_empty() && news.gone.is_empty()) {
+                    // One that was closed out of a split window may show again, as a window of its own.
+                    let says = has_closed || !news.windows.is_empty() || !news.gone.is_empty() || news.splits.is_some();
+                    if was_unsure || was_doubted && !is_doubted || says {
                         (self.far.tell)(Told::Listed);
                     }
                     for answer in answers.into_iter().filter(|answer| answer.id != NOBODY) {

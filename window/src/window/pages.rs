@@ -8,11 +8,11 @@ use crate::{
 };
 
 impl TerminalWindow {
-    pub(super) fn open_address(&mut self, address: &str) {
-        let pane = self.view().pane.number;
+    pub(super) fn open_address(&mut self, pane: u32, address: &str) {
         let Some(wanted) = machine_of(pane).and_then(|_| Page::of(address)) else { return open(address) };
         self.sendings.complain(pane, None); // it may work this time
-        let what = format!("{} of {}", wanted.name(), self.view().host().unwrap_or("its machine"));
+        let host = self.view_of(pane).and_then(|view| view.host()).unwrap_or("its machine");
+        let what = format!("{} of {host}", wanted.name());
         let said = move |why: &str| format!("{what} didn't open: {why}");
         let (tell, later) = (teller(&self.proxy), said.clone());
         let begun = self.list.open_page(pane, wanted, move |why| tell(AppEvent::Unopened(pane, later(&why))));

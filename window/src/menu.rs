@@ -2,6 +2,7 @@
 //! of it yet. Each key is looked up where the keys are handled, so a menu can't show a wrong one.
 
 use sofya_app::{HELP, Keys, Line, Needs, Titled, WINDOW, key_above_tab};
+use sofya_panes::Side;
 use sofya_wire::{Scroll, Seek};
 use winit::keyboard::{Key, ModifiersState, NamedKey};
 
@@ -66,7 +67,11 @@ const MENUS: &[(&str, &[Row])] = &[
             Press("New Tab", Shortcut::OpenTab),
             Press("Reopen Closed Tab", Shortcut::Reopen),
             Gap,
-            Press("Close Tab", Shortcut::Close),
+            Press("Split Right", Shortcut::Split(Side::Right)),
+            Press("Split Down", Shortcut::Split(Side::Down)),
+            Gap,
+            Press("Close", Shortcut::Close), // one of several shells, or the tab
+            Press("Close Tab", Shortcut::CloseTab),
             Press("Close Window", Shortcut::CloseAll),
             Gap,
             Press("End Shell", Shortcut::End),
@@ -130,6 +135,31 @@ const MENUS: &[(&str, &[Row])] = &[
             After("Previous Window", Command::Previous),
             After("Last Window", Command::Last),
             After("Last Session", Command::LastSession),
+            Gap,
+            Press("Next Shell", Shortcut::NextShell),
+            Press("Previous Shell", Shortcut::PreviousShell),
+            Menu(
+                "Go to Shell",
+                &[
+                    Press("Left", Shortcut::Go(Side::Left)),
+                    Press("Right", Shortcut::Go(Side::Right)),
+                    Press("Above", Shortcut::Go(Side::Up)),
+                    Press("Below", Shortcut::Go(Side::Down)),
+                ],
+            ),
+            Press("Zoom Shell", Shortcut::Zoom), // away from the Zoom of macOS, which is for the whole window
+            Menu(
+                "Resize Shells",
+                &[
+                    Press("Same Room for All", Shortcut::Even),
+                    Gap,
+                    Press("Move Line Left", Shortcut::Stretch(Side::Left)),
+                    Press("Move Line Right", Shortcut::Stretch(Side::Right)),
+                    Press("Move Line Up", Shortcut::Stretch(Side::Up)),
+                    Press("Move Line Down", Shortcut::Stretch(Side::Down)),
+                ],
+            ),
+            After("Make Shell a Window", Command::BreakOff),
             Gap,
             After("Rename Window…", Command::NameWindow),
             After("Rename Session…", Command::NameSession),
@@ -213,10 +243,12 @@ fn keys(choice: Choice) -> Keys {
 }
 
 /// The named keys that a menu can show, as `AppKit` writes them.
-const NAMED: [(NamedKey, char); 7] = [
+const NAMED: [(NamedKey, char); 9] = [
     (NamedKey::Enter, '\r'),
     (NamedKey::ArrowUp, '\u{f700}'),
     (NamedKey::ArrowDown, '\u{f701}'),
+    (NamedKey::ArrowLeft, '\u{f702}'),
+    (NamedKey::ArrowRight, '\u{f703}'),
     (NamedKey::Home, '\u{f729}'),
     (NamedKey::End, '\u{f72b}'),
     (NamedKey::PageUp, '\u{f72c}'),
@@ -268,9 +300,25 @@ mod tests {
             assert!(!is_there || keys(Choice::Press(shortcut)) != Keys::None, "{what}: a menu shows its key");
         }
         for (command, what) in COMMANDS {
-            // The panel has a key of its own.
             let is_there = choices.contains(&Choice::After(command));
-            assert!(is_there != matches!(command, Command::Panel | Command::Go(_)), "{what}");
+            // These have a key of their own, and the item shows that.
+            let has_key = match command {
+                Command::Panel => Some(Shortcut::Panel),
+                Command::Split(side) => Some(Shortcut::Split(side)),
+                Command::Toward(side) => Some(Shortcut::Go(side)),
+                Command::NextShell => Some(Shortcut::NextShell),
+                Command::Zoom => Some(Shortcut::Zoom),
+                Command::CloseTab => Some(Shortcut::CloseTab),
+                _ => None,
+            };
+            assert!(has_key.is_none_or(|key| choices.contains(&Choice::Press(key))), "{what}");
+            assert!(is_there != (has_key.is_some() || matches!(command, Command::Go(_))), "{what}");
+        }
+        // The list of keys has one line for all four.
+        for side in [Side::Left, Side::Right, Side::Up, Side::Down] {
+            for shortcut in [Shortcut::Go(side), Shortcut::Stretch(side)] {
+                assert!(choices.contains(&Choice::Press(shortcut)) && key(shortcut) != Keys::None, "{shortcut:?}");
+            }
         }
     }
 
@@ -287,7 +335,15 @@ mod tests {
         for (shortcut, keys) in [
             (Shortcut::Panel, "⌘p"),
             (Shortcut::Pin, "⇧⌘s"),
+            (Shortcut::Close, "⌘w"),
+            (Shortcut::CloseTab, "⌃⌘w"),
             (Shortcut::CloseAll, "⌥⌘w"),
+            (Shortcut::Split(Side::Down), "⇧⌘d"),
+            (Shortcut::NextShell, "⌘]"),
+            (Shortcut::Zoom, "⇧⌘\r"),
+            (Shortcut::Go(Side::Left), "⌥⌘\u{f702}"),
+            (Shortcut::Stretch(Side::Right), "⌃⌘\u{f703}"),
+            (Shortcut::Even, "⌃⌘="),
             (Shortcut::NextTab, "⇧⌘]"),
             (Shortcut::Walk(Way::Down), "⇧⌘j"),
             (Shortcut::Bigger, "⌘+"),

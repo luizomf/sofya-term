@@ -433,6 +433,14 @@ impl View {
         (self.grid, self.taken, self.owed, self.awaited) = (None, true, None, None);
     }
 
+    /// The same, as its server says. What that said before may be older.
+    pub const fn be_taken(&mut self) {
+        self.lose();
+        if let Some(status) = &mut self.status {
+            status.shown = true;
+        }
+    }
+
     /// Its server left, and nobody here asked for that. Another may start in a moment, as after `sofya respawn-window`.
     pub fn end_for_now(&mut self, trouble: Option<String>) {
         let shell = self.status.as_ref().and_then(|status| status.shell);
@@ -470,8 +478,17 @@ impl View {
         status.and_then(|status| status.shell).zip(before).is_some_and(|(shell, before)| shell != before)
     }
 
-    /// What to say over it when there's no shell to type in.
+    /// What to say over it when there's no shell to type in, and what Enter does then.
     pub fn notice(&self) -> Option<String> {
+        self.trouble_here(true)
+    }
+
+    /// The same beside the pane that has the keyboard. If another window took them, it's said only there.
+    pub fn notice_beside(&self) -> Option<String> {
+        self.trouble_here(false)
+    }
+
+    fn trouble_here(&self, in_front: bool) -> Option<String> {
         if let Some(said) = &self.cut {
             let why = if said.is_empty() { "" } else { " · " };
             return Some(format!("reconnecting to {}{why}{}", self.host().unwrap_or("its machine"), one_line(said)));
@@ -485,10 +502,15 @@ impl View {
         if self.is_owed() {
             return Some("not answering, and shows here as soon as it does".into());
         }
-        let unreached = || self.is_unreached.then(|| "it runs, and can't be shown: Enter tries again".into());
-        let asleep = || (self.link.is_none() && !self.may_be_back()).then(|| "asleep, Enter wakes it".into());
+        let hint = |what: &str, enter: &str| if in_front { format!("{what}{enter}") } else { what.into() };
+        let unreached = || self.is_unreached.then(|| hint("it runs, and can't be shown", ": Enter tries again"));
+        let is_asleep = self.link.is_none() && !self.may_be_back();
+        let asleep = || is_asleep.then(|| hint("asleep", ", Enter wakes it"));
         // It may have another shell since it was taken, as after a respawn.
         let is_elsewhere = self.taken || self.link.is_some();
+        if self.trouble.is_none() && is_elsewhere && !in_front {
+            return None;
+        }
         let taken = || is_elsewhere.then(|| "open in another window, Enter brings it back".into());
         self.trouble.clone().or_else(taken).or_else(unreached).or_else(asleep)
     }
@@ -510,6 +532,18 @@ impl View {
     /// Another window has it, such as `sofya attach` in some terminal, so what is typed in its shell isn't typed here.
     pub fn is_elsewhere(&self) -> bool {
         self.taken || self.grid.is_none() && self.status.as_ref().is_some_and(|status| status.shown)
+    }
+
+    /// Whether another window had it and no window shows it now.
+    pub fn is_given_back(&self) -> bool {
+        self.taken && self.status.as_ref().is_some_and(|status| !status.shown)
+    }
+
+    /// Whether it runs and shows nowhere, though it has a place here: somebody else woke it after this asked to show it,
+    /// or the other window that had it left.
+    pub fn is_left_out(&self) -> bool {
+        let is_troubled = self.cut.is_some() || self.trouble.is_some() || self.is_unreached || self.is_owed();
+        self.grid.is_none() && self.is_awake() && (!self.is_elsewhere() || self.is_given_back()) && !is_troubled
     }
 
     pub fn note(&mut self, status: Status) {
@@ -666,6 +700,7 @@ impl View {
             known: String::new(),
             state: self.state(),
             asleep: !self.is_awake() && !self.is_owed(),
+            inside: vec![],
         }
     }
 

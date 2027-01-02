@@ -10,25 +10,30 @@ use sofya_cli::{Answer, News, hear};
 
 use super::*;
 
-struct Relay {
+pub struct Relay {
     process: Child,
     to: ChildStdin,
     from: BufReader<ChildStdout>,
 }
 
 impl Relay {
-    fn new(home: &Home) -> Self {
+    pub fn new(home: &Home) -> Self {
         let relay = &mut home.command(None, &["relay", "--orders"]);
         let mut process = sofya_kernel::start(relay.stdin(Stdio::piped()).stdout(Stdio::piped())).unwrap();
         let (to, from) = (process.stdin.take().unwrap(), BufReader::new(process.stdout.take().unwrap()));
         Self { process, to, from }
     }
 
-    fn order(&mut self, order: &str) -> Answer {
+    /// Says this, and doesn't wait for the answer.
+    pub fn send(&mut self, order: &str) {
+        writeln!(self.to, r#"{{"id":2,"order":{order}}}"#).unwrap();
+    }
+
+    pub fn order(&mut self, order: &str) -> Answer {
         writeln!(self.to, r#"{{"id":1,"order":{order}}}"#).unwrap();
         let mut answers =
             std::iter::repeat_with(|| hear::<News>(&mut self.from).unwrap()).flat_map(|news| news.answers);
-        let answer = answers.next().unwrap();
+        let answer = answers.find(|answer| answer.id == 1).unwrap();
         assert_eq!(answer.wrong, None, "{order}");
         answer
     }

@@ -16,6 +16,7 @@ use super::{
 use crate::{
     block::{self, GAP, RADIUS, border},
     far,
+    figures::Pictures,
     font::Image,
     keys::{ENDS, HINTS, UNDOES},
     label::{Cut, Labels},
@@ -136,7 +137,7 @@ pub struct Look {
     medium_small: Labels,
     /// For the second line of a pane, and for text outside of the rows.
     words: Labels,
-    pictures: card::Pictures,
+    pictures: Pictures,
     pub signs: Signs,
     /// For the corners of the panel, and of a row.
     discs: [Arc<Image>; 2],
@@ -157,7 +158,7 @@ impl Look {
             small: labels(SMALL_SIZE, Cut::Regular),
             medium_small: labels(SMALL_SIZE, Cut::Medium),
             words: labels(WORDS_SIZE, Cut::Regular),
-            pictures: card::Pictures::new(scale),
+            pictures: Pictures::new(scale),
             signs: Signs::new(whole(SIGN * scale).unsigned_abs()),
             discs: [disc(RADIUS), disc(RADIUS_OF_ROW)],
             block: block::Look::new(scale),
@@ -381,10 +382,13 @@ impl Plan {
                 y += height;
             }
             if !one.is_line {
-                let what = What::Window { group, row: 0, starts: true };
-                let height = if one.is_card { look.px(card::HEIGHT) } else { row_height };
-                plan.spots.push(Spot { what, area: [side, y, right - side, height] });
-                y += height + if one.is_card { look.px(card::APART) } else { 0 };
+                for row in 0..one.rows.len() {
+                    let height = if one.is_card { card::height(one, row, look) } else { row_height };
+                    let what = What::Window { group, row, starts: true };
+                    plan.spots.push(Spot { what, area: [side, y, right - side, height] });
+                    y += height;
+                }
+                y += if one.is_card { look.px(card::APART) } else { 0 };
                 continue;
             }
             let height = line_height;
@@ -549,6 +553,25 @@ fn lead(entry: &Entry, look: &Look) -> i32 {
     before
 }
 
+/// What runs in the shells of a window, where two that run the same say it once.
+pub fn each_once<T: AsRef<str>>(names: impl Iterator<Item = T>) -> String {
+    let mut all: Vec<T> = vec![];
+    for name in names {
+        if all.iter().all(|one| one.as_ref() != name.as_ref()) {
+            all.push(name);
+        }
+    }
+    all.iter().map(AsRef::as_ref).collect::<Vec<_>>().join(", ")
+}
+
+/// The name of a window in a line, where nothing else tells what it is.
+fn name_in_line(entry: &Entry) -> String {
+    if !entry.name.is_empty() || !entry.is_split() {
+        return entry.name.clone();
+    }
+    each_once(entry.splits.iter().map(|split| split.name.as_str()))
+}
+
 fn length_in_line(entry: &Entry, starts: bool, look: &Look) -> i32 {
     let before = if starts {
         f64::from(lead(entry, look)) + look.far(AFTER_NUMBER)
@@ -557,7 +580,7 @@ fn length_in_line(entry: &Entry, starts: bool, look: &Look) -> i32 {
         look.far(APART) + column + look.digits.width(&entry.digits()) + look.far(CLOSE)
     };
     #[expect(clippy::cast_possible_truncation, reason = "a name has a few hundred letters")]
-    let length = (before + look.text.width(&entry.name) + look.far(APART)).ceil() as i32;
+    let length = (before + look.text.width(&name_in_line(entry)) + look.far(APART)).ceil() as i32;
     length
 }
 
@@ -723,6 +746,7 @@ fn list_marks(shown: &Shown<'_>, plan: &Plan, frame: &Frame, look: &mut Look, ma
                 marks.extend(name);
             }
             What::Window { group, row, starts } => {
+                let end = plan.end_of(group);
                 let group = &shown.rows.groups()[group];
                 let row = &group.rows[row];
                 let is_chosen = is_chosen(&row.item);
@@ -733,11 +757,14 @@ fn list_marks(shown: &Shown<'_>, plan: &Plan, frame: &Frame, look: &mut Look, ma
                 } else {
                     shown.hover.filter(|hover| **hover == row.item).map(|_| shown.lines())
                 };
+                // A window goes with all its shells, so they light up too.
+                let end = end.filter(|_| is_chosen && row.entry.is_split() && !group.is_line);
+                let high = end.map_or(*high, |end| end - (y - top + part.up));
                 if let Some(under) = under {
-                    marks.extend(rounded([x, y], [*wide, *high], &look.discs[1], under));
+                    marks.extend(rounded([x, y], [*wide, high], &look.discs[1], under));
                 }
                 if group.is_card {
-                    marks.extend(card::card(group, row, area, is_chosen, shown.now, look));
+                    marks.extend(card::row(group, row, area, is_chosen, shown.now, look));
                 } else if !group.is_line && shown.rows.is_beside() {
                     marks.extend(card::line(group, row, area, is_chosen, look));
                 } else if group.is_line {
@@ -750,16 +777,21 @@ fn list_marks(shown: &Shown<'_>, plan: &Plan, frame: &Frame, look: &mut Look, ma
         let drawn = marks.split_off(from);
         marks.extend(drawn.into_iter().filter_map(|mark| clip(mark, top + room.start..top + room.end)));
     }
-    // The bar is only beside the part that scrolls.
+    marks.extend(bar(shown, plan, frame, look));
+}
+
+/// It's only beside the part that scrolls, and only when there is more than fits.
+fn bar(shown: &Shown<'_>, plan: &Plan, frame: &Frame, look: &Look) -> Option<Mark> {
+    let ([left, _, width, _], view) = (frame.area, frame.view());
     let top = if plan.over(view, look) > 0 { 0 } else { plan.fixed };
     let (whole, view) = (plan.whole(look) - top, view - top);
-    if whole > view && view > 0 {
+    (whole > view && view > 0).then(|| {
         let (edge, thick) = (look.px(BAR_EDGE), look.px(BAR));
         let room = view - 2 * edge;
         let long = (room * view / whole).max(SHORTEST).min(room);
         let down = (room - long) * shown.scroll / (whole - view);
-        marks.push(solid([left + width - edge - thick, frame.list[0] + top + edge + down], [thick, long], chosen()));
-    }
+        solid([left + width - edge - thick, frame.list[0] + top + edge + down], [thick, long], chosen())
+    })
 }
 
 fn capitalized(text: &str) -> String {
@@ -783,10 +815,13 @@ fn window_row(group: &Group, row: &Row, [x, y, wide, high]: [i32; 4], is_chosen:
     let [place, named, rest] = columns(wide, look).map(|column| column.map(|from_left| left + from_left));
     let baseline = look.text.baseline(y, high);
     let mut marks = vec![];
-    if let Some(mark) = mark_of(&row.entry, group.is_below).filter(|_| !is_folder && !row.entry.ended) {
+    // The shells of a window have marks of their own.
+    let has_mark = !is_folder && !row.entry.ended && !row.entry.is_split();
+    if let Some(mark) = mark_of(&row.entry, group.is_below).filter(|_| has_mark) {
         marks.extend(write_mark(mark, left, [y, high], look));
     }
-    let address = write_address(group, row, place, baseline, [color, dim], look).0;
+    let is_part = matches!(row.item, Item::Split(_));
+    let address = if is_part { vec![] } else { write_address(group, row, place, baseline, [color, dim], look).0 };
     let name = write_text(name, &row.lit.name, named, baseline, color, &mut look.text);
     for part in [address, name] {
         marks.extend(strike(&part, [y, high], look).filter(|_| row.entry.ended));
@@ -904,7 +939,7 @@ fn window_in_line(
     is_chosen: bool,
     look: &mut Look,
 ) -> Vec<Mark> {
-    let Entry { name, here, .. } = &row.entry;
+    let Entry { here, .. } = &row.entry;
     let number = row.entry.digits();
     // A pane may wake while the panel is open, and it stays in its place.
     let [of_number, of_name] = match (is_chosen, here, row.entry.awake && !row.entry.away) {
@@ -931,7 +966,7 @@ fn window_in_line(
     let right = f64::from(x + wide) - look.far(APART);
     // A pixel more, since each part was rounded.
     let room = [numbers + look.far(gap), right + 1.0];
-    let name = write_text(name, &[], room, baseline, of_name, &mut look.text);
+    let name = write_text(&name_in_line(&row.entry), &[], room, baseline, of_name, &mut look.text);
     for part in [number, name] {
         marks.extend(strike(&part, [y, high], look).filter(|_| row.entry.ended));
         marks.extend(part);
@@ -941,10 +976,13 @@ fn window_in_line(
 
 /// The chosen pane in one line.
 pub fn called(group: &Group, row: &Row) -> String {
-    let Entry { number, name, .. } = &row.entry;
+    let Entry { number, name, folder, address, .. } = &row.entry;
     // `zsh:1` would tell nobody which one it is.
-    let address = || far::address(group.parts().0, *number, group.host.as_deref());
-    if *number == 0 { format!("{} · {name}", group.name) } else { address() }
+    match (*number, &row.item) {
+        (0, Item::Split(_)) => format!("{name} · {folder}"),
+        (0, _) => format!("{} · {name}", group.name),
+        _ => far::at(address, group.host.as_deref()),
+    }
 }
 
 fn foot_marks(shown: &Shown<'_>, frame: &Frame, look: &mut Look, marks: &mut Vec<Mark>) {
@@ -1538,7 +1576,16 @@ mod tests {
         let signs = [None, None, Some(Sign::Needs), Some(Sign::Ended), Some(Sign::Works)];
         for (pane, sign) in (1..).zip(signs) {
             let (rang, printed) = (pane == 1, pane == 2);
-            let entry = Entry { pane, number: pane as usize, awake: true, rang, printed, sign, ..Entry::default() };
+            let entry = Entry {
+                pane,
+                number: pane as usize,
+                address: format!("a:{pane}"),
+                awake: true,
+                rang,
+                printed,
+                sign,
+                ..Entry::default()
+            };
             all.push(entry);
         }
         all.push(Entry { pane: 6, number: 6, ..Entry::default() });
@@ -1717,7 +1764,7 @@ mod tests {
     fn a_window_of_another_machine_has_one_address() {
         let mut look = Look::new(1.0);
         let (name, host) = ("notes · attic".to_owned(), Some("attic".to_owned()));
-        let entries = vec![Entry { pane: 1, number: 1, ..Entry::default() }];
+        let entries = vec![Entry { pane: 1, number: 1, address: "notes:1".into(), ..Entry::default() }];
         for beside in [false, true] {
             let mut rows = Rows::default();
             rows.set_beside(beside);
@@ -1781,6 +1828,39 @@ mod tests {
         }
     }
 
+    /// What goes with a window lights up with it, and a line alone.
+    #[test]
+    fn a_window_has_a_line_for_each_of_its_shells_and_lights_up_with_them() {
+        let mut look = Look::new(1.0);
+        for (beside, heights) in [(true, [26, 23, 26]), (false, [26, 26, 26])] {
+            let mut rows = cards();
+            rows.set_beside(beside);
+            let mut sessions = rows.sessions().to_vec();
+            let shells =
+                [7, 8].map(|pane| Entry { pane, title: "what it says".into(), ..sessions[0].entries[0].clone() });
+            sessions[0].entries[0] = Entry { pane: 7, ..sessions[0].entries[0].clone() }.with(shells.to_vec());
+            rows.follow(sessions);
+            rows.sort();
+            let plan = Plan::new(&rows, 360, &look);
+            let frame = Frame::new([1200, 800], 0, plan.height, None, false, &look);
+            let areas = windows(&plan);
+            assert_eq!([areas[0][3], areas[1][3], areas[2][3]], heights, "{beside}");
+            assert!(areas.windows(2).take(2).all(|two| two[0][1] + two[0][3] == two[1][1]), "all together");
+            let field = Field { typing: true, ..Field::default() };
+            let is_lit = |mark: &&Mark| mark.color == chosen() && i32::from(mark.at[0]) < frame.area[0] + 300; // and no bar
+            let mut lit = |item| {
+                rows.point_to(item);
+                let painted = marks(&at_rest(&rows, &field), &plan, &frame, &mut look);
+                let tops: Vec<_> = painted.iter().filter(|mark| is_lit(mark)).collect();
+                let top = tops.iter().map(|mark| i32::from(mark.at[1])).min().unwrap();
+                let end = tops.iter().map(|mark| i32::from(mark.at[1]) + i32::from(mark.size[1])).max().unwrap();
+                [top - frame.list[0], end - top]
+            };
+            assert_eq!(lit(Item::Window(7)), [areas[0][1], heights.iter().sum()], "{beside}");
+            assert_eq!(lit(Item::Split(8)), [areas[2][1], heights[2]], "{beside}");
+        }
+    }
+
     #[test]
     fn the_time_comes_after_a_minute_and_the_name_beside_it_stays_as_it_was() {
         let mut look = Look::new(2.0);
@@ -1793,7 +1873,7 @@ mod tests {
             for (group, color) in rows.groups()[..3].iter().zip([yellow, tint(DIM), tint(DIM)]) {
                 let mut at = |minutes: u64| {
                     let (area, now) = ([0, 0, 688, 108], minutes * 60_000);
-                    card::card(group, &group.rows[0], area, false, now, &mut look)
+                    card::row(group, &group.rows[0], area, false, now, &mut look)
                 };
                 let begun = at(0);
                 for minutes in [1, 12, 59] {

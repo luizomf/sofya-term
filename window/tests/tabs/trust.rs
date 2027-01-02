@@ -18,7 +18,7 @@ impl Machine {
 
     /// Does what `sofya` does there when it waits for the window, with this word. Whoever controls the machine can do
     /// that.
-    fn ask(&self, word: &str) -> PathBuf {
+    pub(super) fn ask(&self, word: &str) -> PathBuf {
         let asked = self.state().join("asked");
         let _ = DirBuilder::new().mode(0o700).create(&asked); // it may be there
         fs::write(asked.join(word), r#"{"pane":null,"folder":null}"#).unwrap();
@@ -65,8 +65,14 @@ impl Machine {
 
 impl App {
     /// Has the program in front print what `sofya` prints when it asks for the window. Nobody types that name.
-    fn print(&mut self, word: &str) {
-        self.say(&format!("text printf '\\033]7501;state=clear:id=%s/come/{word}\\007' sofya"));
+    pub(super) fn print(&mut self, word: &str) {
+        self.print_after(word, 0);
+    }
+
+    /// The same, some seconds later.
+    pub(super) fn print_after(&mut self, word: &str, seconds: u32) {
+        let prints = format!("printf '\\033]7501;state=clear:id=%s/come/{word}\\007' sofya");
+        self.say(&format!("text sleep {seconds}; {prints}"));
     }
 
     fn machines(&self) -> serde_json::Value {
@@ -128,6 +134,44 @@ fn a_machine_that_kept_its_answer_to_a_copy_puts_nothing_in_the_clipboard_of_a_t
     until("it sent its copy", || state.join("sent").exists(), String::new);
     thread::sleep(Duration::from_secs(2));
     assert_eq!(app.copied(), "mine", "its user is in a tab of this machine");
+}
+
+/// A shell of that machine that shows beside the one with the keyboard is no more where its user copies than a tab
+/// behind. What a program copies there comes once they're in it.
+#[test]
+fn nor_in_the_clipboard_from_a_shell_that_shows_beside_the_one_with_the_keyboard() {
+    let (mut app, machines, ..) = begin("copy-beside", &["cave"]);
+    let there = &machines[0];
+    there.say_only(&[], &[]);
+    let state = there.state();
+    // Its window has a second shell, at the right of the one where its user is.
+    let one = fs::read_to_string(state.join("list")).unwrap();
+    let two = one.replace(r#""number":1"#, r#""number":2"#).replace(&u64::MAX.to_string(), "1");
+    let shapes = r#","splits":{"windows":[{"shape":{"across":0.5,"first":1,"second":2}}]}}"#;
+    fs::write(state.join("list"), format!("{one}{}{shapes}\n", two.trim_end().strip_suffix('}').unwrap())).unwrap();
+    let mut copy = vec![];
+    pack(&Reply::Clipboard("theirs".into()), &mut copy).unwrap();
+    fs::write(state.join("copy"), copy).unwrap();
+    // The shell beside copies when the file `go` is there, and once more with `again`.
+    there.take_over(&format!(
+        "case \"$*\" in 'relay --orders') cat {0}/list; exec cat > /dev/null;; esac\ncat {0}/window\n\
+         case \"$*\" in 'relay %2') for when in go again; do\n\
+         until [ -e {0}/$when ]; do sleep 0.1; done; cat {0}/copy; : > {0}/sent-$when; done;; esac\n\
+         exec cat > /dev/null",
+        state.display()
+    ));
+    app.say("copy mine");
+    app.type_in("--host cave");
+    until("a tab there", || app.tabs().len() == 2, || format!("{:?}", app.tabs()));
+    until("which shows it", || app.shown() == Some(far(1, 1)), || format!("{:?}", app.shown()));
+    fs::write(state.join("go"), "").unwrap();
+    until("the shell beside copied", || state.join("sent-go").exists(), String::new);
+    thread::sleep(Duration::from_secs(2));
+    assert_eq!(app.copied(), "mine", "its user is in the shell at the left");
+    app.say(&format!("prefix {}", split::RIGHT));
+    until("they go to the one beside", || app.shown() == Some(far(1, 2)), || format!("{:?}", app.shown()));
+    fs::write(state.join("again"), "").unwrap();
+    app.until_clipboard_has("theirs");
 }
 
 /// An ssh that was only used to log in is a program like any other, and the machine at its end has no say over the tab.

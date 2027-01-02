@@ -47,7 +47,7 @@ use wayland_protocols_plasma::server_decoration_palette::client::{
 
 use super::{ADDRESSES, Dropped, MOST, PATIENCE, TEXT, look, pipe, pipe_for, read};
 
-type Taker = Arc<Mutex<dyn Fn(Dropped) + Send>>;
+type Taker = Arc<Mutex<dyn Fn(Dropped, [f64; 2]) + Send>>;
 
 #[derive(Default)]
 pub struct Known {
@@ -63,6 +63,8 @@ pub struct Known {
     pub takers: Vec<(WlSurface, Taker)>,
     /// What is being dragged over one of our windows, and the type in which it's taken.
     drag: Option<(WlDataOffer, &'static str, Taker)>,
+    /// Where that was last.
+    at: [f64; 2],
 }
 
 #[derive(Default)]
@@ -185,7 +187,8 @@ impl Dispatch<WlDataDevice, ()> for Events {
                     before.destroy();
                 }
             }
-            wl_data_device::Event::Enter { serial, surface, id: Some(offer), .. } => {
+            wl_data_device::Event::Enter { serial, surface, x, y, id: Some(offer) } => {
+                known.at = [x, y];
                 let taker =
                     known.takers.iter().find(|(window, _)| *window == surface).map(|(_, taker)| Arc::clone(taker));
                 let kinds = [ADDRESSES, TEXT[0], TEXT[1], TEXT[2]];
@@ -202,6 +205,7 @@ impl Dispatch<WlDataDevice, ()> for Events {
                     None => offer.destroy(),
                 }
             }
+            wl_data_device::Event::Motion { x, y, .. } => known.at = [x, y],
             wl_data_device::Event::Leave => {
                 if let Some((offer, ..)) = known.drag.take() {
                     offer.destroy();
@@ -209,7 +213,7 @@ impl Dispatch<WlDataDevice, ()> for Events {
             }
             wl_data_device::Event::Drop => {
                 if let Some((offer, kind, taker)) = known.drag.take() {
-                    this.take_drop(offer, kind, taker);
+                    this.take_drop(offer, kind, taker, known.at);
                 }
             }
             _ => {}
@@ -225,7 +229,7 @@ impl Dispatch<WlDataDevice, ()> for Events {
 
 impl Events {
     /// On a thread of its own, since the other program may take its time.
-    fn take_drop(&self, offer: WlDataOffer, kind: &'static str, taker: Taker) {
+    fn take_drop(&self, offer: WlDataOffer, kind: &'static str, taker: Taker, at: [f64; 2]) {
         let connection = self.connection.clone();
         let take = move || {
             let from = pipe_for(&connection, |to| offer.receive(kind.into(), to));
@@ -243,7 +247,7 @@ impl Events {
                 ADDRESSES => Dropped::Addresses(text),
                 _ => Dropped::Text(text),
             };
-            taker.lock().unwrap_or_else(PoisonError::into_inner)(dropped);
+            taker.lock().unwrap_or_else(PoisonError::into_inner)(dropped, at);
         };
         if let Err(error) = thread::Builder::new().name("drop".into()).spawn(take) {
             eprintln!("what was dragged here is lost: {error}");

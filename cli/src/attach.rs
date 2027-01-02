@@ -29,17 +29,17 @@ use rustix::{
     io::Errno,
 };
 use sofya_kernel::{Signal, Signals};
-use sofya_panes::{List, Pane, address, back, readable, session, sessions};
+use sofya_panes::{List, Pane, Shape, Side, Spot, Window, Windows, back, readable, without_damaged};
 use sofya_wire::{
     Act, Activity, Button, Frame, Inbox, Key, Pointer, Reply, Request, SCROLLED, Scroll, Scrolled, Size, Stop, pack,
 };
 
 use crate::{
-    Failure, check_read,
+    Failure, NAMING, check_read,
     come::receive,
     drive::start,
     in_sight, is_inside,
-    orders::{Beginning, begin},
+    orders::{Beginning, begin, split},
 };
 pub use candle::light;
 use draw::Painter;
@@ -67,8 +67,6 @@ const LINES: i32 = 3;
 /// How long a window whose shell ended may take to have another, as after `sofya respawn-window`.
 const BACK: Duration = Duration::from_secs(1);
 const MOMENT: Duration = Duration::from_millis(20);
-/// How long the list of windows waits for the server of each one.
-const NAMING: Duration = Duration::from_millis(200);
 
 const KEYS: &str = "\
 c a new window
@@ -77,13 +75,18 @@ n p l next, before, last
 w s windows, sessions
 L the session before
 < > move the window
+% \" a shell beside, below
+o arrows to those
+! take it out of there
 x & sleep, end
 PageUp look back
-d leave";
+d X leave, and close it too";
 
 enum End {
     /// The user left, and the window goes on.
     Left,
+    /// The same, and the window ends if nobody can miss it, as when its tab is closed in the app.
+    Closed,
     /// The shell ended, and there's no other window to go to.
     Over,
     Asleep,
@@ -96,11 +99,32 @@ fn how_it_is(list: &List, pane: u32) -> &'static str {
     // An answer that somebody has read is no news.
     let is_unseen = || list.status_within(pane, NAMING).is_ok_and(|status| status.is_some_and(|it| it.printed));
     match list.told_within(pane, NAMING) {
-        Ok(Some(Activity::Working)) => " works",
-        Ok(Some(Activity::Stopped(Stop::Blocked { .. }))) => " needs you",
-        Ok(Some(Activity::Stopped(Stop::Done(_) | Stop::Error(_)))) if is_unseen() => " answered",
+        Ok(Some(Activity::Working)) => WORKS,
+        Ok(Some(Activity::Stopped(Stop::Blocked { .. }))) => NEEDS_YOU,
+        Ok(Some(Activity::Stopped(Stop::Done(_) | Stop::Error(_)))) if is_unseen() => ANSWERED,
         _ => "",
     }
+}
+
+/// How long a server may take to notice that this has left.
+const TO_LEAVE: Duration = Duration::from_secs(1);
+const WORKS: &str = " works";
+const ANSWERED: &str = " answered";
+const NEEDS_YOU: &str = " needs you";
+
+/// For a key that does something in tmux or in the app, and not here.
+fn hint(letter: &str) -> Option<&'static str> {
+    Some(match letter {
+        "," => "sofya rename-window NAME",
+        "$" => "sofya rename-session NAME",
+        "[" => "Control B PageUp looks back, and so does the wheel",
+        _ => return None,
+    })
+}
+
+/// Which of these a window with several says.
+fn weight(how: &str) -> Option<usize> {
+    [WORKS, ANSWERED, NEEDS_YOU].iter().position(|one| *one == how)
 }
 
 /// Shows this window until its user leaves it, and says how that ended.
@@ -141,12 +165,15 @@ pub fn show(list: &List, pane: u32, said: &[u8]) -> Result<(), Failure> {
         pasted: false,
         said: None,
         copied: None,
+        arrived: None,
         scrolled: Scrolled::default(),
         looks_back: false,
         pointer: None,
         pressed: None,
         rang: None,
+        kept: vec![],
     };
+    client.note_kept();
     client.attach();
     let end = {
         // A panic would print on the other screen, which goes away. So it's kept, and printed at the end.
@@ -157,16 +184,36 @@ pub fn show(list: &List, pane: u32, said: &[u8]) -> Result<(), Failure> {
         panic::set_hook(hook);
         end.unwrap_or_else(|_| Err(format!("it broke: {}", told.try_recv().unwrap_or_default()).into()))
     };
-    let (number, name) = (client.link.pane.number, client.name());
+    let (number, name, kept) = (client.link.pane.number, client.name(), mem::take(&mut client.kept));
     drop(client); // the terminal is as it was
     let said = match end? {
-        End::Left => format!("{name} goes on. sofya attach -t %{number} brings it back"),
+        End::Closed if close(list, number, &kept)? => format!("{name} ended"),
+        End::Left | End::Closed => format!("{name} goes on. sofya attach -t %{number} brings it back"),
         End::Over => format!("{name} ended"),
         End::Asleep => format!("{name} sleeps. sofya attach -t %{number} wakes it"),
         End::Killed => return Err(Failure::Unheard),
     };
     println!("[{said}]");
     Ok(())
+}
+
+/// Closes a window that this showed, as the app does with one whose tab is closed. Nobody else wants it if it's `kept`
+/// only because this was there. True if it ended.
+fn close(list: &List, pane: u32, kept: &[u32]) -> io::Result<bool> {
+    let beside = list.shells_beside(pane)?;
+    let own = || kept.iter().filter(|pane| beside.contains(pane));
+    own().try_for_each(|pane| list.stop_keeping(*pane).map(drop))?;
+    let began = Instant::now();
+    // This one has left by now, so whoever shows them after that is somebody else, who may stay for hours.
+    let is_elsewhere = || began.elapsed() > TO_LEAVE && beside.iter().any(|pane| list.may_be_shown(*pane));
+    let has_ended = list.close_window(pane, true, is_elsewhere);
+    if !matches!(has_ended, Ok(true)) {
+        // Its user may come back to what goes on.
+        for pane in list.read()?.iter().filter(|pane| own().any(|own| *own == pane.number)) {
+            list.keep(pane)?;
+        }
+    }
+    has_ended
 }
 
 /// Whether this terminal is a tmux inside that same window: each frame would change the window, which would bring
@@ -193,9 +240,9 @@ impl Link {
     /// `wakes` is for a window that somebody asked for: any other that sleeps goes on sleeping.
     fn to(list: &List, number: u32, wakes: bool) -> Result<Self, Failure> {
         let gone = || Failure::Other(format!("%{number} has just ended"));
-        let panes = list.read_all()?;
+        let (panes, splits) = list.read_windows()?;
         let pane = panes.iter().find(|pane| pane.number == number).ok_or_else(gone)?.clone();
-        let name = readable(&address(&panes, &pane));
+        let name = readable(&Windows::of(&panes, &splits).address_of(&pane).unwrap_or_default());
         check_read(&pane)?;
         let stream = match list.knock(number)? {
             Some(stream) => stream,
@@ -306,12 +353,16 @@ struct Client<'a> {
     /// Text for the clipboard, once the terminal has taken what went before. Only the last one is kept: a program may
     /// copy all the time.
     copied: Option<String>,
+    /// Which pane of its window this is, in the corner until the next key, after one that went to it.
+    arrived: Option<String>,
     scrolled: Scrolled,
     /// The user began to look back with a key, for a server that doesn't say how far.
     looks_back: bool,
     pointer: Option<[u16; 2]>,
     pressed: Option<Press>,
     rang: Option<Instant>,
+    /// The panes that nobody had asked to keep before this went to them.
+    kept: Vec<u32>,
 }
 
 /// What waits over the window for a key. A `y` does it, and any other key drops it.
@@ -321,7 +372,8 @@ enum Question {
     /// Text that would run as it's pasted.
     Paste(String),
     Sleep(u32),
-    End(u32),
+    /// All of a window.
+    End(Vec<u32>),
 }
 
 #[derive(Clone, Copy)]
@@ -452,7 +504,7 @@ impl Client<'_> {
     fn hear_from_terminal(&mut self) {
         self.heard = Instant::now();
         if self.place == Place::Away {
-            // Another window took it while nobody answered here.
+            // Another window took it while nobody answered here. The app does so by itself for one of several shells.
             if self.link.is_shown {
                 self.place = Place::Taken;
                 self.stale = true;
@@ -471,9 +523,9 @@ impl Client<'_> {
     }
 
     fn name(&self) -> String {
-        let panes = self.list.read().unwrap_or_default();
-        let pane = panes.iter().find(|pane| pane.number == self.link.pane.number);
-        pane.map_or_else(|| self.link.name.clone(), |pane| readable(&address(&panes, pane)))
+        let (panes, splits) = self.list.read_windows().unwrap_or_default();
+        let name = Windows::of(&panes, &splits).address_of(&self.link.pane);
+        name.map_or_else(|| self.link.name.clone(), |name| readable(&name))
     }
 
     fn notice(&self) -> Option<String> {
@@ -485,12 +537,26 @@ impl Client<'_> {
             }
             Some(Question::List(list)) => return Some(list.clone()),
             Some(Question::Sleep(_)) => return Some("its shell ends, and the window stays\ny puts it to sleep".into()),
+            Some(Question::End(panes)) if panes.len() > 1 => {
+                let runs = |pane: &u32| format!("%{pane} {}", self.program(*pane).unwrap_or_else(|| "asleep".into()));
+                let all: Vec<_> = panes.iter().map(runs).collect();
+                return Some(format!(
+                    "all {} shells end, and the window goes for good\n{}\ny ends them",
+                    panes.len(),
+                    readable(&all.join(", "))
+                ));
+            }
             Some(Question::End(_)) => return Some("its shell ends, and the window goes for good\ny ends it".into()),
             None => {}
         }
         let taken = || (self.place == Place::Taken).then(|| "open in another window, Enter brings it back".into());
         let late = || self.is_late().then(|| "not answering, Control B d leaves".into());
         self.said.clone().or_else(taken).or_else(late)
+    }
+
+    /// What runs in a pane, if its server says so in time.
+    fn program(&self, pane: u32) -> Option<String> {
+        self.list.status_within(pane, NAMING).ok().flatten()?.programs.first().cloned()
     }
 
     /// Paints the last frame once the terminal has taken what went before. Until then `poll` wakes this when there's
@@ -517,6 +583,7 @@ impl Client<'_> {
             [self.frame.cols, u16::try_from(self.frame.rows().len()).unwrap_or(0)] == [self.size.cols, self.size.rows];
         let Scrolled { above, below } = self.scrolled;
         let mark = (below > 0).then(|| format!("[{below}/{}]", above.saturating_add(below)));
+        let mark = mark.or_else(|| self.arrived.clone());
         let mut bytes = if fits {
             self.painter.paint(&self.frame, notice.as_deref(), mark.as_deref())
         } else if notice.is_some() {
@@ -614,9 +681,17 @@ impl Client<'_> {
             }
             thread::sleep(MOMENT);
         }
-        let mut panes = if place == Place::Shown { in_sight(self.list.read()?) } else { vec![] };
+        let (panes, splits) = if place == Place::Shown { self.list.read_windows()? } else { Default::default() };
+        let mut panes = in_sight(without_damaged(panes));
         let is_free = |pane| self.list.status_within(pane, BACK).is_ok_and(|status| status.is_some_and(|it| !it.shown));
-        while let Some(next) = back::after(&panes, &own, |_| true, is_free) {
+        // First the others of its window, which is still there.
+        let beside = splits.shapes().find(|shape| shape.has(own.number)).map_or_default(Shape::panes);
+        let next = |panes: &[Pane]| {
+            let is_beside = |pane: &Pane| beside.contains(&pane.number) && pane.number != own.number;
+            let beside = back::last_awake(panes, is_beside, is_free).map(|pane| pane.number);
+            beside.or_else(|| back::after(panes, &own, |_| true, is_free))
+        };
+        while let Some(next) = next(&panes) {
             if self.follow(next, false).is_ok() {
                 self.attach();
                 self.drop_typed()?;
@@ -637,9 +712,17 @@ impl Client<'_> {
         Ok(())
     }
 
+    fn note_kept(&mut self) {
+        let pane = &self.link.pane; // as it was before this came
+        if !pane.kept && !self.kept.contains(&pane.number) {
+            self.kept.push(pane.number);
+        }
+    }
+
     /// Connects to another window, without showing it yet.
     fn follow(&mut self, pane: u32, wakes: bool) -> Result<(), Failure> {
         self.link = Link::to(self.list, pane, wakes)?;
+        self.note_kept();
         (self.frame, self.unseen, self.scrolled) = (Frame::default(), 0, Scrolled::default());
         (self.question, self.said, self.sends_to_sleep, self.stale) = (None, None, false, true);
         self.looks_back = false;
@@ -733,7 +816,13 @@ impl Client<'_> {
         match question {
             Question::Paste(text) if letter == Some("y") => self.link.ask(&Request::PasteAnyway(text)),
             Question::Sleep(pane) if letter == Some("y") => self.sends_to_sleep = self.list.sleep(pane)?,
-            Question::End(pane) if letter == Some("y") => self.list.kill(pane)?,
+            Question::End(panes) if letter == Some("y") => {
+                // The one that this shows comes last, or it would go on to one that is about to end.
+                let own = self.link.pane.number;
+                for pane in panes.iter().filter(|pane| **pane != own).chain(panes.iter().filter(|pane| **pane == own)) {
+                    self.list.kill(*pane)?;
+                }
+            }
             _ => {}
         }
         Ok(true)
@@ -741,6 +830,7 @@ impl Client<'_> {
 
     fn press(&mut self, key: Key, command: bool) -> Result<Option<End>, Failure> {
         let is_prefix = key.ctrl && !key.alt && !key.shift && !command && key.plain == Some('b');
+        self.stale |= self.arrived.take().is_some();
         if !mem::take(&mut self.waits) {
             if is_prefix {
                 self.waits = true;
@@ -786,6 +876,17 @@ impl Client<'_> {
         Ok(None)
     }
 
+    /// Opens a shell at this side. This terminal shows one at a time, and an app shows both.
+    fn split(&self, side: Side) -> io::Result<u32> {
+        split(self.list, Spot { of: self.link.pane.number, whole: false, with: None, side, share: 0.5 }, None)
+    }
+
+    fn break_off(&mut self) -> io::Result<Option<u32>> {
+        let wrong = self.list.break_off(self.link.pane.number)?.err();
+        self.said = Some(wrong.unwrap_or_else(|| "it's a window of its own now".into()));
+        Ok(None)
+    }
+
     /// The key after Control B. These are the keys of the app, without those that need more than one screen.
     fn command(&mut self, key: &Key) -> Result<Option<End>, Failure> {
         (self.question, self.said, self.stale) = (None, None, true);
@@ -798,20 +899,47 @@ impl Client<'_> {
         if letter == "d" {
             return Ok(Some(End::Left));
         }
-        let panes = in_sight(self.list.read()?);
+        if letter == "X" {
+            return Ok(Some(End::Closed));
+        }
+        if letter == "?" {
+            self.question = Some(Question::List(KEYS.into()));
+            return Ok(None);
+        }
+        self.said = hint(letter).map(Into::into);
+        if self.said.is_some() {
+            return Ok(None);
+        }
+        let (panes, splits) = self.list.read_windows()?;
+        let panes = in_sight(without_damaged(panes));
+        let windows = Windows::of(&panes, &splits);
         let number = self.link.pane.number;
         // It may have been renamed since.
         let own = panes.iter().find(|pane| pane.number == number).unwrap_or(&self.link.pane);
-        let all: Vec<_> = session(&panes, &own.session).collect();
-        let here = all.iter().position(|pane| pane.number == number);
-        let beside = |by: usize| here.and_then(|here| all.get((here + by) % all.len()));
+        let all: Vec<_> = windows.session(&own.session).collect();
+        let here = all.iter().position(|window| window.has(number));
+        let to = |window: &&Window<'_>| window.current().number;
+        let beside = |by: usize| here.and_then(|here| all.get((here + by) % all.len())).map(to);
+        // The panes of this window, of which this shows one at a time.
+        let parts: Vec<_> = here.and_then(|here| all.get(here)).map_or_default(|window| window.panes().collect());
+        let part = |by: usize| {
+            let at = parts.iter().position(|pane| pane.number == number)?;
+            parts.get((at + by) % parts.len()).map(|pane| pane.number)
+        };
         let is_awake = |pane: u32| self.list.is_awake(pane);
         let next = match letter {
             "c" => Some(begin(self.list, &Beginning { like: Some(number), beside: true, ..Beginning::default() })?),
-            "n" => beside(1).map(|pane| pane.number),
-            "p" => beside(all.len().saturating_sub(1)).map(|pane| pane.number),
+            "%" => Some(self.split(Side::Right)?),
+            "\"" => Some(self.split(Side::Down)?),
+            "!" => self.break_off()?,
+            "n" => beside(1),
+            "p" => beside(all.len().saturating_sub(1)),
+            "o" => part(1),
+            _ if ["ArrowRight", "ArrowDown"].contains(&key.code.as_str()) => part(1),
+            _ if ["ArrowLeft", "ArrowUp"].contains(&key.code.as_str()) => part(parts.len().saturating_sub(1)),
             "l" => {
-                let is_beside = |pane: &Pane| pane.session == own.session && pane.number != number;
+                let is_beside =
+                    |pane: &Pane| pane.session == own.session && parts.iter().all(|part| part.number != pane.number);
                 let last = back::last_awake(&panes, is_beside, is_awake).map(|pane| pane.number);
                 self.said = last.is_none().then(|| back::NO_WINDOW.into());
                 last
@@ -824,64 +952,72 @@ impl Client<'_> {
             "<" | ">" => {
                 let to = here.and_then(|here| if letter == "<" { here.checked_sub(1) } else { Some(here + 1) });
                 if let Some(other) = to.and_then(|to| all.get(to)) {
-                    self.list.swap(number, other.number)?;
+                    self.list.swap(number, other.first().number)?;
                 }
                 None
             }
             "x" | "&" => {
-                self.question = Some(if letter == "x" { Question::Sleep(number) } else { Question::End(number) });
+                self.question = Some(if letter == "x" {
+                    Question::Sleep(number)
+                } else {
+                    let all: Vec<_> = parts.iter().map(|pane| pane.number).collect();
+                    Question::End(if all.is_empty() { vec![number] } else { all })
+                });
                 None
             }
             "w" => {
-                let name = |pane: &Pane| {
-                    let runs =
-                        || self.list.status_within(pane.number, NAMING).ok().flatten()?.programs.first().cloned();
-                    if pane.name.is_empty() { runs().unwrap_or_else(|| pane.wakes_with()) } else { pane.name.clone() }
-                };
-                let line = |(at, pane): (usize, &&Pane)| {
-                    let mark = if pane.number == number { "*" } else { "" };
-                    let how = if is_awake(pane.number) { how_it_is(self.list, pane.number) } else { " sleeps" };
-                    format!("{}{mark} {}{how}", at + 1, readable(&name(pane)))
-                };
+                let line = |(at, window): (usize, &&Window<'_>)| format!("{}{}", at + 1, self.line(window));
                 let lines: Vec<_> = all.iter().enumerate().map(line).collect();
                 self.question = Some(Question::List(lines.join("\n")));
                 None
             }
             "s" => {
                 let line = |name: &str| format!("{}{}", readable(name), if name == own.session { "*" } else { "" });
-                let names: Vec<_> = sessions(&panes).into_iter().map(line).collect();
+                let names: Vec<_> = windows.sessions().into_iter().map(line).collect();
                 self.question = Some(Question::List(format!("{}\nsofya attach -t NAME goes to one", names.join("\n"))));
-                None
-            }
-            "?" => {
-                self.question = Some(Question::List(KEYS.into()));
-                None
-            }
-            "," => {
-                self.said = Some("sofya rename-window NAME".into());
-                None
-            }
-            "$" => {
-                self.said = Some("sofya rename-session NAME".into());
-                None
-            }
-            "%" | "\"" => {
-                self.said = Some("there are no splits here: Control B c opens another window".into());
-                None
-            }
-            "[" => {
-                self.said = Some("Control B PageUp looks back, and so does the wheel".into());
                 None
             }
             digit => {
                 let digit = digit.parse().ok().filter(|digit| (1..=9).contains(digit));
-                digit.and_then(|digit: usize| all.get(digit - 1)).map(|pane| pane.number)
+                digit.and_then(|digit: usize| all.get(digit - 1)).map(to)
             }
         };
         if let Some(next) = next {
             self.go_to(next);
         }
+        if key.code.starts_with("Arrow") || ["%", "\"", "o"].contains(&letter) {
+            self.say_which()?;
+        }
         Ok(None)
+    }
+
+    /// Says in the corner which pane of its window this is, if it isn't the only one. One may have just begun.
+    fn say_which(&mut self) -> io::Result<()> {
+        let (panes, splits) = self.list.read_windows()?;
+        let windows = Windows::of(&panes, &splits);
+        let parts: Vec<_> = windows.of_pane(self.link.pane.number).map_or_default(|window| window.panes().collect());
+        if let Some(at) = parts.iter().position(|pane| pane.number == self.link.pane.number).filter(|_| parts.len() > 1)
+        {
+            self.arrived = Some(format!("[{}, {} of {}]", self.link.name, at + 1, parts.len()));
+        }
+        Ok(())
+    }
+
+    /// What the list says of a window: a name, how its agent is, and which of its panes this shows.
+    fn line(&self, window: &Window<'_>) -> String {
+        let own = window.panes().position(|pane| pane.number == self.link.pane.number);
+        let awake = window.panes().filter(|pane| self.list.is_awake(pane.number));
+        // That of the one that asks most.
+        let how = awake.map(|pane| how_it_is(self.list, pane.number)).max_by_key(|how| weight(how));
+        let which = match (own, window.panes().count()) {
+            (_, 1) => String::new(),
+            (Some(at), count) => format!(" ({} of {count})", at + 1),
+            (None, count) => format!(" ({count})"),
+        };
+        let first = window.first();
+        let runs = || self.program(first.number).unwrap_or_else(|| first.wakes_with());
+        let name = if first.name.is_empty() { runs() } else { first.name.clone() };
+        format!("{} {}{which}{}", if own.is_some() { "*" } else { "" }, readable(&name), how.unwrap_or(" sleeps"))
     }
 
     fn point(&mut self, Mouse { act, at, shift, ctrl, alt }: Mouse) {

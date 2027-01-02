@@ -3,7 +3,6 @@
 
 use std::time::Instant;
 
-use sofya_panes::Pane;
 use winit::{
     dpi::PhysicalPosition,
     event::{MouseButton, MouseScrollDelta, WindowEvent},
@@ -15,7 +14,8 @@ use crate::{
     keys, layout,
     panel::{self, Found},
     row,
-    tab::AppEvent,
+    shells::Listed,
+    tab::{AppEvent, Tab},
 };
 
 impl TerminalWindow {
@@ -66,13 +66,13 @@ impl TerminalWindow {
 
     /// Takes everything from the list and the links that there are, without waiting.
     pub(super) fn open_panel(&mut self, how: [bool; 2]) {
-        let panes = self.list.read().unwrap_or_else(|error| {
+        let listed = self.list.read().unwrap_or_else(|error| {
             eprintln!("the list can't be read: {error}");
-            self.tabs.iter().flat_map(|tab| &tab.views).map(|view| view.pane.clone()).collect()
+            self.tabs.iter().flat_map(Tab::views).map(|view| view.pane.clone()).collect::<Vec<_>>().into()
         });
         let tell = teller(&self.proxy);
         let hear = move |id, news| tell(AppEvent::Link(id, news));
-        self.panel.open(how, panes, (&self.tabs, self.view().pane.number, &self.told), &self.list, hear);
+        self.panel.open(how, listed, (&self.tabs, self.view().pane.number, &self.told), &self.list, hear);
         self.show_panel();
     }
 
@@ -103,7 +103,7 @@ impl TerminalWindow {
     pub(super) fn show_panel(&mut self) {
         let scale = scale(&self.window);
         let top = row::height(self.chrome.in_row(), scale);
-        let foot = layout::foot(self.layout.grid.cell[1], scale);
+        let foot = layout::foot(self.layout.cell[1], scale);
         let aside = self.panel.fit(panel::Place { size: self.size, top, scale, foot });
         self.light_up();
         let card = self.card.area().map(|area| (area, true));
@@ -155,7 +155,7 @@ impl TerminalWindow {
     pub(super) fn rows_down(&self, delta: MouseScrollDelta) -> f32 {
         match delta {
             MouseScrollDelta::LineDelta(_, notches) => {
-                whole_notches(notches) * LINES_PER_NOTCH * f32::from(self.layout.grid.cell[1])
+                whole_notches(notches) * LINES_PER_NOTCH * f32::from(self.layout.cell[1])
             }
             #[expect(clippy::cast_possible_truncation, reason = "a wheel moves a few hundred pixels at a time")]
             MouseScrollDelta::PixelDelta(PhysicalPosition { y, .. }) => y as f32,
@@ -227,21 +227,21 @@ impl TerminalWindow {
         }
     }
 
-    pub(super) fn list_in_panel(&mut self, panes: &[Pane]) {
+    pub(super) fn list_in_panel(&mut self, listed: &Listed) {
         if self.panel.is_open() {
             let tell = teller(&self.proxy);
             let hear = move |id, news| tell(AppEvent::Link(id, news));
-            self.panel.take(panes.to_vec(), &self.tabs, &self.list, hear);
+            self.panel.take(listed.clone(), &self.tabs, &self.list, hear);
             self.tell_panel(true); // or a click could go to a pane that has ended
         }
     }
 
     /// The panes that are awake, as the panel lists them with nothing typed, and the one of them in front. A closed
     /// panel opens for a moment, out of sight, so that there's only one order.
-    pub fn order(&self, panes: Vec<Pane>) -> (Vec<u32>, Option<u32>) {
+    pub fn order(&self, listed: Listed) -> (Vec<u32>, Option<u32>) {
         self.panel.on_top().unwrap_or_else(|| {
             let mut unseen = panel::Panel::default();
-            unseen.open([false; 2], panes, (&self.tabs, self.view().pane.number, &self.told), &self.list, |_, _| ());
+            unseen.open([false; 2], listed, (&self.tabs, self.view().pane.number, &self.told), &self.list, |_, _| ());
             unseen.on_top().unwrap_or_default()
         })
     }
@@ -271,7 +271,8 @@ impl TerminalWindow {
 
     /// Shows what waited for its time.
     pub fn catch_up_panel(&mut self) {
-        if !self.hidden && self.panel.tick(Instant::now()) {
+        let now = Instant::now();
+        if !self.hidden && (self.panel.tick(now) | self.chrome.tick(now)) {
             self.window.request_redraw();
         }
         if self.panel.due().is_some() {

@@ -9,7 +9,14 @@ use winit::{
 
 use super::{TerminalWindow, scale, teller};
 use crate::{
-    app::Wish, chrome::Touch, keys, prefix::is_modifier, recent::Recent, tab::AppEvent, view::View, walk::Way,
+    app::Wish,
+    chrome::Touch,
+    keys,
+    prefix::is_modifier,
+    recent::Recent,
+    tab::{AppEvent, Tab},
+    view::View,
+    walk::Way,
 };
 
 pub const NOWHERE: &str = "no other window is awake";
@@ -60,8 +67,8 @@ impl TerminalWindow {
 
     /// Without another one to go to, it says so.
     fn begin_recent(&mut self, way: Way) -> Option<Recent> {
-        let panes = match self.list.read() {
-            Ok(panes) => panes,
+        let listed = match self.list.read() {
+            Ok(listed) => listed,
             Err(error) => {
                 self.remark(format!("the list can't be read: {error}"));
                 return None;
@@ -70,7 +77,7 @@ impl TerminalWindow {
         let tell = teller(&self.proxy);
         let hear = move |id, news| tell(AppEvent::Link(id, news));
         let here = self.view().pane.number;
-        let mut order = self.card.open(panes, (&self.tabs, here, &self.told), &self.list, hear);
+        let mut order = self.card.open(listed, (&self.tabs, here, &self.told), &self.list, hear);
         order.retain(|pane| !self.panel.has_ended(*pane));
         let recent = Recent::begin(&order, here, way, Instant::now(), |pane| self.is_awake(pane));
         if recent.is_none() {
@@ -94,7 +101,7 @@ impl TerminalWindow {
             if !self.card.is_shown() {
                 self.card.rest(self.chrome.mouse());
             }
-            self.card.show(recent.order(), recent.lit(), self.layout.middle(), scale(&self.window));
+            self.card.show(recent.order(), recent.lit(), self.layout.middle_of_all(), scale(&self.window));
             self.show_panel(); // the card is in front of it
             self.window.request_redraw();
         }
@@ -189,10 +196,14 @@ impl TerminalWindow {
         }
     }
 
-    /// Whether a tap may go there: see `Shells::is_awake_for_a_visit`.
+    /// Whether a tap may go there: see `Shells::is_awake_for_a_visit`. Where it shares a window, all its shells count:
+    /// going there wakes those that sleep.
     fn is_awake(&self, pane: u32) -> bool {
-        let mut views = self.tabs.iter().flat_map(|tab| &tab.views);
-        let view = views.find(|view| view.pane.number == pane);
-        self.list.is_awake_for_a_visit(pane, view.map(View::is_awake))
+        let is_awake = |pane| {
+            let mut views = self.tabs.iter().flat_map(Tab::views);
+            let view = views.find(|view| view.pane.number == pane);
+            self.list.is_awake_for_a_visit(pane, view.map(View::is_awake))
+        };
+        self.card.is_all_awake(pane, is_awake)
     }
 }

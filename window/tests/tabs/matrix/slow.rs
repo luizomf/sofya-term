@@ -1,6 +1,12 @@
 //! A tab of another machine on a slow link.
 
-use super::*;
+use super::{
+    super::{
+        split::{LEFT, RIGHT},
+        splitting::SPLIT,
+    },
+    *,
+};
 
 /// How much a screen may have when it scrolls. A network lets some ten packets through at once after a pause, and each
 /// further part takes a round trip more.
@@ -18,6 +24,10 @@ impl App {
     /// A tab there where these lines were printed, and nothing goes on any more. Returns how many lines it shows.
     fn open_marked(&mut self, way: &Way) -> u32 {
         self.go(false, "bash", "bash");
+        self.print_lines(way)
+    }
+
+    fn print_lines(&mut self, way: &Way) -> u32 {
         let size = self.heard("bash", "stty size");
         self.say(&format!(
             "text awk 'BEGIN {{ for (i = 0; i < {LINES}; i++) printf \"%c%c%c some line that scrolls away\\n\", 228, 184 + int(i / 64), 128 + i % 64 }}' | cat; echo over > ~/heard"
@@ -65,4 +75,34 @@ fn it_scrolls_before_the_other_machine_hears_of_it() {
     let took = began.elapsed();
     println!("three lines further up after {took:.0?}");
     assert!(took < WAY, "{took:?}");
+}
+
+/// The mouse scrolls what is under it, and the keyboard stays in the other one.
+#[test]
+#[ignore = "only a real ssh has a link: just test-far"]
+fn a_shell_beside_the_one_with_the_keyboard_scrolls_as_soon() {
+    let (mut app, way) = open("m-ahead-beside");
+    app.hear_labels();
+    app.go(false, "bash", "bash");
+    let left = app.heard("bash", "echo $SOFYA_PANE");
+    let shown = app.shown();
+    app.press(SPLIT.0, SPLIT.1);
+    until("another beside it", || app.shown() != shown, || app.shows());
+    let right = app.heard("bash", "echo $SOFYA_PANE");
+    assert_ne!(left, right);
+    app.say(&format!("prefix {LEFT}"));
+    assert_eq!(app.heard("bash", "echo $SOFYA_PANE"), left);
+    let top = LINES + 1 - app.print_lines(&way);
+    assert!(app.has_shown(top) && !app.has_shown(top - 1), "line {top} is the first one");
+    app.say(&format!("prefix {RIGHT}"));
+    assert_eq!(app.heard("bash", "echo $SOFYA_PANE"), right);
+    way.rest();
+    way.delay(WAY);
+    let began = Instant::now();
+    app.say("wheel 200 300 1");
+    until("the lines above", || app.has_shown(top - 3), || app.shows());
+    let took = began.elapsed();
+    assert!(took < WAY, "{took:?}");
+    way.delay(Duration::ZERO);
+    assert_eq!(app.heard("bash", "echo $SOFYA_PANE"), right);
 }

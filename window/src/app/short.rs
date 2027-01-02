@@ -10,7 +10,7 @@ use std::{
 use sofya_panes::{Damage, List, Pane, is_spent};
 
 use super::App;
-use crate::{Outcome, view::View, window::TerminalWindow};
+use crate::{Outcome, tab::Tab, view::View, window::TerminalWindow};
 
 const SOON: Duration = Duration::from_secs(2);
 /// How many damaged windows a message lists. With more of them its buttons could be below the screen.
@@ -31,11 +31,11 @@ impl App {
     }
 
     fn take_list(&mut self, asked: bool) -> Outcome<()> {
-        let panes = self.read_list()?;
-        let followed = self.follow_agents(&panes);
-        self.move_on(&panes);
-        self.follow_list(&panes, asked);
-        let missed = self.tabs().flat_map(|tab| &tab.views).find_map(View::shortage);
+        let listed = self.read_list()?;
+        let followed = self.follow_agents(&listed.panes);
+        self.move_on(&listed.panes);
+        self.follow_list(&listed, asked);
+        let missed = self.tabs().flat_map(Tab::views).find_map(View::shortage);
         let missed = missed.or_else(|| self.windows.iter().find_map(TerminalWindow::shortage));
         missed.map_or(followed, |why| Err(why.into()))
     }

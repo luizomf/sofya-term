@@ -81,6 +81,30 @@ fn nothing_is_said_to_an_agent_that_died_until_it_is_meant_for_the_shell() {
     assert_eq!(home.file("heard"), "one\ntwo\n");
 }
 
+/// A shell beside another has a server of its own, and whoever writes to it by its place in the window gets the same
+/// answer. The shell that shares the window takes what it's given.
+#[test]
+fn nothing_is_said_to_an_agent_that_died_in_a_shell_beside_another() {
+    let home = Home::with_an_agent("gone-beside");
+    assert_eq!(home.with_zsh(&["split-window", "-dP", "-F", "#{pane_id}", "-t", "%1"]), (0, "%2".into()));
+    let (_, shells) = home.with_zsh(&["list-panes", "-t", "%1", "-F", "#{session_name}:#{window_index}.#{pane_index}"]);
+    let shells: Vec<_> = shells.lines().collect();
+    assert!(shells.len() == 2 && shells[0].ends_with(":1.1") && shells[1].ends_with(":1.2"), "{shells:?}");
+    home.begin();
+    assert_eq!(home.type_there(&["one"]), (0, "done".into()));
+    home.kill_the_agent();
+    for target in ["%1", shells[0]] {
+        for more in [&[MESSAGE][..], &["--no-wait", MESSAGE], &["--anyway", MESSAGE]] {
+            let (code, why) = home.with_zsh(&[&["type", "-t", target, "--timeout", "20", "--enter"], more].concat());
+            assert!(code == 1 && why.contains("isn't in %1 any more") && why.contains("--shell"), "{target}: {why}");
+        }
+    }
+    assert!(!home.folder.join("ran").exists());
+    let beside = ["type", "-t", shells[1], "--timeout", "20", "--enter", "touch beside"];
+    assert_eq!(home.with_zsh(&beside), (0, "ended 0".into()), "that one is a shell, and always was");
+    assert!(home.folder.join("beside").exists());
+}
+
 #[test]
 fn a_window_that_slept_since_is_not_woken_to_run_a_message() {
     let home = Home::with_an_agent("gone-asleep");
@@ -310,6 +334,32 @@ fn an_agent_that_reads_whole_lines_gets_no_message_while_it_works() {
     }
     home.gets_nothing(MESSAGE, "wait-window waits until it rests");
     assert_eq!(home.file("heard"), "first\nsecond\n");
+}
+
+/// Beside another shell it has a server of its own as anywhere, and whoever writes to it by its place in the window
+/// gets the same answer. The shell that shares the window takes a line meanwhile.
+#[test]
+fn an_agent_that_reads_whole_lines_beside_another_shell_gets_no_message_while_it_works() {
+    let home = Home::with_an_agent("gone-at-work-beside");
+    fs::write(home.folder.join("agent"), WORKS).unwrap();
+    assert_eq!(home.with_zsh(&["split-window", "-dP", "-F", "#{pane_id}", "-t", "%1"]), (0, "%2".into()));
+    let (_, shells) = home.with_zsh(&["list-panes", "-t", "%1", "-F", "#{session_name}:#{window_index}.#{pane_index}"]);
+    let shells: Vec<_> = shells.lines().collect();
+    assert!(shells.len() == 2 && shells[0].ends_with(":1.1") && shells[1].ends_with(":1.2"), "{shells:?}");
+    home.begin();
+    let to = |target: &str, line: &str| home.with_zsh(&["type", "-t", target, "--timeout", "20", "--enter", line]);
+    let status = || home.with_zsh(&["display", "-p", "-t", "%1", "#{pane_status}"]).1;
+    fs::write(home.folder.join("busy"), "").unwrap();
+    assert_eq!(home.type_there(&["--no-wait", "first"]).0, 0, "it rests");
+    home.until("its work", || home.file("heard").ends_with("first\n") && status() == "working");
+    for target in ["%1", shells[0]] {
+        let (code, why) = to(target, "too soon");
+        assert!(code == 1 && why.contains("reads whole lines and is at work"), "{target}, {code}: {why}");
+    }
+    assert_eq!(to(shells[1], "touch beside"), (0, "ended 0".into()), "that one is a shell, and takes its line");
+    assert!(home.folder.join("beside").exists());
+    home.kill_the_agent();
+    assert_eq!(home.file("heard"), "first\n");
 }
 
 /// It would take the first line, and the second would wait there while it works.

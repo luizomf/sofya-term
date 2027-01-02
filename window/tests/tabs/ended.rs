@@ -36,7 +36,7 @@ impl App {
     }
 
     /// From now on the answer to a question is yes, and otherwise it's no.
-    fn agree(&self, agrees: bool) {
+    pub(super) fn agree(&self, agrees: bool) {
         let file = self.folder.join("leave"); // the first button
         if agrees { fs::write(file, "").unwrap() } else { fs::remove_file(file).unwrap() }
     }
@@ -45,11 +45,11 @@ impl App {
         fs::read_to_string(self.folder.join("asked")).ok()
     }
 
-    fn until_it_asks(&self, question: &str) {
+    pub(super) fn until_it_asks(&self, question: &str) {
         until("it asks", || self.asked().as_deref() == Some(question), || format!("{:?}", self.asked()));
     }
 
-    fn end_chosen(&mut self) {
+    pub(super) fn end_chosen(&mut self) {
         self.press("13 w", "shift+command");
     }
 
@@ -65,7 +65,7 @@ impl App {
         self.press("6 z", "command");
     }
 
-    fn leave_panel(&mut self) {
+    pub(super) fn leave_panel(&mut self) {
         self.press("53 \u{1b}", ""); // clears the search, if there's one
         self.press("53 \u{1b}", "");
     }

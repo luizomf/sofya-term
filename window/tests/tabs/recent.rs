@@ -483,6 +483,90 @@ fn a_control_that_goes_up_unheard_leaves_nobody_waiting() {
     assert_eq!(written(), "%3\n");
 }
 
+/// The same moment for a shell beside another, in a window that a tab still shows: it is no place to go, though the
+/// shell where its user was last there, which stands for it, is awake for the list too.
+#[test]
+fn a_shell_beside_another_that_a_command_put_to_sleep_counts_before_its_tab_hears_of_it() {
+    let (mut app, tabs) = open_four("unheard-beside");
+    app.press("20 3", "command");
+    app.until_in(&tabs, "the third", 3);
+    app.press("2 d", "command");
+    app.until_in(&tabs, "a shell beside it, with the keyboard", 5);
+    app.until_the_shell_answers();
+    app.press("21 4", "command");
+    app.until_in(&tabs, "the last again", 4);
+    let _unheard = Unheard::of(&app, 3);
+    app.tap();
+    app.until_in(&tabs, "the one before the window with both", 2);
+    app.tap();
+    app.until_in(&tabs, "back", 4);
+    app.walk_up();
+    app.until_in(&tabs, "and a step goes past it too", 2);
+}
+
+/// Going to a window wakes every shell that it shows. So the session before and the window before are none where a
+/// shell sleeps beside another, as for a step and for a tap.
+#[test]
+fn the_session_before_and_the_window_before_are_none_where_a_shell_sleeps_beside_another() {
+    let (mut app, tabs) = open_four("back-beside");
+    let open_beside = |app: &mut App, pane| {
+        app.press("2 d", "command");
+        app.until_in(&tabs, "a shell beside it, with the keyboard", pane);
+        app.until_the_shell_answers();
+    };
+    app.press("20 3", "command");
+    app.until_in(&tabs, "the third", 3);
+    open_beside(&mut app, 5);
+    app.press("21 4", "command");
+    app.until_in(&tabs, "the last again", 4);
+    app.put_to_sleep(3);
+    app.say("prefix 37 L");
+    app.until_in(&tabs, "the session before the one where a shell sleeps", 2);
+    assert_eq!(app.list.process(3).unwrap(), None, "which sleeps on");
+
+    // Three windows in this session, and the one used before has two shells.
+    app.say("prefix 8 c");
+    app.until_in(&tabs, "one more window in this session", 6);
+    app.until_the_shell_answers();
+    open_beside(&mut app, 7);
+    app.say("prefix 8 c");
+    app.until_in(&tabs, "and another", 8);
+    app.until_the_shell_answers();
+    app.put_to_sleep(6);
+    app.say("prefix 37 l");
+    app.until_in(&tabs, "the window before the one where a shell sleeps", 2);
+    assert_eq!(app.list.process(6).unwrap(), None, "which sleeps on");
+}
+
+/// The card lists windows. Inside one, the keys for its shells are the way.
+#[test]
+fn a_tap_goes_to_a_window_with_several_shells_by_the_one_used_last_and_never_to_the_shell_beside() {
+    let mut app = App::with_two("recent-two");
+    app.say("focus");
+    app.say(&format!("prefix {}", split::RIGHT));
+    app.until("the shell beside", &["garden"], 3);
+    app.open_tab();
+    app.until_at("another tab", 4);
+    app.until_the_shell_answers();
+    app.tap();
+    app.until_at("the window before, by the shell where they were", 3);
+    app.tap();
+    app.until_at("and back", 4);
+    app.tap();
+    app.until_at("there again", 3);
+    app.say(&format!("prefix {}", split::LEFT));
+    app.until_at("the other shell of it", 2);
+    app.tap();
+    app.until_at("the window before is another one, and not the shell beside", 4);
+
+    // Going to a window wakes every shell that it shows, and the card wakes none.
+    app.put_to_sleep(3);
+    app.tap();
+    app.until_at("so it's left out", 1);
+    thread::sleep(LONG_ENOUGH);
+    assert_eq!(app.list.process(3).unwrap(), None, "and still sleeps");
+}
+
 #[test]
 fn a_tap_goes_to_another_machine_and_back() {
     let (mut near, _machines) = App::with_machines("recalls", &[]);

@@ -5,23 +5,26 @@ use std::{collections::HashMap, time::Instant};
 use winit::{event_loop::ActiveEventLoop, window::WindowId};
 
 use super::{App, TerminalWindow};
-use crate::{Outcome, walk::Way, window::NOWHERE};
+use crate::{Outcome, tab::Tab, walk::Way, window::NOWHERE};
 
 impl App {
     /// Goes to the next pane on the way, as Enter in the panel would, and never to one that sleeps. If there's no
     /// other, it says so.
     pub(super) fn walk(&mut self, events: &ActiveEventLoop, id: WindowId, way: Way) -> Outcome<()> {
-        let panes = self.list.read()?;
+        let listed = self.list.read()?;
         // A tab knows at once that a window woke. The list knows first that a command put one to sleep.
-        let views = self.windows.iter().flat_map(TerminalWindow::tabs).flat_map(|tab| &tab.views);
+        let views = self.windows.iter().flat_map(TerminalWindow::tabs).flat_map(Tab::views);
         let shown: HashMap<_, _> = views.map(|view| (view.pane.number, view.is_awake())).collect();
         let list = self.list.clone();
         let is_awake = |pane| list.is_awake_for_a_visit(pane, shown.get(&pane).copied());
+        // The order knows which windows have a shell that sleeps, but a moment later than a tab does.
+        let windows = listed.clone();
+        let is_awake = |pane| windows.is_all_awake(pane, is_awake);
         let Some(window) = self.windows.iter_mut().find(|window| window.id() == id) else { return Ok(()) };
         let from = window.view().pane.number;
-        let (order, here) = window.order(panes);
+        let (order, here) = window.order(listed);
         let walk = self.walk.get_or_insert_default();
-        let Some(next) = walk.next(&order, here, way, is_awake) else {
+        let Some(next) = walk.step(&order, here, way, is_awake) else {
             window.remark(NOWHERE.into());
             return Ok(());
         };

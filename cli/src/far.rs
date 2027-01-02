@@ -64,7 +64,7 @@ fn install(hop: Hop, name: &OsStr, arguments: &[OsString]) -> Result<(), Failure
         )));
     }
     let mut out = io::stdout();
-    if arguments.first().is_some_and(|first| help::asks(first)) {
+    if arguments.first().is_some_and(|first| help::asks(INSTALL, first)) {
         out.write_all(help::about(INSTALL).as_bytes())?;
         return Ok(());
     }

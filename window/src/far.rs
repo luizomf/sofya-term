@@ -34,8 +34,8 @@ use std::{
 
 use serde::{Deserialize, Serialize, Serializer};
 use serde_json::Value;
-use sofya_cli::{Answer, Hop, News, Order, Ordered, Question, Window, ssh};
-use sofya_panes::{List, Pane, check_session, make_private, readable, replace};
+use sofya_cli::{Answer, Hop, News, Order, Ordered, Question, Window, shapes, ssh};
+use sofya_panes::{List, Pane, Splits, Windows, check_session, make_private, readable, replace};
 use sofya_wire::{Details, Doing, Past, Status};
 
 use crate::{Outcome, missing::Prompt, open::open, quit::is_host};
@@ -56,6 +56,8 @@ const LONGEST_WINDOW: usize = 1 << 16;
 /// The most bytes for all panes of a machine, since that is kept, drawn and saved. A pane takes some 250 of them, and
 /// one with an agent that asks something a few times that.
 const MOST_LIST: usize = 1 << 20;
+/// The most bytes that say which of them show together. One takes some forty.
+const MOST_SHAPES: usize = 1 << 17;
 /// How many notifications from there may wait for the app, and the most bytes in one.
 const MOST_WORDS: usize = 64;
 const LONGEST_WORD: usize = 1 << 10;
@@ -94,11 +96,24 @@ pub fn name(session: &str) -> &str {
     session.split_once(MARK).map_or(session, |(name, _)| name)
 }
 
-/// How a pane is shown: `home:1`, as `-t` takes it, and `home:1 · garden` on another machine, where `sofya --host
-/// garden` takes it.
-pub fn address(session: &str, number: usize, host: Option<&str>) -> String {
-    let host = host.map_or_default(|host| format!(" · {host}"));
-    format!("{}:{number}{host}", name(session))
+/// How a pane is shown: `home:1`, or `home:1.2` in a window with others, as `-t` takes it. On another machine it's
+/// `home:1 · garden`, where `sofya --host garden` takes it.
+pub fn address(windows: &Windows<'_>, pane: &Pane, host: Option<&str>) -> String {
+    let address = windows.address_of(pane).unwrap_or_else(|| pane.session.clone());
+    // The mark is between the name and the place.
+    let place = address.strip_prefix(&pane.session).unwrap_or_default();
+    at(&format!("{}{place}", name(&pane.session)), host)
+}
+
+/// Where a pane is in its session, as its address has it after the colon: `1`, or `1.2` in a window with others.
+pub fn spot(windows: &Windows<'_>, pane: &Pane) -> String {
+    let address = windows.address_of(pane).unwrap_or_default();
+    address.strip_prefix(&pane.session).and_then(|place| place.strip_prefix(':')).unwrap_or_default().to_owned()
+}
+
+/// Something and its machine, if that's another one.
+pub fn at(what: &str, host: Option<&str>) -> String {
+    format!("{what}{}", host.map_or_default(|host| format!(" · {host}")))
 }
 
 /// The machine of this session. None for this one.
@@ -192,6 +207,10 @@ struct Machine {
     home: Option<PathBuf>,
     #[serde(serialize_with = "without_what_is_said")]
     windows: BTreeMap<u32, Window>,
+    /// Which of them show together, by their own numbers. The ones of a newer build that this one can't read show
+    /// alone, and that's no reason to forget the machine. None if it never said.
+    #[serde(skip_serializing_if = "Option::is_none", deserialize_with = "shapes")]
+    splits: Option<Splits>,
     /// When the user of this app was last in each of its panes, in milliseconds since 1970 by the clock of this
     /// machine. Only this decides which pane to go back to. What the machine itself says could make any pane the last
     /// one.
@@ -327,6 +346,14 @@ impl Far {
         panes
     }
 
+    /// Adds which of those show together, with their numbers here.
+    pub fn take_splits(&self, to: &mut Splits) {
+        for machine in self.machines().iter().filter(|machine| machine.is_used) {
+            let here = |number| (number < 1 << SHIFT).then(|| Self::pane(machine.slot, number));
+            machine.splits.iter().for_each(|splits| to.take_in(splits, here));
+        }
+    }
+
     /// Whether its machine lists it, with a tab here or without one.
     pub fn is_there(&self, pane: u32) -> bool {
         let has = |machine: &mut Machine| machine.windows.contains_key(&number(pane));
@@ -419,7 +446,9 @@ impl Far {
             let tabs = Some(its(windows));
             machine.covered = its(covered);
             // A pane that has a tab again isn't to be closed, even if its machine was told so before.
-            machine.owed.retain(|_, order| !matches!(order, Order::Close(pane) | Order::LetGo(pane) if windows.contains(&Self::pane(machine.slot, *pane))));
+            machine.owed.retain(|_, order| {
+                !closes(order).is_some_and(|pane| windows.contains(&Self::pane(machine.slot, pane)))
+            });
             if machine.tabs != tabs {
                 machine.tabs = tabs;
                 machine.say_tabs(&self.here);
@@ -493,7 +522,7 @@ impl Far {
         let sent = self.with(slot, |machine| {
             let host = machine.host();
             let away = || format!("there's no way to {host} right now");
-            let waits = matches!(order, Order::Close(_) | Order::LetGo(_));
+            let waits = closes(&order).is_some();
             if waits {
                 machine.owed.insert(id, order.clone());
             }
@@ -507,6 +536,11 @@ impl Far {
         });
         sent.ok_or("nobody knows that machine")??;
         Ok(id)
+    }
+
+    /// Closes one pane of a split window there, as `List::close_split` does for this app.
+    pub fn close_split(&self, pane: u32) -> Outcome<u64> {
+        self.order(pane, Order::CloseSplit(number(pane), self.here.clone()))
     }
 
     /// The number of the order to close this pane, while its machine hasn't answered. Until then nobody knows whether
@@ -792,6 +826,16 @@ fn place(machines: &mut Vec<Machine>, way: &[Hop], id: &str, key: Option<&str>) 
     Ok(if is_own { Place::Own(known) } else { Place::Elsewhere(known) })
 }
 
+/// The pane that this order closes, if it does. Such an order is kept until the machine answers.
+const fn closes(order: &Order) -> Option<u32> {
+    match order {
+        Order::Close(number) | Order::LetGo(number) | Order::CloseSplit(number, _) | Order::CloseWindow(number, _) => {
+            Some(*number)
+        }
+        _ => None,
+    }
+}
+
 impl Machine {
     fn has(&self, way: &[Hop]) -> bool {
         !way.is_empty() && (self.way == way || self.ways.iter().any(|other| other == way))
@@ -833,7 +877,7 @@ impl Machine {
 
     /// Its panes, with the last use that the machine tells.
     fn panes_as_said(&self) -> impl Iterator<Item = Pane> {
-        self.windows.values().map(|window| {
+        self.windows.values().filter(|window| !self.is_split_off(window.number)).map(|window| {
             let name = |name: &str| format!("{name}{MARK}{}", self.slot);
             let pane = &window.pane;
             Pane {
@@ -887,8 +931,14 @@ impl Machine {
 
     /// See `Far::closing`. If it was never told, since there was no connection, nobody has to wait.
     fn closing(&self, window: u32) -> Option<u64> {
-        let closes = |order: &Order| matches!(order, Order::Close(number) | Order::LetGo(number) if *number == window);
-        self.owed.iter().find(|(id, order)| closes(order) && self.reach.asked.contains(id)).map(|(id, _)| *id)
+        let is_it = |id: &u64, order: &Order| closes(order) == Some(window) && self.reach.asked.contains(id);
+        self.owed.iter().find(|(id, order)| is_it(id, order)).map(|(id, _)| *id)
+    }
+
+    /// Whether its user closed this pane out of a split window, and the machine hasn't answered. It ends, or goes on
+    /// as a window of its own, and shows nowhere until that's known.
+    fn is_split_off(&self, window: u32) -> bool {
+        self.owed.values().any(|order| matches!(order, Order::CloseSplit(number, _) if *number == window))
     }
 
     /// Tells the machine that this app is still here.
@@ -923,13 +973,21 @@ impl Machine {
                 before.pane != pane
             })
         };
-        let changed = is_first || !news.gone.is_empty() || news.windows.iter().any(is_new);
+        let mut changed = is_first || !news.gone.is_empty() || news.windows.iter().any(is_new);
         if is_first {
             self.home = news.home.clone().filter(|home| home.is_absolute() && home.as_os_str().len() <= LONGEST_HOME);
             self.windows.clear();
             self.sizes.clear();
             self.details.clear();
             self.last_words.clear();
+            self.splits = None;
+        }
+        if let Some(splits) = &news.splits {
+            // Kept with only what this build knows, as the panes are, and for the same two reasons.
+            let said =
+                if weighed.splits <= MOST_SHAPES { splits.clone().known() } else { Splits::unknown("it's too long") };
+            changed |= self.splits.as_ref() != Some(&said);
+            self.splits = Some(said);
         }
         let stays = |number: &u32| !weighed.gone.contains(number);
         self.windows.retain(|number, _| stays(number));
@@ -993,11 +1051,19 @@ struct Weighed {
     /// The size of what it says of each pane, in bytes.
     sizes: Vec<usize>,
     gone: HashSet<u32>,
+    /// The size of what it says of which show together.
+    splits: usize,
 }
 
 fn weigh(news: &News) -> Weighed {
-    let size = |window: &Window| serde_json::to_vec(window).map_or(usize::MAX, |all| all.len());
-    Weighed { sizes: news.windows.iter().map(size).collect(), gone: news.gone.iter().copied().collect() }
+    fn size<T: Serialize>(all: &T) -> usize {
+        serde_json::to_vec(all).map_or(usize::MAX, |all| all.len())
+    }
+    Weighed {
+        sizes: news.windows.iter().map(size).collect(),
+        gone: news.gone.iter().copied().collect(),
+        splits: news.splits.as_ref().map_or(0, size),
+    }
 }
 
 /// Allows this many things in a second, at once or one by one. After that the caller has to wait. The app does
@@ -1080,6 +1146,83 @@ mod tests {
     impl Machine {
         fn hear(&mut self, news: &News, is_first: bool) -> bool {
             self.take(news, &weigh(news), is_first)
+        }
+    }
+
+    fn shapes(news: News, shapes: &str) -> News {
+        News { splits: Some(serde_json::from_str(shapes).unwrap()), ..news }
+    }
+
+    /// The app, with the machine 3 that has these windows, and what it says of them.
+    fn with_machine(folder: &Folder, news: &News) -> Far {
+        let far = Far::new(&List::at(folder).unwrap(), |_| ()).unwrap();
+        far.machines().push(Machine { slot: 3, id: "c".into(), is_used: true, ..Machine::default() });
+        far.with(3, |machine| machine.hear(news, true));
+        far
+    }
+
+    const TWO: &str = r#"{"windows":[{"shape":{"across":0.5,"first":1,"second":2}}]}"#;
+
+    /// Each window, by the numbers that its machine has for its panes.
+    fn windows(far: &Far) -> Vec<Vec<u32>> {
+        let (panes, mut splits) = (far.panes(), Splits::default());
+        far.take_splits(&mut splits);
+        Windows::of(&panes, &splits)
+            .iter()
+            .map(|window| window.panes().map(|pane| number(pane.number)).collect())
+            .collect()
+    }
+
+    /// The machine sends the shapes only when they change, and a first line without them says that there are none. Else
+    /// every window after that one would have another number here than there.
+    #[test]
+    fn what_another_machine_splits_shows_so_here_until_it_says_otherwise() {
+        let folder = Folder::new();
+        let all = [window(1, 0, "/"), window(2, 0, "/"), window(3, 0, "/")];
+        let far = with_machine(&folder, &shapes(news(&all, &[]), TWO));
+        let now = || windows(&far);
+        assert_eq!(now(), [vec![1, 2], vec![3]]);
+        let hear = |news: News, is_first| far.with(3, |machine| machine.hear(&news, is_first));
+        hear(news(&[window(3, 5, "/")], &[]), false);
+        assert_eq!(now(), [vec![1, 2], vec![3]], "a line of something else");
+        assert_eq!(hear(shapes(news(&[], &[]), r#"{"windows":[]}"#), false), Some(true), "worth saving");
+        assert_eq!(now(), [[1], [2], [3]], "broken off");
+        hear(shapes(news(&[], &[]), TWO), false);
+        hear(news(&all, &[]), true);
+        assert_eq!(now(), [[1], [2], [3]], "broken off while the connection was cut");
+        let long = format!(r#"{{"windows":[],"later":"{}"}}"#, "a".repeat(MOST_SHAPES));
+        hear(shapes(news(&[], &[]), &long), false);
+        assert_eq!(now(), [[1], [2], [3]]);
+    }
+
+    #[test]
+    fn a_shell_of_another_machine_is_told_by_its_place_in_its_session_as_a_command_takes_it() {
+        let folder = Folder::new();
+        let all = [window(1, 0, "/"), window(2, 0, "/"), window(3, 0, "/")];
+        let far = with_machine(&folder, &shapes(news(&all, &[]), TWO));
+        let (panes, mut splits) = (far.panes(), Splits::default());
+        far.take_splits(&mut splits);
+        let windows = Windows::of(&panes, &splits);
+        let spots: Vec<_> = panes.iter().map(|pane| (number(pane.number), spot(&windows, pane))).collect();
+        assert_eq!(spots, [(1, "1.1".into()), (2, "1.2".into()), (3, "2".into())]);
+        let gone = Pane { number: 9, session: panes[0].session.clone(), ..Pane::default() };
+        assert_eq!(spot(&windows, &gone), "", "the list has it no more");
+    }
+
+    /// What this build can't read of them is no reason to lose the machine and its tabs.
+    #[test]
+    fn shapes_of_a_newer_build_cost_no_machine_and_trouble_no_other() {
+        let folder = Folder::new();
+        with_machine(&folder, &shapes(news(&[window(1, 0, "/"), window(2, 0, "/")], &[]), TWO)).save(true);
+        let file = folder.join(FILE);
+        let saved = fs::read_to_string(&file).unwrap();
+        let shape = saved.find(r#""across""#).expect("they are saved");
+        let newer = format!("{}{}{}", &saved[..shape], r#""around""#, &saved[shape + r#""across""#.len()..]);
+        for (written, wanted) in [(&saved, vec![vec![1, 2]]), (&newer, vec![vec![1], vec![2]])] {
+            fs::write(&file, written).unwrap();
+            let far = Far::new(&List::at(&folder).unwrap(), |_| ()).unwrap();
+            far.machines().iter_mut().for_each(|machine| machine.is_used = true);
+            assert_eq!(windows(&far), wanted, "{written}");
         }
     }
 
@@ -1403,6 +1546,19 @@ mod tests {
         assert_eq!(machine.closing(1), None);
     }
 
+    /// Its machine may take long to say whether it ended, or can't be reached now.
+    #[test]
+    fn a_shell_closed_out_of_a_split_window_shows_nowhere_until_its_machine_answers() {
+        let mut machine = Machine::default();
+        machine.hear(&news(&[window(1, 0, "/"), window(2, 0, "/")], &[]), true);
+        let shown = |machine: &Machine| machine.panes_as_said().map(|pane| number(pane.number)).collect::<Vec<_>>();
+        machine.owed.insert(5, Order::CloseSplit(2, "here".into()));
+        machine.reach.asked = BTreeSet::from([5]);
+        assert_eq!((shown(&machine), machine.closing(2)), (vec![1], Some(5)));
+        machine.take_answers(vec![Answer { id: 5, ..Answer::default() }]);
+        assert_eq!(shown(&machine), [1, 2], "it goes on, as a window of its own");
+    }
+
     #[test]
     fn so_many_pass_in_a_second_and_whatever_comes_after_waits_for_its_turn() {
         const SECOND: Duration = Duration::from_secs(1);
@@ -1539,5 +1695,57 @@ mod tests {
         let known: Vec<_> = next.machines().iter().map(|machine| machine.id.clone()).collect();
         assert!(known.contains(&"honest".to_owned()), "{depth} deep, and the next app knows {known:?}");
         assert!(next.went(&way("honest")), "and a tab went there before");
+    }
+
+    /// The same for what it says of its windows, wherever a later build may add a field to that.
+    #[test]
+    fn the_shapes_that_a_machine_says_are_read_again_at_the_next_start_with_all_the_others() {
+        let places = [
+            r#"{"windows":[{"shape":{"across":0.5,"first":1,"second":2,"later":LATER}}]}"#,
+            r#"{"windows":[{"shape":{"across":0.5,"first":1,"second":2},"later":LATER}]}"#,
+            r#"{"windows":[{"shape":{"across":0.5,"first":1,"second":2}}],"later":LATER}"#,
+        ];
+        for shapes in places {
+            let folder = Folder::new();
+            let list = List::at(&folder).unwrap();
+            let far = Far::new(&list, |_| ()).unwrap();
+            let mut honest = Machine { slot: 1, id: "honest".into(), way: way("honest"), ..Machine::default() };
+            honest.hear(&news(&[window(1, 0, "/")], &[]), true);
+            far.machines().push(honest);
+            let line = |depth: usize| {
+                let later = format!("{}1{}", "[".repeat(depth), "]".repeat(depth));
+                let shapes = shapes.replace("LATER", &later);
+                let windows = [window(1, 0, "/"), window(2, 0, "/")].join(",");
+                format!(r#"{{"machine":"c","windows":[{windows}],"gone":[],"splits":{shapes}}}"#)
+            };
+            let depth = (1..200).rev().find(|depth| serde_json::from_str::<News>(&line(*depth)).is_ok()).unwrap();
+            let heard: News = serde_json::from_str(&line(depth)).unwrap();
+            let mut other = Machine { slot: 2, id: "other".into(), way: way("other"), ..Machine::default() };
+            other.hear(&heard, true);
+            let kept = serde_json::to_string(&other.splits).unwrap();
+            assert_eq!(kept, TWO, "the two are one window, {depth} deep, and the rest is gone");
+            far.machines().push(other);
+            far.save(true);
+            let next = Far::new(&list, |_| ()).unwrap();
+            let known: Vec<_> = next.machines().iter().map(|machine| machine.id.clone()).collect();
+            assert_eq!(known, ["honest", "other"], "{depth} deep in {shapes}");
+        }
+    }
+
+    /// A machine says how its windows are whenever one changes, and a newer one may say more of them than this build
+    /// reads. The file is written for what changed here.
+    #[test]
+    fn the_same_shapes_again_are_no_news_worth_saving() {
+        let folder = Folder::new();
+        let all = [window(1, 0, "/"), window(2, 0, "/")];
+        let later = TWO.replace(r#""first""#, r#""later":{"more":1},"first""#);
+        let far = with_machine(&folder, &shapes(news(&all, &[]), &later));
+        let hear = |said: &str| far.with(3, |machine| machine.hear(&shapes(news(&[], &[]), said), false));
+        assert_eq!(hear(&later), Some(false));
+        assert_eq!(hear(TWO), Some(false), "what this build doesn't read is no difference");
+        assert_eq!(hear(&TWO.replace("0.5", "0.25")), Some(true), "the line between them moved");
+        let long = format!(r#"{{"windows":[],"later":"{}"}}"#, "a".repeat(MOST_SHAPES));
+        assert_eq!(hear(&long), Some(true), "nothing is known of them now");
+        assert_eq!(hear(&long), Some(false));
     }
 }

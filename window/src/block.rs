@@ -8,7 +8,7 @@ use sofya_wire::Rgb;
 use crate::{
     font::Image,
     painter::{Mark, Part},
-    row::{disc, tint, whole},
+    row::{disc, rounded, tint, whole},
 };
 
 /// In logical pixels: between two blocks and to the edge of the window, the radius of the corners, which follow those
@@ -33,6 +33,7 @@ pub struct Look {
     pub scale: f32,
     /// Its quarters are the corners.
     ring: Arc<Image>,
+    disc: Arc<Image>,
 }
 
 impl Look {
@@ -40,6 +41,7 @@ impl Look {
         Self {
             scale,
             ring: Arc::new(ring(whole(RADIUS * scale).unsigned_abs(), whole(BORDER * scale).max(1).unsigned_abs())),
+            disc: Arc::new(disc(whole(RADIUS * scale).unsigned_abs())),
         }
     }
 
@@ -48,11 +50,22 @@ impl Look {
         Arc::ptr_eq(&self.ring, image)
     }
 
+    /// What is behind a terminal whose background isn't that of the window. Its border goes over it.
+    pub fn fill(&self, [left, top, width, height]: [i32; 4], color: Rgb) -> Vec<Mark> {
+        rounded([left, top], [width, height], &self.disc, color)
+    }
+
     pub fn border(&self, [left, top, width, height]: [i32; 4], color: Rgb) -> Vec<Mark> {
         let line = border(self.scale);
         let radius = i32::from(self.ring.size[0] / 2);
         if width < 2 * radius || height < 2 * radius {
-            return vec![]; // the window is too small for one
+            // There's no room for the corners.
+            let [across, down] = [[width, line], [line, height]];
+            let corners = [([left, top], across), ([left, top + height - line], across)];
+            let sides = [([left, top], down), ([left + width - line, top], down)];
+            let fits = width >= 2 * line && height >= 2 * line;
+            let lines = corners.into_iter().chain(sides).filter(|_| fits);
+            return lines.map(|([x, y], [width, height])| solid([x, y, width, height], color)).collect();
         }
         let mark = |[x, y]: [i32; 2], [width, height]: [i32; 2], image| Mark {
             at: [x, y].map(|at| i16::try_from(at).unwrap_or(i16::MAX)),
@@ -78,6 +91,11 @@ impl Look {
             mark([left + width - line, top + radius], down, None),
         ]
     }
+}
+
+pub fn solid([left, top, width, height]: [i32; 4], color: Rgb) -> Mark {
+    let at = [left, top].map(|at| i16::try_from(at).unwrap_or(i16::MAX));
+    Mark { at, size: [width, height].map(|length| u16::try_from(length).unwrap_or(0)), color, image: None }
 }
 
 fn ring(radius: u16, thick: u16) -> Image {
@@ -142,10 +160,18 @@ mod tests {
     }
 
     #[test]
-    fn a_window_with_no_room_has_no_border() {
+    fn with_no_room_for_its_corners_a_border_has_none_and_with_hardly_any_room_there_is_no_border() {
         let look = Look::new(2.0);
-        for area in [[0; 4], [16, 16, 20, 400], [16, 16, 400, 10], [16, 16, -5, -5]] {
+        for area in [[0; 4], [16, 16, 3, 400], [16, 16, -5, -5]] {
             assert_eq!(look.border(area, [0; 3]), []);
+        }
+        for area in [[16, 16, 20, 400], [16, 16, 400, 10]] {
+            let marks = look.border(area, [0; 3]);
+            let edge = |axis: usize| {
+                let ends = marks.iter().map(|mark| i32::from(mark.at[axis]) + i32::from(mark.size[axis]));
+                [marks.iter().map(|mark| i32::from(mark.at[axis])).min().unwrap(), ends.max().unwrap()]
+            };
+            assert_eq!([edge(0), edge(1)], [0, 1].map(|axis| [area[axis], area[axis] + area[2 + axis]]));
         }
     }
 }

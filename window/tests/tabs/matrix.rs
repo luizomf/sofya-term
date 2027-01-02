@@ -7,6 +7,7 @@ mod lost;
 mod printed;
 mod restart;
 mod slow;
+mod splits;
 
 use std::{
     io::{self, Read as _, Write as _},

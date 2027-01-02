@@ -29,6 +29,8 @@ pub struct Menu {
     pub of: Item,
     /// The panes of its session at that time, as many as the line says.
     pub session: Vec<u32>,
+    /// The same for its window, or that one shell.
+    pub shells: Vec<u32>,
     pub lines: Vec<Line>,
     /// Where the mouse was, in pixels from the corner of the window.
     pub at: [i32; 2],
@@ -36,9 +38,11 @@ pub struct Menu {
 }
 
 impl Menu {
-    /// For what the cursor is on, which is one pane or a whole session. `is_here` says whether it's on this machine:
-    /// the panel ends nothing on another, see `Panel::end`.
-    pub fn new(rows: &Rows, entry: &Entry, is_session: bool, is_here: bool, at: [i32; 2]) -> Self {
+    /// For what the cursor is on: a shell, a window or a whole session. `is_here` says whether it's on this machine: the
+    /// panel ends nothing on another, see `Panel::end`.
+    pub fn new(rows: &Rows, entry: &Entry, of: Item, is_here: bool, at: [i32; 2]) -> Self {
+        let is_session = matches!(of, Item::Session(_));
+        let shells = if let Item::Window(pane) = of { rows.shells(pane) } else { vec![entry.pane] };
         let line = |choice, text: &str, key, is_apart| Line { choice, text: text.into(), key, is_apart };
         let mut lines = vec![
             line(Choice::Go, "Go There", "⏎", false),
@@ -48,21 +52,24 @@ impl Menu {
             lines.push(line(Choice::Mark, if unseen { "Mark as Seen" } else { "Mark as Not Seen" }, MARKS, false));
         }
         if is_here && !is_session {
+            let all = match rows.shells(entry.pane).len() {
+                all @ 2.. if entry.is_split() => format!(" All {all} Shells"),
+                _ => String::new(),
+            };
             if entry.awake {
-                lines.push(line(Choice::Sleep, "Sleep", "", true));
+                lines.push(line(Choice::Sleep, &format!("Sleep{all}"), "", true));
             }
-            lines.push(line(Choice::End, "End", ENDS, !entry.awake));
+            lines.push(line(Choice::End, &format!("End{all}"), ENDS, !entry.awake));
         }
         let whole = rows.whole(entry.pane);
         let session = whole.as_ref().map_or_default(|(_, panes)| panes.clone());
-        let whole = whole.filter(|(_, panes)| is_here && (is_session || panes.len() > 1));
-        if let Some((name, panes)) = whole {
-            let count = panes.len();
+        let count = rows.count_windows(entry.pane);
+        let whole = whole.filter(|_| is_here && (is_session || count > 1));
+        if let Some((name, _)) = whole {
             let text = format!("End Session {name}, {count} Window{}", if count == 1 { "" } else { "s" });
             lines.push(line(Choice::EndSession, &text, if is_session { ENDS } else { "" }, true));
         }
-        let of = if is_session { Item::Session(entry.pane) } else { Item::Window(entry.pane) };
-        Self { of, session, lines, at, lit: None }
+        Self { of, session, shells, lines, at, lit: None }
     }
 
     /// Moves to the next line, or to the one before. Goes round at the ends.

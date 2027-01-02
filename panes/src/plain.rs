@@ -1,5 +1,6 @@
 //! Plain sessions: those that nobody asked for. A new tab begins one, and shows it as a terminal with nothing around
-//! it. A session is plain while it has one window, and neither of the two has a name that somebody gave.
+//! it. A session is plain while it has one window, and neither of the two has a name that somebody gave. This file is
+//! about those with a single shell, and `closing.rs` about what shows with others.
 //!
 //! If a plain session is closed while its shell only waits, it leaves the list, as a tab of any terminal does. Apart
 //! from this and `List::end_after_ssh`, Sofya only ends a shell that a window has shown when somebody says so. So if
@@ -18,7 +19,7 @@ use std::{
 
 use sofya_wire::{COMMANDS, Details, Status};
 
-use crate::{List, Pane, free_session, list::Turn, session};
+use crate::{List, Pane, Window, Windows, free_session, list::Turn, session};
 
 /// Programs that wait for their user when they run nothing.
 pub const SHELLS: [&str; 12] =
@@ -50,17 +51,18 @@ impl Pane {
     }
 }
 
-#[must_use]
-pub fn is_plain(panes: &[Pane], name: &str) -> bool {
-    let mut windows = session(panes, name);
-    windows.next().is_some_and(Pane::is_unnamed) && windows.next().is_none()
+/// Whether a session is plain and has a single shell. One that shows with others is never covered, and ends only as
+/// `closing.rs` says. An older app that closes its tab would take it from beside them.
+pub fn is_plain_and_alone(panes: &[Pane], name: &str) -> bool {
+    let mut shells = session(panes, name);
+    shells.next().is_some_and(Pane::is_unnamed) && shells.next().is_none()
 }
 
 /// Whether this session gives up its name to one that somebody wants to call so. One that a command uses doesn't, or
 /// the next command would type in the wrong session.
 #[must_use]
-pub fn gives_way(panes: &[Pane], name: &str) -> bool {
-    is_plain(panes, name) && session(panes, name).all(|pane| !pane.kept)
+pub fn gives_way(windows: &Windows<'_>, name: &str) -> bool {
+    windows.is_plain(name) && windows.session(name).flat_map(Window::panes).all(|pane| !pane.kept)
 }
 
 /// The name that Sofya found for a session, unless one of its windows says that somebody gave it one.
@@ -91,8 +93,8 @@ impl List {
     ///  # Errors
     ///  When the list can't be read or changed.
     pub fn free_name(&self, name: &str) -> io::Result<()> {
-        let panes = self.read()?;
-        if gives_way(&panes, name) {
+        let (panes, splits) = self.read_windows()?;
+        if gives_way(&Windows::of(&panes, &splits), name) {
             // If somebody was faster, the name is just taken.
             let _ = self.unname_session(name, &free_session(name, &panes))?;
         }
@@ -116,7 +118,7 @@ impl List {
     pub(crate) fn end_if(
         &self,
         number: u32,
-        may: fn(&Self, u32) -> io::Result<bool>,
+        may: impl Fn(&Self, u32) -> io::Result<bool>,
         untouched: bool,
     ) -> io::Result<bool> {
         if !may(self, number)? || !self.is_out_of_sight(number) || !self.is_idle(number) {
@@ -138,6 +140,12 @@ impl List {
         self.drop_in_turn(number, &turn, may)
     }
 
+    /// Takes a pane that is asleep off the list, if the list says that it `may` go.
+    pub(crate) fn drop_if(&self, number: u32, may: impl Fn(&Self, u32) -> io::Result<bool>) -> io::Result<bool> {
+        let turn = self.lock()?;
+        self.drop_in_turn(number, &turn, may)
+    }
+
     /// The same for a pane whose tab was just closed, but one that is asleep goes too, as it has nothing to lose. Those
     /// are the panes of a tab that nobody has been to since the app opened.
     ///
@@ -147,8 +155,7 @@ impl List {
         if self.knock(number)?.is_some() {
             return self.end_plain(number);
         }
-        let turn = self.lock()?;
-        self.drop_in_turn(number, &turn, Self::may_end)
+        self.drop_if(number, Self::may_end)
     }
 
     /// Puts a pane to sleep if nothing would be lost with its shell, and otherwise does nothing. Whether something runs
@@ -240,7 +247,8 @@ impl List {
     }
 
     /// Whether a window may still show it: its server says so, or doesn't answer in time.
-    fn may_be_shown(&self, number: u32) -> bool {
+    #[must_use]
+    pub fn may_be_shown(&self, number: u32) -> bool {
         let is_out_of_sight = |status: Option<Status>| status.is_some_and(|status| !status.shown);
         !matches!(self.process(number), Ok(None)) && !self.status_within(number, AGAIN).is_ok_and(is_out_of_sight)
     }
@@ -261,7 +269,7 @@ impl List {
 
     /// Whether nothing would be lost with its shell. The ssh of a covered pane is no loss either, since its user left
     /// by another way.
-    fn is_idle(&self, number: u32) -> bool {
+    pub(crate) fn is_idle(&self, number: u32) -> bool {
         self.is_way(number).unwrap_or_default() && self.has_only_its_ssh(number) || self.waits(number)
     }
 
@@ -293,13 +301,13 @@ impl List {
                 (is_shell || is_way)
                     && pane.ended.is_none()
                     && pane.conversation.is_none()
-                    && is_plain(&panes, &pane.session)
+                    && is_plain_and_alone(&panes, &pane.session)
             }))
     }
 
     /// Takes a pane that is asleep off the list, if it still may go. Meanwhile somebody may have given it a name or
     /// another window, or be waking it.
-    fn drop_in_turn(&self, number: u32, turn: &Turn, may: fn(&Self, u32) -> io::Result<bool>) -> io::Result<bool> {
+    fn drop_in_turn(&self, number: u32, turn: &Turn, may: impl Fn(&Self, u32) -> io::Result<bool>) -> io::Result<bool> {
         if !may(self, number)? {
             return Ok(false);
         }
@@ -323,7 +331,7 @@ impl List {
     }
 
     /// Whether no window shows it, now or in a moment. Its server may not have noticed yet that a window was closed.
-    fn is_out_of_sight(&self, number: u32) -> bool {
+    pub(crate) fn is_out_of_sight(&self, number: u32) -> bool {
         let end = Instant::now() + PATIENCE;
         loop {
             match self.status_within(number, PATIENCE) {

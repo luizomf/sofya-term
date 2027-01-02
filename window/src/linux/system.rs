@@ -113,13 +113,14 @@ pub fn attributes(attributes: WindowAttributes) -> WindowAttributes {
     }
 }
 
-pub fn dress_new(window: &Window, take_drop: impl Fn(Vec<Piece>) + Send + 'static) {
-    let take = move |dropped| {
-        take_drop(match dropped {
+pub fn dress_new(window: &Window, take_drop: impl Fn(Vec<Piece>, [f64; 2]) + Send + 'static) {
+    let take = move |dropped, at| {
+        let pieces = match dropped {
             Dropped::Addresses(list) => listed(&list),
             Dropped::Text(text) => vec![Piece::Text(text)],
             Dropped::Nothing => vec![],
-        });
+        };
+        take_drop(pieces, at);
     };
     if let Some(desktop) = DESKTOP.get() {
         desktop.take_drops(window, take);

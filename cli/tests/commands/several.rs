@@ -105,6 +105,14 @@ fn the_list_says_how_each_one_is() {
         assert!(line.contains(has) && line.ends_with(end), "{line}");
     }
     assert_eq!(home.run(&["list-panes", "-a"]).unwrap(), listed);
+
+    // A window of several says it of each, or whoever looks would miss one that asks.
+    home.with_zsh(&["join-pane", "-s", "%4", "-t", "%2"]);
+    home.with_zsh(&["join-pane", "-s", "%3", "-t", "%2"]);
+    let listed = home.run(&["list-windows", "-a"]).unwrap();
+    let line = listed.lines().nth(1).unwrap();
+    assert!(line.contains(" %2 awake zsh "), "{line}");
+    assert!(line.ends_with(" (two words) [3 panes]: %2 ended 3, %4 blocked question which one"), "{line}");
 }
 
 #[test]
@@ -115,6 +123,6 @@ fn the_help_of_a_command_comes_either_way() {
     assert_eq!(home.run(&["help", "type"]).unwrap(), help);
     assert_eq!(home.run(&["help", "lsw"]), home.run(&["list-windows", "--help"]), "by any of its names");
     assert_eq!(home.run(&["help"]), home.run(&["--help"]));
-    let (code, why) = home.run(&["help", "split-window"]).unwrap_err();
-    assert!(code == 2 && why.contains("there's no split-window here"), "{why}");
+    let (code, why) = home.run(&["help", "copy-mode"]).unwrap_err();
+    assert!(code == 2 && why.contains("there's no copy-mode here"), "{why}");
 }

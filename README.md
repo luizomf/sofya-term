@@ -134,7 +134,7 @@ It writes down the name and folder of each window, the command that you began it
 in it. So keep passwords out of that command. What you type at a prompt and what programs print is only in memory.
 [Permissions](docs/permissions.md) has the rest, with the one way in which it's [less safe than Ghostty](docs/permissions.md#less-safe-than-in-ghostty).
 
-There are no splits yet: `Cmd+N` opens a second window to put beside the first. No other prefix than `Ctrl+B`, no remapping of
+No other prefix than `Ctrl+B`, no remapping of
 keys, no plugins, no ligatures, no Windows. You choose a [font and a theme](docs/settings.md). It has one user so far, me, on a Mac.
 On Linux it was tried on Fedora with KDE.
 

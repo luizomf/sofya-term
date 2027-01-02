@@ -1,7 +1,9 @@
 //! What the panel lists, and the pane that the cursor is on. Nothing here draws, or knows of servers.
 //!
-//! On top are the panes that are awake, one in each row. Below them is what sleeps, a line for each session, with its
-//! panes side by side. A search gives each pane that it finds a row.
+//! On top are the windows that are awake, one in each row. Below them is what sleeps, a line for each session, with its
+//! windows side by side. A search gives each window that it finds a row.
+//!
+//! A window is one entry. If it has several shells, each has a line of its own below that, where the cursor goes too.
 //!
 //! Both parts are sorted by machine, with this one first, then by session and number, so that a pane is always where it
 //! was. If there are more machines than one, each has a heading.
@@ -18,7 +20,8 @@
 
 use std::{
     cmp::Reverse,
-    collections::HashSet,
+    collections::{HashMap, HashSet},
+    iter,
     path::{Path, PathBuf},
 };
 
@@ -30,9 +33,12 @@ use crate::calls::Sign;
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 #[expect(clippy::struct_excessive_bools, reason = "each tells of something else")]
 pub struct Entry {
+    /// A window is known by its first pane.
     pub pane: u32,
-    /// In its session, from 1. It's 0 for the only pane of a session with no name, and isn't shown.
+    /// That of its window in the session, from 1. It's 0 in a session with no name, and isn't shown.
     pub number: usize,
+    /// What a command calls it, as `home:1`. On another machine that's without the machine.
+    pub address: String,
     pub name: String,
     /// Empty if it would say nothing new.
     pub title: String,
@@ -62,6 +68,13 @@ pub struct Entry {
     pub visited: u64,
     /// Its user ended it here, and may still have it back.
     pub ended: bool,
+    /// Its shells, if it has several. Each is an entry like this one, with the number of the window.
+    pub splits: Vec<Self>,
+}
+
+/// The one of these shells whose sign their window shows, or the last one used if none has any.
+fn speaker(splits: &[Entry]) -> Option<&Entry> {
+    splits.iter().max_by_key(|one| (one.shown_sign().and_then(|sign| sign.state(one.awake)), one.visited))
 }
 
 impl Entry {
@@ -69,6 +82,54 @@ impl Entry {
     /// that nobody wakes one by accident.
     const fn use_order(&self) -> (bool, bool, bool, Reverse<u64>) {
         (!self.here, self.visited == 0, !self.awake, Reverse(self.visited))
+    }
+
+    /// Makes one of the shells of a window. Of those, it has the sign that its tab shows too, and the last use.
+    pub fn with(self, splits: Vec<Self>) -> Self {
+        let any = |has: fn(&Self) -> bool| splits.iter().any(has);
+        let first = speaker(&splits);
+        let (sign, unseen) = first.map_or_default(|one| (one.shown_sign(), one.unseen));
+        Self {
+            awake: any(|one| one.awake),
+            away: any(|one| one.away),
+            rang: any(|one| one.rang),
+            printed: any(|one| one.printed),
+            here: any(|one| one.here),
+            sign,
+            unseen,
+            visited: splits.iter().map(|one| one.visited).max().unwrap_or(0),
+            agent: None,
+            words: String::new(),
+            since: None,
+            title: String::new(),
+            host: false,
+            splits,
+            ..self
+        }
+    }
+
+    /// The pane that a mark is for. The row of a window with several shells says how one of them is.
+    pub fn marked_pane(&self) -> u32 {
+        speaker(&self.splits).map_or(self.pane, |one| one.pane)
+    }
+
+    /// Its sign, if that shows while it's awake or asleep, as it is.
+    fn shown_sign(&self) -> Option<Sign> {
+        self.sign.filter(|sign| sign.state(self.awake).is_some())
+    }
+
+    pub const fn is_split(&self) -> bool {
+        !self.splits.is_empty()
+    }
+
+    /// Each of its shells, or this one if it's the only one.
+    fn shells(&self) -> impl Iterator<Item = &Self> {
+        let alone = (!self.is_split()).then_some(self);
+        self.splits.iter().chain(alone)
+    }
+
+    fn has(&self, pane: u32) -> bool {
+        self.shells().any(|shell| shell.pane == pane)
     }
 
     /// What it takes to go there. Waking a pane is the most.
@@ -102,13 +163,20 @@ impl Session {
     }
 
     fn has(&self, pane: u32) -> bool {
-        self.entries.iter().any(|entry| entry.pane == pane)
+        self.entries.iter().any(|entry| entry.has(pane))
+    }
+
+    fn shells(&self) -> impl Iterator<Item = &Entry> {
+        self.entries.iter().flat_map(Entry::shells)
     }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Item {
+    /// A window, by its first pane, with all its shells.
     Window(u32),
+    /// One of the shells of a window that has several.
+    Split(u32),
     /// The whole session of this pane. Only the cursor is ever on it, and the pane is where it came from.
     Session(u32),
     /// A folder where a session could begin.
@@ -129,7 +197,7 @@ impl Item {
     }
 }
 
-/// What was ended at once: a pane or a whole session.
+/// What was ended at once: a shell, a window or a whole session.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Ended {
     name: String,
@@ -137,6 +205,8 @@ struct Ended {
     panes: Vec<u32>,
     /// How many there were at first.
     count: usize,
+    /// How many windows those were.
+    windows: usize,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -167,7 +237,8 @@ pub struct Row {
     pub lit: Lit,
 }
 
-/// What is shown together: a pane in a row of its own, the panes of a session side by side, or a folder.
+/// What is shown together: a window in a row of its own, and the lines of its shells if it has several, the windows of a
+/// session side by side, or a folder.
 #[expect(clippy::struct_excessive_bools, reason = "each tells of something else")]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Group {
@@ -177,7 +248,7 @@ pub struct Group {
     /// It's among the panes that sleep.
     pub is_below: bool,
     pub is_line: bool,
-    /// Its only pane has two lines, the second for what goes on there.
+    /// Its window has two lines, the second for what goes on there, or one for each of its shells.
     pub is_card: bool,
     /// Its machine is in a heading above it, and so not in the row.
     pub is_headed: bool,
@@ -229,7 +300,7 @@ const NEW: &str = "new session";
 pub struct Rows {
     /// In the order of the lines below.
     sessions: Vec<Session>,
-    /// The panes on top, in order. All others are below.
+    /// The windows on top, in order. All others are below.
     top: Vec<u32>,
     folders: Vec<PathBuf>,
     query: String,
@@ -274,18 +345,26 @@ impl Rows {
     /// Whether the cursor is on this one, or on its session.
     pub fn is_chosen(&self, item: &Item) -> bool {
         match (&self.cursor, item) {
-            (Some(Item::Session(from)), Item::Window(pane)) => {
-                !self.is_ended(*pane) && self.session_of(*from).is_some_and(|session| session.has(*pane))
+            (Some(Item::Session(from)), Item::Window(pane) | Item::Split(pane)) => {
+                !self.is_over_item(item) && self.session_of(*from).is_some_and(|session| session.has(*pane))
             }
             (cursor, item) => cursor.as_ref() == Some(item),
         }
     }
 
-    /// Where Enter goes: for a session, to the pane where its user was last.
+    /// Where Enter goes: for a session or a window, to the shell where its user was last.
     pub fn target(&self) -> Option<Item> {
-        let Some(Item::Session(pane)) = self.cursor else { return self.cursor.clone() };
-        let entries = self.session_of(pane)?.entries.iter().filter(|entry| !self.is_ended(entry.pane));
-        entries.min_by_key(|entry| entry.use_order()).map(|entry| Item::Window(entry.pane))
+        let shells: Vec<_> = match self.cursor {
+            Some(Item::Session(pane)) => self.session_of(pane)?.shells().collect(),
+            Some(Item::Window(pane)) => self.window_of(pane)?.shells().collect(),
+            _ => return self.cursor.clone(),
+        };
+        let shells = shells.into_iter().filter(|shell| !self.is_ended(shell.pane));
+        shells.min_by_key(|shell| shell.use_order()).map(|shell| Item::Window(shell.pane))
+    }
+
+    fn window_of(&self, pane: u32) -> Option<&Entry> {
+        self.sessions.iter().flat_map(|session| &session.entries).find(|entry| entry.has(pane))
     }
 
     fn session_of(&self, pane: u32) -> Option<&Session> {
@@ -295,17 +374,53 @@ impl Rows {
     /// The name of the session of this pane, and its panes that weren't ended here.
     pub fn whole(&self, pane: u32) -> Option<(&str, Vec<u32>)> {
         let session = self.session_of(pane)?;
-        let panes = session.entries.iter().map(|entry| entry.pane).filter(|pane| !self.is_ended(*pane)).collect();
+        let panes = session.shells().map(|shell| shell.pane).filter(|pane| !self.is_ended(*pane)).collect();
         Some((&session.name, panes))
     }
 
-    /// Whether other panes are left in the session of this one.
+    /// The window of this pane, by its first one.
+    pub fn window(&self, pane: u32) -> Option<u32> {
+        self.window_of(pane).map(|window| window.pane)
+    }
+
+    /// The shells of the window of this pane that weren't ended here.
+    pub fn shells(&self, pane: u32) -> Vec<u32> {
+        let shells = self.window_of(pane).into_iter().flat_map(Entry::shells);
+        shells.map(|shell| shell.pane).filter(|pane| !self.is_ended(*pane)).collect()
+    }
+
+    /// How many windows have any of these.
+    pub fn count_windows_with(&self, panes: &[u32]) -> usize {
+        let entries = self.sessions.iter().flat_map(|session| &session.entries);
+        entries.filter(|entry| panes.iter().any(|pane| entry.has(*pane))).count()
+    }
+
+    /// How many windows are left in the session of this pane.
+    pub fn count_windows(&self, pane: u32) -> usize {
+        self.session_of(pane).map_or(0, |one| one.entries.iter().filter(|entry| !self.is_over_entry(entry)).count())
+    }
+
+    /// Whether other windows are left in the session of this one.
     pub fn has_others(&self, pane: u32) -> bool {
-        self.whole(pane).is_some_and(|(_, panes)| panes.len() > 1)
+        self.count_windows(pane) > 1
     }
 
     pub fn is_ended(&self, pane: u32) -> bool {
         self.ended.iter().any(|ended| ended.panes.contains(&pane))
+    }
+
+    /// Whether all its shells were ended here.
+    fn is_over_entry(&self, entry: &Entry) -> bool {
+        entry.shells().all(|shell| self.is_ended(shell.pane))
+    }
+
+    /// Whether this was ended here: a shell, or a window with all it had.
+    pub fn is_over_item(&self, item: &Item) -> bool {
+        match item {
+            Item::Window(pane) => self.window_of(*pane).is_some_and(|entry| self.is_over_entry(entry)),
+            Item::Split(pane) => self.is_ended(*pane),
+            _ => false,
+        }
     }
 
     /// Crosses these out. If the cursor was on one of them, it goes on to the next.
@@ -315,14 +430,15 @@ impl Rows {
             return;
         }
         let all: Vec<_> = self.lines().concat().into_iter().cloned().collect();
-        let entries = self.sessions.iter().flat_map(|session| &session.entries);
-        self.slept.extend(entries.filter(|entry| panes.contains(&entry.pane) && !entry.awake).map(|entry| entry.pane));
-        self.ended.push(Ended { name, is_session, count: panes.len(), panes });
+        let shells = self.sessions.iter().flat_map(Session::shells);
+        self.slept.extend(shells.filter(|shell| panes.contains(&shell.pane) && !shell.awake).map(|shell| shell.pane));
+        let windows = self.count_windows_with(&panes);
+        self.ended.push(Ended { name, is_session, count: panes.len(), windows, panes });
         self.arrange();
-        let is_left = |item: &&Item| !matches!(item, Item::Window(pane) if self.is_ended(*pane));
+        let is_left = |item: &&Item| !self.is_over_item(item);
         let cursor = self.cursor.as_ref().map(Item::anchor);
         if let Some(at) = all.iter().position(|item| Some(item) == cursor.as_ref()) {
-            let is_window = |item: &&Item| is_left(item) && matches!(item, Item::Window(_));
+            let is_window = |item: &&Item| is_left(item) && matches!(item, Item::Window(_) | Item::Split(_));
             let (before, after) = all.split_at(at);
             let next = after.iter().find(is_window).or_else(|| before.iter().rev().find(is_window));
             let is_over = !is_left(&&all[at]);
@@ -338,9 +454,17 @@ impl Rows {
         let Some(Ended { is_session, panes, .. }) = self.ended.pop() else { return false };
         self.slept.retain(|pane| !panes.contains(pane));
         self.arrange();
-        let back = |pane: &u32| self.entries().any(|row| row.item == Item::Window(*pane));
-        if let Some(pane) = panes.into_iter().find(back) {
-            self.cursor = Some(if is_session { Item::Session(pane) } else { Item::Window(pane) });
+        let shows = |item: &Item| self.entries().any(|row| row.item == *item);
+        let back = |pane: u32| {
+            let window = self.window_of(pane)?;
+            let is_whole = window.shells().all(|shell| panes.contains(&shell.pane));
+            Some(if is_whole { Item::Window(window.pane) } else { Item::Split(pane) })
+        };
+        if let Some(item) = panes.iter().filter_map(|pane| back(*pane)).find(shows) {
+            self.cursor = Some(match item {
+                Item::Window(pane) if is_session => Item::Session(pane),
+                item => item,
+            });
         }
         true
     }
@@ -350,11 +474,26 @@ impl Rows {
         let several = |count: usize| format!("{count} window{}", if count == 1 { "" } else { "s" });
         match self.ended.as_slice() {
             [] => None,
-            [Ended { name, is_session, panes, count }] if panes.len() == *count => {
-                let count = if *is_session { format!(", {}", several(*count)) } else { String::new() };
+            [Ended { name, is_session, panes, count, windows }] if panes.len() == *count => {
+                let count = match count {
+                    _ if *is_session => format!(", {}", several(*windows)),
+                    1 => String::new(),
+                    all => format!(", {all} shells"),
+                };
                 Some(format!("Ended {name}{count}"))
             }
-            all => Some(format!("Ended {}", several(all.iter().map(|one| one.panes.len()).sum()))),
+            all => {
+                let panes: HashSet<_> = all.iter().flat_map(|one| &one.panes).collect();
+                let entries = self.sessions.iter().flat_map(|session| &session.entries);
+                let touched = entries.filter(|entry| panes.iter().any(|pane| entry.has(**pane)));
+                let touched: Vec<_> = touched.collect();
+                let are_whole = touched.iter().all(|entry| self.is_over_entry(entry));
+                Some(if are_whole {
+                    format!("Ended {}", several(touched.len()))
+                } else {
+                    format!("Ended {} shell{}", panes.len(), if panes.len() == 1 { "" } else { "s" })
+                })
+            }
         }
     }
 
@@ -368,7 +507,7 @@ impl Rows {
 
     /// Drops those that are gone by now, and those that somebody woke since: they belong to whoever is in there.
     fn follow_ended(&mut self) {
-        let entries: Vec<_> = self.sessions.iter().flat_map(|session| &session.entries).collect();
+        let entries: Vec<_> = self.sessions.iter().flat_map(Session::shells).collect();
         let Self { ended, slept, .. } = self;
         for one in ended.iter_mut() {
             one.panes.retain(|pane| {
@@ -380,8 +519,9 @@ impl Rows {
         *slept = entries.iter().filter(|entry| !entry.awake && is_ended(entry.pane)).map(|entry| entry.pane).collect();
     }
 
+    /// How many windows and folders it lists.
     pub fn count(&self) -> usize {
-        self.groups.iter().map(|group| group.rows.len()).sum()
+        self.entries().filter(|row| !matches!(row.item, Item::Split(_))).count()
     }
 
     /// Puts all in order. The cursor goes to the pane where the user was before this one, so opening the panel and
@@ -406,27 +546,34 @@ impl Rows {
         self.arrange();
     }
 
-    /// The panes that are awake, by their last use.
+    /// The windows that are awake, by their last use, each by the shell where one goes to it: see `stop`.
     pub fn by_use(&self) -> Vec<u32> {
         let entries = self.sessions.iter().flat_map(|session| &session.entries);
-        let mut awake: Vec<_> = entries.filter(|entry| entry.awake).collect();
-        awake.sort_by_key(|entry| entry.use_order());
-        awake.into_iter().map(|entry| entry.pane).collect()
+        let stops = entries.filter_map(|entry| Some((entry, self.stop(entry).filter(|stop| stop.awake)?)));
+        let mut awake: Vec<_> = stops.collect();
+        awake.sort_by_key(|(entry, _)| entry.use_order());
+        awake.into_iter().map(|(_, stop)| stop.pane).collect()
     }
 
-    /// Only these, in this order, as they look beside the terminal, with the cursor on `lit`. The machine is in the row,
-    /// since a heading goes over several.
+    /// Only the windows of these panes, in this order, as they look beside the terminal, with the cursor on that of
+    /// `lit`. The machine is in the row, since a heading goes over several.
     pub fn only(&self, panes: &[u32], lit: u32) -> Self {
-        let mut only = Self { sessions: self.sessions.clone(), top: panes.to_vec(), beside: true, ..Self::default() };
+        let mut top = vec![];
+        for window in panes.iter().filter_map(|pane| self.window(*pane)) {
+            if !top.contains(&window) {
+                top.push(window);
+            }
+        }
+        let mut only = Self { sessions: self.sessions.clone(), top, beside: true, ..Self::default() };
         only.arrange();
         only.groups.iter_mut().for_each(|group| group.is_headed = false);
-        only.cursor = Some(Item::Window(lit));
+        only.light(lit);
         only
     }
 
-    /// Puts the cursor on this pane, wherever it's listed.
+    /// Puts the cursor on the window of this pane, wherever it's listed.
     pub fn light(&mut self, pane: u32) {
-        self.cursor = Some(Item::Window(pane));
+        self.cursor = Some(Item::Window(self.window(pane).unwrap_or(pane)));
     }
 
     /// A search has no headings, since it's sorted by how well each one matches.
@@ -438,6 +585,8 @@ impl Rows {
     /// others of its machine on top, and a new session below goes first. Beside the terminal a pane that wakes also
     /// goes to the top, or it would be behind the line of those that sleep, though its user may be in it.
     pub fn follow(&mut self, now: Vec<Session>) {
+        let entries = self.sessions.iter().flat_map(|session| &session.entries).filter(|entry| entry.is_split());
+        let before = entries.map(|entry| (entry.pane, entry.shells().map(|shell| shell.pane).collect())).collect();
         let known: HashSet<_> =
             self.sessions.iter().flat_map(|session| &session.entries).map(|entry| entry.pane).collect();
         let mut now: Vec<_> = now.into_iter().map(Some).collect();
@@ -456,10 +605,35 @@ impl Rows {
             let first = self.sessions.iter().position(|session| session.host == new.host);
             self.sessions.insert(first.unwrap_or(self.sessions.len()), new);
         }
-        self.top.retain(|pane| self.sessions.iter().any(|session| session.has(*pane)));
+        self.name_again(&before);
         self.raise(|rows, pane| rows.beside || !known.contains(&pane));
         self.follow_ended();
         self.rearrange();
+    }
+
+    /// A window goes by its first pane, which may be another one now: the first may have ended, or is a window of its own.
+    /// `before` has the shells of each that had several.
+    fn name_again(&mut self, before: &HashMap<u32, Vec<u32>>) {
+        let window = |pane: &u32| {
+            let others = before.get(pane).into_iter().flatten();
+            iter::once(pane).chain(others).find_map(|pane| self.window(*pane))
+        };
+        let top: Vec<_> = self.top.iter().filter_map(window).collect();
+        let cursor = match &self.cursor {
+            Some(Item::Window(pane)) => window(pane).map(Item::Window),
+            Some(Item::Session(pane)) => window(pane).map(Item::Session),
+            Some(Item::Split(pane)) => {
+                self.window_of(*pane).filter(|window| !window.is_split()).map(|window| Item::Window(window.pane))
+            }
+            _ => None,
+        };
+        self.cursor = cursor.or_else(|| self.cursor.take());
+        self.top.clear();
+        for pane in top {
+            if !self.top.contains(&pane) {
+                self.top.push(pane);
+            }
+        }
     }
 
     /// Moves these panes to the top, if they're awake, after the others of their machine.
@@ -499,23 +673,41 @@ impl Rows {
         self.entries().filter_map(|row| row.entry.since)
     }
 
-    /// The panes on top, in order, without those that were ended here, and the one of them where the user is.
+    /// The windows on top, in order, each by the shell where one goes to it, without those that were ended here, and
+    /// the one of them where the user is.
     pub fn top(&self) -> (Vec<u32>, Option<u32>) {
-        let here = self.on_top().find(|(_, entry)| entry.here).map(|(_, entry)| entry.pane);
-        (self.top.iter().copied().filter(|pane| !self.is_ended(*pane)).collect(), here)
+        let stops = self.on_top().filter_map(|(_, entry)| Some((self.stop(entry)?.pane, entry.here)));
+        let stops: Vec<_> = stops.collect();
+        let here = stops.iter().find(|(_, here)| *here).map(|(stop, _)| *stop);
+        (stops.into_iter().map(|(stop, _)| stop).collect(), here)
     }
 
+    /// The shell by which somebody goes to this window who only means the window: the one where its user is or was
+    /// last, of those that weren't ended here. But one that sleeps comes before all: going to a window wakes every
+    /// shell that it shows, so whoever leaves out what sleeps leaves out the whole window.
+    fn stop<'a>(&self, entry: &'a Entry) -> Option<&'a Entry> {
+        let shells = entry.shells().filter(|shell| !self.is_ended(shell.pane));
+        shells.min_by_key(|shell| (shell.awake, shell.use_order()))
+    }
+
+    /// The same for the window of this pane.
+    pub fn stop_of(&self, pane: u32) -> Option<u32> {
+        self.window_of(pane).and_then(|window| self.stop(window)).map(|stop| stop.pane)
+    }
+
+    /// The shell where the user is.
     pub fn here(&self) -> Option<&Entry> {
-        self.sessions.iter().flat_map(|session| &session.entries).find(|entry| entry.here)
+        self.sessions.iter().flat_map(Session::shells).find(|entry| entry.here)
     }
 
     /// The line of the panes that sleep, unless they're listed. It stays when the last of them was ended here, since
     /// the list would move.
     pub fn fold(&self) -> Option<Fold> {
-        let count = |session| self.below(session).filter(|entry| !self.is_ended(entry.pane)).count();
+        let count = |session| self.below(session).filter(|entry| !self.is_over_entry(entry)).count();
         let below: Vec<_> = self.sessions.iter().map(count).filter(|n| *n > 0).collect();
         let is_there = self.sessions.iter().any(|session| self.below(session).next().is_some());
-        let has_here = self.here().is_some_and(|here| !self.top.contains(&here.pane));
+        let here = self.sessions.iter().flat_map(|session| &session.entries).find(|entry| entry.here);
+        let has_here = here.is_some_and(|here| !self.top.contains(&here.pane));
         let fold = Fold { windows: below.iter().sum(), sessions: below.len(), is_open: self.unfolded, has_here };
         (self.beside && !self.is_searching() && is_there).then_some(fold)
     }
@@ -570,7 +762,7 @@ impl Rows {
         let place = self.lines().iter().position(|line| cursor.as_ref().is_some_and(|one| line.contains(&one)));
         self.arrange();
         let is_on_fold = self.cursor == Some(Item::Fold) && self.fold().is_some();
-        let is_ended = matches!(cursor, Some(Item::Window(pane)) if self.is_ended(pane));
+        let is_ended = cursor.as_ref().is_some_and(|cursor| self.is_over_item(cursor));
         if is_ended || self.chosen().is_none() && !is_on_fold {
             let lines = self.lines();
             let near = place.and_then(|place| lines.get(place.min(lines.len().saturating_sub(1))));
@@ -609,11 +801,18 @@ impl Rows {
 
     /// The entry with whether it was ended here.
     fn marked(&self, entry: &Entry) -> Entry {
-        Entry { ended: self.is_ended(entry.pane), ..entry.clone() }
+        Entry { ended: self.is_over_entry(entry), ..entry.clone() }
+    }
+
+    /// The lines of its shells, if it has several.
+    fn lines_of<'a>(&'a self, entry: &'a Entry) -> impl Iterator<Item = Row> + 'a {
+        let line =
+            |split: &Entry| Row { item: Item::Split(split.pane), entry: self.marked(split), lit: Lit::default() };
+        entry.splits.iter().map(line)
     }
 
     fn is_over(&self, session: &Session) -> bool {
-        session.entries.iter().all(|entry| self.is_ended(entry.pane))
+        session.entries.iter().all(|entry| self.is_over_entry(entry))
     }
 
     /// What to show without a search.
@@ -622,7 +821,8 @@ impl Rows {
         let group = |session: &Session, is_line: bool, entries: Vec<&Entry>| {
             let row =
                 |entry: &&Entry| Row { item: Item::Window(entry.pane), entry: self.marked(entry), lit: Lit::default() };
-            let rows = entries.iter().map(row).collect();
+            let lines = entries.iter().filter(|_| !is_line).flat_map(|entry| self.lines_of(entry));
+            let rows = entries.iter().map(row).chain(lines).collect();
             let is_over = self.is_over(session);
             let (name, host) = (session.name.clone(), session.host.clone());
             let is_card = self.beside && !is_line;
@@ -654,7 +854,32 @@ impl Rows {
         found.into_iter().map(|(_, group)| group).collect()
     }
 
+    /// A window that matches shows with all its shells. Else it shows with those that do.
     fn find_window(&self, session: &Session, entry: &Entry) -> Option<(Order, Group)> {
+        let whole = self.find_entry(session, entry);
+        if !entry.is_split() {
+            return whole;
+        }
+        let mut found: Vec<_> = entry.splits.iter().filter_map(|split| self.find_entry(session, split)).collect();
+        for (_, group) in &mut found {
+            for row in &mut group.rows {
+                row.item = Item::Split(row.entry.pane);
+            }
+        }
+        let order = whole.iter().chain(&found).map(|(order, _)| *order).min()?;
+        if let Some((_, mut group)) = whole {
+            group.rows.extend(self.lines_of(entry));
+            return Some((order, group));
+        }
+        let mut group = found.first()?.1.clone();
+        group.is_below = !self.top.contains(&entry.pane);
+        group.is_card = self.beside && !group.is_below;
+        let window = Row { item: Item::Window(entry.pane), entry: self.marked(entry), lit: Lit::default() };
+        group.rows = iter::once(window).chain(found.into_iter().flat_map(|(_, group)| group.rows)).collect();
+        Some((order, group))
+    }
+
+    fn find_entry(&self, session: &Session, entry: &Entry) -> Option<(Order, Group)> {
         let long = session.name.chars().count();
         let Entry { name, title, host, folder, .. } = entry;
         let number = entry.digits();
@@ -701,15 +926,18 @@ impl Rows {
         let Item::Window(pane) = *first else { return Some(first.clone()) };
         let session = self.sessions.iter().find(|session| session.has(pane))?;
         let rows = self.entries().filter(|row| !row.entry.ended);
-        let rows = rows.filter(|row| matches!(row.item, Item::Window(pane) if session.has(pane)));
-        let best = rows.min_by_key(|row| {
-            let order = self.find_window(session, &row.entry).map(|(order, _)| order);
-            (order, !has_all_of(&self.query, &row.entry.name), row.entry.effort(), row.entry.use_order())
-        });
-        best.map(|row| row.item.clone())
+        let rows = rows.filter(|row| matches!(row.item, Item::Window(pane) | Item::Split(pane) if session.has(pane)));
+        // One of several shells only if it matches better than its window.
+        let best =
+            rows.filter_map(|row| Some((row, self.find_entry(session, &row.entry)?.0))).min_by_key(|(row, order)| {
+                let is_part = matches!(row.item, Item::Split(_));
+                let entry = &row.entry;
+                (*order, !has_all_of(&self.query, &entry.name), is_part, entry.effort(), entry.use_order())
+            });
+        best.map(|(row, _)| row.item.clone())
     }
 
-    /// The lines that up and down go through: rows, sessions with their panes side by side, and the line of those that
+    /// The lines that up and down go through: rows, the shells of a window below it, sessions with their panes side by side, and the line of those that
     /// sleep. What was ended is in none.
     fn lines(&self) -> Vec<Vec<&Item>> {
         let mut lines: Vec<Vec<_>> = vec![];
@@ -747,6 +975,7 @@ impl Rows {
         let only_top = self.beside && !self.top.is_empty();
         let groups = self.groups.iter().filter(|group| !(only_top && group.is_line));
         let rows = groups.flat_map(|group| &group.rows).filter(|row| !row.entry.ended);
+        let rows = rows.filter(|row| !matches!(row.item, Item::Split(_)));
         let before = rows.min_by_key(|row| (row.entry.here, row.entry.use_order()));
         before.map(|row| row.item.clone())
     }
@@ -772,6 +1001,11 @@ impl Rows {
                 if next == line { None } else { to(next) }
             }
             Step::Right(1..) if is_on_session => Some(cursor.clone()),
+            // The window of a shell is to the left of it.
+            Step::Right(..=-1) if matches!(cursor, Item::Split(_)) && !self.is_searching() => {
+                let Item::Split(pane) = *cursor else { return };
+                self.window_of(pane).map(|window| Item::Window(window.pane))
+            }
             Step::Right(windows) => {
                 let at = lines[line].iter().position(|item| *item == cursor).unwrap_or(0);
                 // The name of the session is to the left of its first pane.

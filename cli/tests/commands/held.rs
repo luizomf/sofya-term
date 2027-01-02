@@ -263,17 +263,42 @@ sleep 120
 /// The Enter of a message waits until the agent has read the text. A question that came meanwhile isn't answered by it.
 #[test]
 fn the_enter_of_a_message_answers_no_question_that_came_after_its_text() {
-    let home = Home::new("held-asks");
-    fs::write(home.folder.join(".zshrc"), "PS1='%% '\nunset HISTFILE\n").unwrap();
-    fs::write(home.folder.join("asks"), ASKS_AT_ONCE).unwrap();
-    assert_eq!(home.with_zsh(&["new", "-dP", "-F", "#{pane_id}"]), (0, "%1".into()));
-    let there = ["type", "-t", "%1", "--timeout", "20", "--enter"];
-    assert_eq!(home.with_zsh(&[there.as_slice(), &["sh asks"]].concat()), (0, "idle".into()));
-    let (code, said) = home.with_zsh(&[there.as_slice(), &["--no-wait", "hello"]].concat());
-    assert!(code == 1 && said.contains("with no Enter"), "{code}: {said}");
-    thread::sleep(Duration::from_secs(2));
-    assert_eq!(home.file("log"), "it asks\n", "no Enter came");
-    // Whoever saw the question may still answer it.
-    assert_eq!(home.with_zsh(&[there.as_slice(), &["--no-wait", "--anyway", ""]].concat()).0, 0);
-    home.until("the answer", || home.file("log").contains("an Enter answered"));
+    let home = Home::with_one_that_asks("held-asks");
+    home.gets_no_enter_for_its_question("%1");
+}
+
+/// The shell beside another has a server of its own, and holds the Enter the same for whoever writes to it by its place
+/// in the window.
+#[test]
+fn nor_does_it_in_a_shell_beside_another() {
+    let home = Home::with_one_that_asks("held-asks-beside");
+    assert_eq!(home.with_zsh(&["split-window", "-dP", "-F", "#{pane_id}", "-t", "%1"]), (0, "%2".into()));
+    let (_, shells) = home.with_zsh(&["list-panes", "-t", "%1", "-F", "#{session_name}:#{window_index}.#{pane_index}"]);
+    let place = shells.lines().nth(1).unwrap();
+    assert!(place.ends_with(":1.2"), "{shells}");
+    home.gets_no_enter_for_its_question(place);
+    assert_eq!(home.with_zsh(&["type", "-t", "%1", "--enter", "touch beside"]), (0, "ended 0".into()));
+    assert!(home.folder.join("beside").exists(), "the shell that shares the window takes its line");
+}
+
+impl Home {
+    fn with_one_that_asks(name: &str) -> Self {
+        let home = Self::new(name);
+        fs::write(home.folder.join(".zshrc"), "PS1='%% '\nunset HISTFILE\n").unwrap();
+        fs::write(home.folder.join("asks"), ASKS_AT_ONCE).unwrap();
+        assert_eq!(home.with_zsh(&["new", "-dP", "-F", "#{pane_id}"]), (0, "%1".into()));
+        home
+    }
+
+    fn gets_no_enter_for_its_question(&self, target: &str) {
+        let there = ["type", "-t", target, "--timeout", "20", "--enter"];
+        assert_eq!(self.with_zsh(&[there.as_slice(), &["sh asks"]].concat()), (0, "idle".into()));
+        let (code, said) = self.with_zsh(&[there.as_slice(), &["--no-wait", "hello"]].concat());
+        assert!(code == 1 && said.contains("with no Enter"), "{code}: {said}");
+        thread::sleep(Duration::from_secs(2));
+        assert_eq!(self.file("log"), "it asks\n", "no Enter came");
+        // Whoever saw the question may still answer it.
+        assert_eq!(self.with_zsh(&[there.as_slice(), &["--no-wait", "--anyway", ""]].concat()).0, 0);
+        self.until("the answer", || self.file("log").contains("an Enter answered"));
+    }
 }

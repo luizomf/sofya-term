@@ -1,6 +1,6 @@
 //! What was chosen in the menus, done as its key would do it in this window.
 
-use super::TerminalWindow;
+use super::{ALONE, TerminalWindow};
 use crate::{app::Wish, menu::Choice, panel, prefix::Command};
 
 /// The panel shows other windows, and its user might mean one of those.
@@ -20,6 +20,11 @@ impl TerminalWindow {
             Choice::After(Command::Panel) => self.command(Command::Panel),
             Choice::Press(_) | Choice::After(_) if in_panel => {
                 self.remark(IN_PANEL.into());
+                None
+            }
+            // Its key would be the program's, or do something else.
+            Choice::Press(shortcut) if shortcut.needs_several() && !self.tab().group().is_split() => {
+                self.remark(ALONE.into());
                 None
             }
             Choice::Press(shortcut) => self.obey(shortcut),

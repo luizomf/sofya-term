@@ -15,7 +15,7 @@ use crate::{
     app::Options,
     create,
     link::News,
-    painter::{CursorLook, Gpu, Painter, Scene},
+    painter::{Card, CursorLook, Gpu, Painter, Scene},
     sessions::{Named, SpawnRequest, begin},
     view::View,
     window::{SIZE, grid_size, origin},
@@ -48,7 +48,9 @@ pub fn take(options: &Options, path: &Path) -> Outcome<()> {
         }
     }
     let frame = view.frame();
-    let scene = Scene { frame: &frame, cursor: CursorLook::Active, composing: "", link: None, origin };
+    let (pane, cursor) = (view.pane.number, CursorLook::Active);
+    let card = Card { pane, behind: &[], frame: &frame, cursor, composing: "", link: None, origin, area: None };
+    let scene = Scene { background: frame.background, cards: &[card] };
     let pixels = painter.shot([width, height], scene, [&[]; 2])?;
     drop(frame);
     list.kill(view.pane.number)?; // it was only for the picture

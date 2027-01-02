@@ -8,6 +8,7 @@ mod attach;
 mod between;
 mod bring;
 mod calls;
+mod closing;
 mod come;
 mod conversations;
 mod copied;
@@ -35,6 +36,8 @@ mod respawn;
 mod rings;
 mod said;
 mod sizes;
+mod split;
+mod splitting;
 mod trust;
 mod unread;
 mod waits;
@@ -341,10 +344,12 @@ impl App {
         loop {
             let last = self.list.read().unwrap().into_iter().max_by_key(|pane| pane.visited).map(|pane| pane.number);
             let is_here = last == Some(pane) && self.shown() == Some(pane.into());
-            if self.tabs() == tabs && is_here && self.list.process(pane).unwrap().is_some() {
+            let is_awake = self.list.process(pane).unwrap().is_some();
+            if self.tabs() == tabs && is_here && is_awake {
                 return;
             }
-            assert!(Instant::now() < end, "{what}: {:?}, in {last:?} and {:?}", self.tabs(), self.shown());
+            let seen = || format!("{:?}, in {last:?} and {:?}, awake: {is_awake}", self.tabs(), self.shown());
+            assert!(Instant::now() < end, "{what}: {}", seen());
             thread::sleep(Duration::from_millis(20));
         }
     }
@@ -1528,7 +1533,7 @@ fn a_window_opens_with_the_title_bar_that_its_user_asked_for_in_the_last_one() {
     let mut app = App::open_with("bar", |folder| fs::write(folder.join("stays"), "").unwrap());
     app.until_the_shell_answers();
     let lines = app.size()[0];
-    app.press("2 d", "shift+command");
+    app.press("17 t", "option+command");
     let end = Instant::now() + PATIENCE;
     let fewer = loop {
         let now = app.size()[0];
@@ -1547,7 +1552,7 @@ fn a_window_opens_with_the_title_bar_that_its_user_asked_for_in_the_last_one() {
         app.until_the_shell_answers();
         app.until_lines(what, fewer);
     }
-    app.press("2 d", "shift+command");
+    app.press("17 t", "option+command");
     app.until_lines("it goes", lines);
     app.open_again();
     app.until_the_shell_answers();

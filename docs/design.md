@@ -32,7 +32,9 @@ Claude Code, which Sofya does look at, so that a command never types over your d
 new app shows the shells of an older one. The price is code that stays for old servers. That's how we work and no promise: an alpha may drop
 the oldest versions, and its notes then say to end your open shells first.
 
-**No splits yet.** A tab shows one window. For two side by side there's a second app window, and the tiling of your desktop.
+**Splits are only a shape.** Each shell has a server of its own, and none knows that it shows beside another. One file says which ones show
+together and how they share the room. So a build that doesn't know it still shows each shell, as a window. The price: what is done to a window, such as
+to end it, is done to each of its shells, and can stop halfway.
 
 ## The crates
 
@@ -55,18 +57,20 @@ The compiler keeps them apart: the server can't draw and the window can't parse.
 
 ## The list of windows
 
-In the code a **pane** is a shell with its server, which people call a window: `%17`, a number that is never used again. A
-**session** is only a name that panes share. Everything is in `~/.local/state/sofya`, which only its user can enter:
+In the code a **pane** is a shell with its server: `%17`, a number that is never used again. A **window** is one pane, or several that show
+together, and a **session** is only a name that panes share. Everything is in `~/.local/state/sofya`, which only its user can enter:
 
 | | |
 | --- | --- |
 | `panes/17.json` | what's known of a pane: session, name, order, folder, command. It's in the list while this file exists |
 | `panes/17.sock`, `.lock`, `.log` | its server's: the socket, a lock that keeps a second one from starting, and what went wrong |
+| `panes/splits` | which panes show together, and how they share the room. It isn't there when each one is alone |
 | `panes/renaming` | a session that is getting another name, until all its panes have it |
 | `list.lock` | held by the program that changes the list, one at a time |
 | `next` | the number for the next pane |
 | `ended/17` | the exit code of a pane that is gone, for a day |
 | `between/` | what a window knows of another that it works with: `agent-18-20` names the agent of `%20` that `%18` wrote to, `owed-18-20` says that `%18` has to hear how that one stopped, `told-18-20` how often one of them did, and `begun-18-20` that `%18` typed a message there with no Enter yet. `waits-18-20-4711` and `watch-18-20` are locks of a process that waits and of one that watches, and `lock` is for who changes these files |
+| `panes/splits.unread` | the last `panes/splits` that made no sense, once a person split a window again |
 | `windows.json` | the app's windows, their tabs, and those that were closed |
 | `windows.unread` | the last `windows.json` that made no sense |
 | `tabs/` | which panes have a tab, a file for each app |

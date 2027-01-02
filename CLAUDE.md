@@ -64,11 +64,12 @@ A doc says what somebody does with it; an edge case goes in the test or the comm
 
 In `window`, `chrome.rs` has what surrounds the terminal: the title bar, the tabs and the handle that
 moves the window. `layout.rs` says where the terminal is among all that, and whatever has to know asks there; `block.rs` has the
-border and the light of what stands beside something else, a terminal or the panel. Where each tab is and how it looks is in `row.rs`, only numbers, and `label.rs`
+border and the light of what stands beside something else, a terminal or the panel. `dots.rs` has the dots over a window and over each of its shells, `header.rs` what comes in the
+place of those with the mouse, `line.rs` the line between two shells while it moves, `carry.rs` where a shell lands that the mouse carries, and `figures.rs` small drawings made of lines. Where each tab is and how it looks is in `row.rs`, only numbers, and `label.rs`
 writes the titles. `strip.rs` has the status line, with the windows of a session. The painter gets a scene and some marks to put over it, rectangles and images, and
 knows of none of these. What programs show with the Kitty protocol is a `Picture` in the code, and
 `pictures.rs` draws it. A window has what its tabs share, such as the fonts; `tab.rs` has what belongs to one
-session, `view.rs` to one shell, and `saved.rs` what's written down of the tabs for the next time.
+session, `group.rs` the shells that show together as one window (`window/splits.rs` has the keyboard and the mouse among them), `view.rs` what belongs to one shell, and `saved.rs` what's written down of the tabs for the next time.
 
 `window.rs` takes each event to whoever has the keyboard or the mouse, and shows what came of it: a new behaviour
 begins in the file of what behaves. `search.rs` has the bar that looks for something, from its keys to what it asks
@@ -91,7 +92,8 @@ The app outlives its windows: `app.rs` has them all, and grants the `Wish` that 
 reason to call the user, with no window and no clock.
 
 What a feature does to the window around it goes in `window/<feature>.rs`, and to the app in `app/<feature>.rs`, each in an `impl` of
-its own. `window.rs` and `app.rs` keep what all the features share.
+its own. Shells that come beside others are in `app/splitting.rs`, and those that leave in `app/closing.rs`. What a window is, and how its
+shells share the room, is in `panes/src/splits.rs`, and every change of it in `panes/src/moves.rs`; the commands for it are in `cli/src/split.rs`. `window.rs` and `app.rs` keep what all the features share.
 
 The split is held by the compiler: the server can't draw, and the window can't parse. When
 something seems to need both, it's usually a new message in `wire`.

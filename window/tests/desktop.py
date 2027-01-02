@@ -40,7 +40,7 @@ DISPLAY, LIST, OVER, INPUT = 1, 2, 3, 4
 HEAD = 8
 # The codes of the kernel.
 LEFT, MIDDLE = 0x110, 0x112
-ESCAPE, TAB, ENTER, CONTROL, SHIFT, ALT, F11, LEFTWARDS, DOWN = 1, 15, 28, 29, 42, 56, 87, 105, 108
+ESCAPE, TAB, ENTER, CONTROL, SHIFT, ALT, F11, UP, LEFTWARDS, DOWN = 1, 15, 28, 29, 42, 56, 87, 103, 105, 108
 KEYS = dict(zip("1234567890-=", range(2, 14), strict=True)) | {" ": 57, "\n": ENTER, ",": 51, ".": 52, "/": 53}
 for row, first in (("qwertyuiop", 16), ("asdfghjkl", 30), ("zxcvbnm", 44)):
     KEYS |= {letter: first + index for index, letter in enumerate(row)}
@@ -76,7 +76,8 @@ for line; do :; done
 export HOME={0}/bare PATH=/usr/bin:/bin SOFYA_STATE_DIR={0}/bare/state
 exec sh -c "$line"
 """
-# The first is Brazilian. In the other one the key above Tab is an accent, which waits for a letter.
+# The first is Brazilian. The second has the quotes on a dead key, which is where the first has its tilde, and its key
+# above Tab is an accent, which waits for a letter.
 LAYOUT = "[Layout]\nLayoutList=br,us\nVariantList=,intl\nUse=true\n"
 
 
@@ -342,6 +343,36 @@ def shape_window(desk: Desk) -> None:
     desk.until("and gives it back", lambda: not desk.window()["fullscreen"])
 
 
+def split_it(desk: Desk) -> None:
+    """Shells side by side, by the keys and with a real keyboard."""
+    hands, rows, before = desk.hands, desk.rows(), desk.panes("pane_id")
+    hands.press(ALT, KEYS["1"])
+
+    def split(what: str, *more: int) -> str:
+        known = desk.panes("pane_id")
+        new = lambda: [pane for pane in desk.panes("pane_id") if pane not in known]  # noqa: E731
+        hands.shortcut("d", *more)
+        desk.until(what, new)
+        pane = new()[0]
+        desk.until("with a prompt", lambda: "$" in desk.screen(pane))
+        return pane
+
+    right = split("another shell at its right")
+    hands.type("echo right\n")
+    desk.until("has the keyboard", lambda: "\nright" in desk.screen(right))
+    hands.press(CONTROL, ALT, LEFTWARDS)
+    time.sleep(0.3)
+    below = split("and one below the first", ALT)
+    desk.until("takes half of its rows", lambda: desk.rows() < rows / 2)
+    hands.press(CONTROL, ALT, UP)
+    time.sleep(0.3)
+    hands.type("echo first\n")
+    desk.until("an arrow goes back", lambda: "\nfirst" in desk.screen(before[0]))
+    for pane in (right, below):
+        desk.sofya("kill-pane", "-t", pane)
+    desk.until("it's alone again", lambda: desk.panes("pane_id") == before and desk.rows() == rows)
+
+
 def hide_flood(desk: Desk) -> None:
     """The desktop doesn't paint a window that nobody sees, and the others don't wait for that."""
     hands = desk.hands
@@ -392,6 +423,28 @@ def write_letters(desk: Desk) -> None:
     hands.press(SHIFT, TILDE)
     hands.type("o\n")
     desk.until("accents wait for their letters", lambda: "\nãéçô\nãéçô" in desk.screen())
+
+
+def compose_key(desk: Desk) -> None:
+    """A quote that only comes with a space is a key after Control B too."""
+    hands, quotes, before = desk.hands, TILDE, desk.panes("pane_id")
+    layouts = dbus.Interface(desk.bus.get_object("org.kde.keyboard", "/Layouts"), "org.kde.KeyboardLayouts")
+    layouts.setLayout(1)
+    desk.until("another keyboard", lambda: layouts.getLayout() == 1)
+    hands.press(CONTROL, KEYS["b"])
+    hands.press(quotes)
+    hands.press(KEYS[" "])
+    hands.type("composed\n")
+    desk.until("a quote that means nothing is not typed", lambda: "\ncomposed\ncomposed" in desk.screen())
+    hands.press(CONTROL, KEYS["b"])
+    hands.press(SHIFT, quotes)
+    hands.press(KEYS[" "])
+    desk.until("and two of them split", lambda: len(desk.panes("pane_id")) == len(before) + 1)
+    new = next(pane for pane in desk.panes("pane_id") if pane not in before)
+    desk.sofya("kill-pane", "-t", new)
+    desk.until("it's alone again", lambda: desk.panes("pane_id") == before)
+    layouts.setLayout(0)
+    desk.until("the first keyboard", lambda: layouts.getLayout() == 0)
 
 
 def ask_first(desk: Desk) -> None:
@@ -794,7 +847,7 @@ def put_there(desk: Desk) -> None:
 def lose_bar(desk: Desk) -> None:
     hands, rows = desk.hands, desk.rows()
     hands.press(ALT, KEYS["1"])
-    hands.shortcut("d", ALT)
+    hands.press(CONTROL, SHIFT, F11)
     desk.until("with no bar the terminal has its room", lambda: desk.rows() > rows)
     time.sleep(0.3)
     window = desk.window()
@@ -804,7 +857,7 @@ def lose_bar(desk: Desk) -> None:
     window = desk.window()
     hands.drag((window["x"] + window["width"] / 2, window["y"] + 8), (-120, 60))
     desk.until("and the handle moves it", lambda: desk.window()["x"] < window["x"] - 90)
-    hands.shortcut("d", ALT)
+    hands.press(CONTROL, SHIFT, F11)
     desk.until("it takes its bar again", lambda: desk.rows() < rows)
     time.sleep(0.5)  # and then its place, a moment later
 
@@ -828,7 +881,7 @@ def quit_and_return(desk: Desk) -> None:
     desk.until("each tab is where it was", lambda: tabs() == before)
     desk.until("with what runs there", lambda: "$ cat" in desk.screen(desk.panes("pane_id")[0]))
     rows = desk.rows()
-    hands.shortcut("d", ALT)
+    hands.press(CONTROL, SHIFT, F11)
     desk.until("it has no bar", lambda: desk.rows() > rows)
     # The part of KDE that knows of a logout. It can't reach anything outside of here.
     ends = desk.run("ksmserver", DBUS_SYSTEM_BUS_ADDRESS="unix:path=/no/such/bus")
@@ -844,7 +897,7 @@ def quit_and_return(desk: Desk) -> None:
     app, first = desk.running, desk.panes("pane_id")[0]
     desk.until("and what ran goes on", lambda: "$ cat" in desk.screen(first))
     desk.until("still with no bar", lambda: desk.rows() > rows)
-    hands.shortcut("d", ALT)
+    hands.press(CONTROL, SHIFT, F11)
     desk.until("until it's asked for", lambda: desk.rows() == rows)
     hands.shortcut("q")
     desk.until("it asks once more", lambda: desk.windows("kdialog"))
@@ -869,6 +922,7 @@ def walk(desk: Desk) -> None:
         hide_flood,
         stall,
         write_letters,
+        compose_key,
         ask_first,
         call,
         number_icon,
@@ -883,6 +937,7 @@ def walk(desk: Desk) -> None:
         start_again,
         send_there,
         put_there,
+        split_it,
         lose_bar,
         quit_and_return,
     ):

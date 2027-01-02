@@ -22,7 +22,7 @@ use objc2_app_kit::{
     NSBitmapImageFileType, NSBitmapImageRep, NSDragOperation, NSPasteboard, NSPasteboardItem, NSPasteboardType,
     NSPasteboardTypeFileURL, NSPasteboardTypePNG, NSPasteboardTypeString, NSPasteboardTypeTIFF, NSView,
 };
-use objc2_foundation::{NSArray, NSDictionary, NSString, NSURL};
+use objc2_foundation::{NSArray, NSDictionary, NSPoint, NSString, NSURL};
 
 /// One of the things that are dragged or pasted together.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -32,15 +32,16 @@ pub enum Piece {
     Text(String),
 }
 
-type Tell = Rc<dyn Fn(Vec<Piece>)>;
+type Tell = Rc<dyn Fn(Vec<Piece>, [f64; 2])>;
 
 thread_local! {
     static TAKERS: RefCell<Vec<(Weak<NSView>, Tell)>> = const { RefCell::new(vec![]) };
 }
 
-/// Calls `tell` with what is dropped on `view`, which has to be winit's. False if this fails.
+/// Calls `tell` with what is dropped on `view`, which has to be winit's, and with how far that is from its left and its
+/// top. False if this fails.
 #[must_use]
-pub fn take_drops(view: &Retained<NSView>, tell: impl Fn(Vec<Piece>) + 'static) -> bool {
+pub fn take_drops(view: &Retained<NSView>, tell: impl Fn(Vec<Piece>, [f64; 2]) + 'static) -> bool {
     static ADDED: OnceLock<bool> = OnceLock::new();
     if !*ADDED.get_or_init(|| add(view)) {
         return false;
@@ -135,7 +136,10 @@ extern "C-unwind" fn perform(view: &NSView, _: Sel, drag: &AnyObject) -> Bool {
     });
     let pieces = contents(&board);
     let Some(tell) = tell.filter(|_| !pieces.is_empty()) else { return Bool::NO };
-    tell(pieces);
+    // SAFETY: as above, and it returns a point of the window.
+    let at: NSPoint = unsafe { msg_send![drag, draggingLocation] };
+    let at = view.convertPoint_fromView(at, None); // winit's view counts from the top
+    tell(pieces, [at.x, at.y]);
     Bool::YES
 }
 

@@ -10,15 +10,19 @@ use std::{
     time::{Instant, SystemTime, UNIX_EPOCH},
 };
 
-use sofya_panes::Pane;
-
 use super::{
     Panel,
     look::{Frame, Look, Plan, recent},
     rows::{Item, Rows},
     whole,
 };
-use crate::{calls::Told, link::News, painter::Mark, shells::Shells, tab::Tab};
+use crate::{
+    calls::Told,
+    link::News,
+    painter::Mark,
+    shells::{Listed, Shells},
+    tab::Tab,
+};
 
 #[derive(Default)]
 pub struct Card {
@@ -45,12 +49,12 @@ impl Card {
     /// Learns how the panes are, and returns those that are awake by their last use. Nothing shows yet.
     pub fn open(
         &mut self,
-        panes: Vec<Pane>,
+        listed: Listed,
         known: (&[Tab], u32, &HashMap<u32, Told>),
         list: &Shells,
         hear: impl Fn(u64, News) + Clone + Send + 'static,
     ) -> Vec<u32> {
-        self.source.open([false; 2], panes, known, list, hear);
+        self.source.open([false; 2], listed, known, list, hear);
         self.source.open.as_ref().map_or_default(|open| open.rows.by_use())
     }
 
@@ -61,6 +65,14 @@ impl Card {
 
     pub const fn is_shown(&self) -> bool {
         self.shown.is_some()
+    }
+
+    /// Whether going to the window of this pane wakes nothing: see `Listed::is_all_awake`.
+    pub fn is_all_awake(&self, pane: u32, is_awake: impl Fn(u32) -> bool) -> bool {
+        match &self.source.open {
+            Some(open) => open.listed.is_all_awake(pane, is_awake),
+            None => is_awake(pane),
+        }
     }
 
     /// As `Panel::hear`.
@@ -94,7 +106,8 @@ impl Card {
         let has_moved = before.as_ref().is_none_or(|before| before.rows.cursor() != rows.cursor());
         let (scroll, wheel) = before.map_or((0, 0.0), |before| (before.scroll, before.wheel));
         let scroll = plan.limit(scroll, view, look);
-        let lit = Item::Window(lit);
+        // A window with several shells is listed by its first one, whichever it's known by here.
+        let lit = Item::Window(rows.window(lit).unwrap_or(lit));
         let scroll = if has_moved { plan.follow(&rows, &lit, scroll, view, look) } else { scroll };
         self.shown = Some(Shown { rows, plan, frame, scroll, wheel, drawn: None });
     }
@@ -104,13 +117,13 @@ impl Card {
         self.shown.as_ref().map(|shown| shown.frame.area)
     }
 
-    /// The pane at this place of the window.
+    /// Where the window at this place of the card leads: see `Rows::stop_of`. Each of its lines is that window.
     pub fn find(&self, at: [f64; 2]) -> Option<u32> {
         let (Shown { rows, plan, frame, scroll, .. }, look) = (self.shown.as_ref()?, self.look.as_ref()?);
         let [x, y] = whole(at);
         let y = plan.under(y - frame.area[1], *scroll, frame.view(), look)?;
         match plan.find(rows, [x - frame.area[0], y])? {
-            Item::Window(pane) => Some(pane),
+            Item::Window(pane) | Item::Split(pane) => rows.stop_of(pane),
             _ => None,
         }
     }

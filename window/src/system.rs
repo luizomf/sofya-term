@@ -10,7 +10,8 @@ use std::{
 
 use objc2::{MainThreadMarker, rc::Retained};
 use objc2_app_kit::{
-    NSApplication, NSColor, NSWindow, NSWindowButton, NSWindowStyleMask, NSWindowTitleVisibility, NSWorkspace,
+    NSApplication, NSColor, NSEvent, NSEventType, NSWindow, NSWindowButton, NSWindowStyleMask, NSWindowTitleVisibility,
+    NSWorkspace,
 };
 use objc2_foundation::{NSProcessInfo, NSRect, NSUserDefaults, ns_string};
 use winit::{
@@ -75,7 +76,7 @@ pub fn attributes(attributes: WindowAttributes) -> WindowAttributes {
         .with_accepts_first_mouse(false)
 }
 
-pub fn dress_new(window: &Window, take_drop: impl Fn(Vec<Piece>) + Send + 'static) {
+pub fn dress_new(window: &Window, take_drop: impl Fn(Vec<Piece>, [f64; 2]) + Send + 'static) {
     let Some(native) = native(window) else { return };
     native.setBackgroundColor(Some(&background()));
     // Otherwise the system would still drag the window by where the bar was, which is now the first rows of text.
@@ -179,7 +180,10 @@ impl Grip {
 
     pub fn is_double_click(&self) -> bool {
         let click = MainThreadMarker::new().and_then(|main| NSApplication::sharedApplication(main).currentEvent());
-        click.is_some_and(|click| click.clickCount() == 2)
+        // By now the system may be at another event, and one that isn't of the mouse ends the app that asks it this.
+        let is_click =
+            |event: &NSEvent| [NSEventType::LeftMouseDown, NSEventType::LeftMouseUp].contains(&event.r#type());
+        click.is_some_and(|click| is_click(&click) && click.clickCount() == 2)
     }
 }
 
