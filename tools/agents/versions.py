@@ -3,7 +3,8 @@
     python3 versions.py NAME[=VERSION] ...
 
 The current one is the newest release that is at least a week old, as many wait that long before they take a package.
-With a version, it's that one. Prints a line for each agent: its name, the version, and the command, or `waits` and why.
+With a version, it's that one. Prints a line of JSON for each agent: its name, the version, and the command, or `waits`
+and why.
 """
 
 from __future__ import annotations
@@ -11,6 +12,7 @@ from __future__ import annotations
 import json
 import platform
 import re
+import shlex
 import subprocess
 import sys
 import urllib.request
@@ -84,11 +86,14 @@ def from_manifest(base: str, wanted: str | None) -> tuple[str, str]:
     """As its installer does. That knows only the current release, so it's that one, however new it is."""
     text = fetch(f"{base}/linux_{'arm64' if ARM else 'amd64'}.json")
     manifest = json.loads(text)
-    version, address = manifest["version"], manifest["url"]
+    version, address, total = manifest["version"], manifest["url"], manifest["sha512"]
     if wanted not in {None, version}:
         return wanted or "", f"waits: only {version} can be had"
+    # What came from the net goes into a command and into the name of an image.
+    if not RELEASE.fullmatch(version) or not re.fullmatch(r"[0-9a-f]{128}", total):
+        return "", "waits: its manifest has a version or a sum that is none"
     return version, (
-        f"curl -sSfL -o /tmp/agy.tgz {address} && echo '{manifest['sha512']}  /tmp/agy.tgz' | sha512sum -c -"
+        f"curl -sSfL -o /tmp/agy.tgz {shlex.quote(address)} && echo '{total}  /tmp/agy.tgz' | sha512sum -c -"
         " && tar -xzf /tmp/agy.tgz -C /tmp antigravity && install -m 755 /tmp/antigravity /usr/local/bin/agy"
         " && rm /tmp/agy.tgz /tmp/antigravity"
     )
@@ -100,7 +105,7 @@ def main() -> None:
         name, _, wanted = word.partition("=")
         kind, where = AGENTS[name].source.split(":", 1)
         version, command = sources[kind](where, wanted or None)
-        print(name, version or "-", command, sep="\t", flush=True)
+        print(json.dumps([name, version or "-", command]), flush=True)
 
 
 main()

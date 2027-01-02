@@ -3,8 +3,9 @@
     python3 round.py NAME
 
 In a container that try.py made, with the agent installed and no network. How the agent truly is comes from the model,
-which answers only when this says so: while an answer is held back the agent works, and nothing here goes by how long
-something took. Prints one line of JSON.
+which answers only when this says so: while an answer is held back the agent works, whatever time it takes. Only that
+it waits for its user is known by what doesn't happen: the command hasn't run, and it asks the model nothing more for
+some seconds. Prints one line of JSON.
 """
 
 from __future__ import annotations
@@ -105,6 +106,8 @@ class Round:
         self.tell("Please run it").run(self.agent.command)
         result = self.model.next(WAITS_FOR_ITS_USER)
         if result is None:
+            if (self.folder / "allowed").exists():
+                cant(f"it ran {self.agent.command!r} and asked the model nothing after it")
             asks = self.window.shown(after="working")
             self.note("asks", "asks", asks)
             self.window.person.press(self.agent.yes)

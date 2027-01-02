@@ -207,13 +207,14 @@ It says how it's doing by itself, and there's nothing to set up. It doesn't tell
 It says how it's doing in the title that it gives its window, as in `✦  Working…`, and Sofya reads it there: the signs, the calls and the waits
 of other agents are as with the others, and there's nothing to set up.
 
-- **When it needs you, it doesn't say for what,** so neither does Sofya: a permission, a question, or a command of it that waits for you to type.
+- **When it needs you, it doesn't say for what,** so neither does Sofya: a permission or a question. It says the same when a command of it has
+  printed something and then nothing for half a minute, whether that waits for you or for nobody, so a quiet build calls you too.
 - It says that it's ready after a request that failed, as after an answer, so that reads as done. And in a folder that's new to it, while it asks
   whether you trust that: answer it yourself before another agent gives it work.
-- **With its title turned off it says nothing,** and another agent has to [wait until it's quiet](#a-program-that-doesnt-say-how-it-is): that's
+- **With its title turned off it says nothing more,** and another agent has to [wait until it's quiet](#a-program-that-doesnt-say-how-it-is): that's
   `ui.dynamicWindowTitle` or `ui.hideWindowTitle` in `~/.gemini/settings.json`. It can still notify you then, with `general.enableNotifications`.
-- Sofya takes such a title only from a program named `gemini`, while it's the one in front. Started by `npx`, or by a script of another name,
-  it's a program that doesn't say how it is.
+- Sofya takes such a title only from a program named `gemini`, while it's the one in front. Started by `npx` or by a script that stays in
+  front of it, or at the other end of an `ssh`, it's a program that doesn't say how it is.
 
 After a restart there's only the shell, and `gemini --resume` in the same folder goes on with the last conversation that was there.
 
@@ -258,7 +259,7 @@ was said in it, and nothing is left after you quit. A later version may do it in
 | Kimi Code 2.11.0 | yes | yes | yes, also when it asks whether you trust the folder | yes, on macOS too |
 | OpenCode 2.6.7 | yes | yes | yes | no: it doesn't report its way back |
 | Antigravity CLI 1.6.7 | yes | yes | yes, also when it asks whether you trust the folder | no: it doesn't report its way back |
-| Gemini CLI 0.74.1 | yes | yes | yes, without saying for what. Not when it asks whether you trust the folder | no: it doesn't report its way back |
+| Gemini CLI 0.74.1 | yes | yes | yes, without saying for what, and also after half a minute without a word from a command of it. Not when it asks whether you trust the folder | no: it doesn't report its way back |
 | Cursor, Amp, Droid | not tried | not tried | not tried | not tried |
 
 OpenCode and Gemini CLI say "done" after a request that failed, too.

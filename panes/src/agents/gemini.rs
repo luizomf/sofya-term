@@ -1,7 +1,11 @@
 //! Gemini CLI. It reports nothing, and says how it is in the title that it gives its window: a sign, two spaces, some
 //! words and the folder, as in `✦  Working… (sofya)`. Only the sign counts, since with `ui.showStatusInTitle` the words
-//! are what it thinks about. With `ui.dynamicWindowTitle` off the title has no sign, and Sofya knows nothing of it, as
-//! before. None of that is promised: a later version that says it in another way is silent here again, and never wrong.
+//! are what it thinks about. With `ui.dynamicWindowTitle` off the title has no sign: what it said before is taken back
+//! then, and it's a program that doesn't say how it is. None of that is promised, and so it is with a later version
+//! that says it in another way: silent here, and not wrong.
+//!
+//! "Action Required" is also what it says 30 seconds after a command of it last printed something, whoever that waits
+//! for.
 
 use std::{ffi::OsString, path::Path};
 
@@ -25,7 +29,7 @@ fn says(title: &str) -> Option<Says> {
         "◇" => Some(Says::Rests),
         // The second while a command of it has printed nothing for a long time.
         "✦" | "⏲" => Some(Says::Works),
-        // For a permission, a question of its own, or a command that waits for somebody to type.
+        // For a permission, a question of its own, or a command that printed something and then nothing for a while.
         "✋" => Some(Says::Asks),
         _ => None,
     }

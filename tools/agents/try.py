@@ -8,8 +8,8 @@ current version, and runs in a container with no network, no key and none of you
 
 `tried.json` has the version of each agent that was tried last, and what is accepted though it isn't right, with the
 reason. Whatever else isn't as it should be is said at the end, and then this ends with 1. A step that differs is tried
-once more first, since a busy machine can make an agent late. It ends with 2 when it couldn't try at all, as without
-Docker or a network. What each round found is kept in `target/agents`.
+once more first, since a busy machine can make an agent late. It ends with 2 when it couldn't try, all of them or one
+that has no version to take, as without Docker or a network. What each round found is kept in `target/agents`.
 
 --as-tried   the versions of `tried.json`, and not the current ones: to try a change in Sofya against what is known
 --built      don't build Sofya for Linux again
@@ -114,8 +114,7 @@ def versions(names: list[str], tried: Tried, *, as_tried: bool) -> dict[str, tup
     """The version of each to try and the command that installs it, or why it waits."""
     words = [f"{name}={tried[name]['version']}" if as_tried and name in tried else name for name in names]
     lines = in_container(BASE, "bridge", "/target", "python3", "/lab/versions.py", *words).splitlines()
-    found = (line.split("\t") for line in lines)
-    return {name: (version, command) for name, version, command in found}
+    return {name: (version, command) for name, version, command in map(json.loads, lines)}
 
 
 def image_of(name: str, version: str, install: str) -> str:
@@ -239,18 +238,20 @@ def main() -> None:
         changed += [f"{AGENTS[name].title} {since}, {step}: {what}" for step, what in found.items()]
         if not found and "--accept" in flags:
             tried.setdefault(name, {})["version"] = version
-    for name, why in waits.items():
-        if "--quiet" not in flags:
-            print(f"{AGENTS[name].title} {why.removeprefix('waits: ')}")
     if "--accept" in flags:
         TRIED.write_text(json.dumps(tried, indent=2, ensure_ascii=False) + "\n")
+    # An agent with no version to try wasn't tried, which is no week with nothing to say.
+    untried = [f"{AGENTS[name].title} wasn't tried: {why.removeprefix('waits: ')}" for name, why in waits.items()]
     if changed:
-        sys.exit("Not as it was when last tried:\n" + "\n".join(changed))
+        sys.exit("\n".join(["Not as it was when last tried:", *changed, *untried]))
+    if untried:
+        print("\n".join(untried), file=sys.stderr)
+        sys.exit(2)
     return None
 
 
 try:
     main()
-except (TryError, subprocess.CalledProcessError) as why:
+except (TryError, subprocess.CalledProcessError, ValueError) as why:
     print(f"Nothing could be tried:\n{why}", file=sys.stderr)
     sys.exit(2)
