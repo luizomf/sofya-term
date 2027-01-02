@@ -414,12 +414,13 @@ impl Tab {
         same.or_else(used).unwrap_or(0)
     }
 
-    /// The pane that is awake and was used before this window. Whoever asks says which are awake: the list may know
-    /// better than a tab.
+    /// The pane that was used before this window, in one that is awake. Whoever asks says which shells are: the list
+    /// may know better than a tab. Going to a window wakes every shell that it shows, so one where a shell sleeps is
+    /// no place for this.
     pub fn last(&self, is_awake: impl Fn(&View) -> bool) -> Option<u32> {
         let others = self.groups.iter().enumerate().filter(|(place, _)| *place != self.front);
-        let awake = others.flat_map(|(_, group)| &group.views).filter(|view| is_awake(view));
-        awake.max_by_key(|view| view.pane.visited).map(|view| view.pane.number)
+        let awake = others.map(|(_, group)| &group.views).filter(|views| views.iter().all(&is_awake));
+        awake.flatten().max_by_key(|view| view.pane.visited).map(|view| view.pane.number)
     }
 
     /// Connects to the panes that are awake, to hear how they are.
@@ -736,6 +737,17 @@ mod tests {
         assert_eq!(tab.last(|view| view.is_awake() && view.pane.number != 3), Some(2), "as does one more for the list");
         assert!(!tab.follow(&listed(&panes[..3]), |_| false));
         assert_eq!(tab.place(), 2);
+    }
+
+    /// Going to a window wakes every shell that it shows.
+    #[test]
+    fn the_window_before_is_none_where_a_shell_sleeps_beside_another() {
+        let panes = [pane(1, "a", 3), pane(2, "a", 1), pane(3, "a", 9), pane(4, "a", 10)];
+        let mut tab = open(&split(&panes, SPLIT), 4);
+        let _servers: Vec<_> = tab.views_mut().filter(|view| view.pane.number != 4).map(wake).collect();
+        assert_eq!(tab.last(View::is_awake), Some(3), "of the window with two, the shell where somebody was last");
+        assert_eq!(tab.last(|view| view.pane.number != 1), Some(2), "one of the two sleeps, so the window before that");
+        assert_eq!(tab.last(|view| view.pane.number == 3), None, "and no other is awake");
     }
 
     #[test]

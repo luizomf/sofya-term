@@ -483,6 +483,40 @@ fn a_control_that_goes_up_unheard_leaves_nobody_waiting() {
     assert_eq!(written(), "%3\n");
 }
 
+/// Going to a window wakes every shell that it shows. So the session before and the window before are none where a
+/// shell sleeps beside another, as for a step and for a tap.
+#[test]
+fn the_session_before_and_the_window_before_are_none_where_a_shell_sleeps_beside_another() {
+    let (mut app, tabs) = open_four("back-beside");
+    let open_beside = |app: &mut App, pane| {
+        app.press("2 d", "command");
+        app.until_in(&tabs, "a shell beside it, with the keyboard", pane);
+        app.until_the_shell_answers();
+    };
+    app.press("20 3", "command");
+    app.until_in(&tabs, "the third", 3);
+    open_beside(&mut app, 5);
+    app.press("21 4", "command");
+    app.until_in(&tabs, "the last again", 4);
+    app.put_to_sleep(3);
+    app.say("prefix 37 L");
+    app.until_in(&tabs, "the session before the one where a shell sleeps", 2);
+    assert_eq!(app.list.process(3).unwrap(), None, "which sleeps on");
+
+    // Three windows in this session, and the one used before has two shells.
+    app.say("prefix 8 c");
+    app.until_in(&tabs, "one more window in this session", 6);
+    app.until_the_shell_answers();
+    open_beside(&mut app, 7);
+    app.say("prefix 8 c");
+    app.until_in(&tabs, "and another", 8);
+    app.until_the_shell_answers();
+    app.put_to_sleep(6);
+    app.say("prefix 37 l");
+    app.until_in(&tabs, "the window before the one where a shell sleeps", 2);
+    assert_eq!(app.list.process(6).unwrap(), None, "which sleeps on");
+}
+
 /// The card lists windows. Inside one, the keys for its shells are the way.
 #[test]
 fn a_tap_goes_to_a_window_with_several_shells_by_the_one_used_last_and_never_to_the_shell_beside() {

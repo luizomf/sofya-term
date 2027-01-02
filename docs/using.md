@@ -268,7 +268,8 @@ letter. In the menus of a Mac, *Window*, *Last Used Window* shows the key as you
 through every window that is awake, in all sessions and on all machines, and round at the ends. What sleeps is left asleep.
 
 A window with [several shells](#side-by-side) is one stop, in the shell where you were last. If one of its shells sleeps, the whole window is
-left out here and in [the card](#back-and-forth), since going there wakes it. The panel, a click on its tab and `Cmd+J` still take you there.
+left out here, in [the card](#back-and-forth) and by `Ctrl+B` `l` and `L`, since going there wakes it. The panel, a click on its tab and `Cmd+J`
+still take you there.
 
 While you go from one to the next, every window keeps its place, even if an agent begins to need you. Once you type or click, or stay in
 one for ten seconds, the panel is in order again.

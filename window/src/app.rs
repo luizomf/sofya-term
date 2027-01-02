@@ -517,13 +517,15 @@ impl App {
     /// Goes to the session that was used before the one of this pane, in its own tab if it has one. If none is awake,
     /// it says so.
     fn go_back(&mut self, events: &ActiveEventLoop, from: u32) -> Outcome<()> {
-        let Listed { panes, .. } = self.list.read()?;
+        let listed = self.list.read()?;
+        let panes = &listed.panes;
         let Some(here) = panes.iter().find(|pane| pane.number == from) else { return Ok(()) };
         // Another machine takes a moment to report that a window woke there, and the tab that has it knows already.
         let views = self.tabs().flat_map(Tab::views).filter(|view| view.is_awake());
         let shown: HashSet<_> = views.map(|view| view.pane.number).collect();
         let is_awake = |pane| self.list.is_awake_for_a_visit(pane, shown.contains(&pane).then_some(true));
-        let next = back::before(&panes, &here.session, is_awake);
+        // Going there wakes every shell that the window shows, so one that sleeps beside it counts too.
+        let next = back::before(panes, &here.session, |pane| listed.is_all_awake(pane, is_awake));
         let Some(next) = next else {
             if let Some(window) = self.windows.iter_mut().find(|window| window.view().pane.number == from) {
                 window.remark(back::NO_SESSION.into());
