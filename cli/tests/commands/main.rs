@@ -691,7 +691,9 @@ fn a_command_says_how_it_is_used_and_does_nothing() {
     assert_eq!((code, &*why), (2, "sofya: kill-window doesn't know -x; sofya kill-window --help says how"));
     let (code, why) = home.run(&["list-keys"]).unwrap_err();
     assert!(code == 1 && why.contains("there's none here"), "this one has no window: {why}");
-    assert_eq!(home.run(&["list-keys", "x"]).unwrap_err().0, 2);
+    let (code, why) = home.run(&["list-keys", "split"]).unwrap_err();
+    assert!(code == 1 && why.contains("there's none here"), "a word is for the app too: {why}");
+    assert_eq!(home.run(&["list-keys", "-x"]).unwrap_err().0, 2);
 }
 
 #[test]

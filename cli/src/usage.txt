@@ -68,7 +68,8 @@ Other machines
 
 And also
   set-option            show the status line or hide it: sofya set status off
-  list-keys             print the keys of the app, those after Control B too
+  list-keys             print the keys of the app in groups, or only those for a
+                        word: sofya list-keys split
   move-pane             the same as join-pane
   kill-pane             the same as kill-window
   respawn-pane          the same as respawn-window
