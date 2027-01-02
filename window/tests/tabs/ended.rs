@@ -61,6 +61,15 @@ impl App {
         }
     }
 
+    /// Ends the session `garden` from the panel, and returns once the panel says so. Until then the app may not have
+    /// got the key, and what happens to a window before that is nothing that its user could want back.
+    fn end_garden(&mut self) {
+        self.hear_labels();
+        self.choose_garden();
+        self.end_chosen();
+        self.until_it_says("Ended garden");
+    }
+
     fn undo(&mut self) {
         self.press("6 z", "command");
     }
@@ -168,12 +177,11 @@ fn a_yes_is_not_for_what_runs_there_after_it_slept_and_woke() {
 #[test]
 fn one_that_was_woken_and_sleeps_again_after_it_was_ended_stays() {
     let (mut app, _) = App::with_garden("woken-again", 2);
-    app.choose_garden();
-    app.end_chosen();
-    thread::sleep(NOTHING_LOST);
+    app.end_garden();
     app.signal(Signal::STOP); // so that the panel can't know
     app.begin_in(3);
     app.list.sleep(3).unwrap();
+    assert_eq!(app.list(), [1, 2, 3], "it only sleeps, and the app has done nothing yet");
     app.leave_panel();
     app.signal(Signal::CONT);
     app.until_list("only the other one is gone", &[1, 3]);
@@ -235,11 +243,10 @@ fn an_undo_brings_back_all_that_it_was() {
 #[test]
 fn one_that_somebody_wakes_after_it_was_ended_stays_with_what_runs_there() {
     let (mut app, _) = App::with_garden("woken-after", 2);
-    app.choose_garden();
-    app.end_chosen();
-    thread::sleep(NOTHING_LOST);
+    app.end_garden();
     app.signal(Signal::STOP); // so that the panel can't know
     let process = app.begin_in(3);
+    assert_eq!(app.list(), [1, 2, 3], "the app has done nothing yet");
     app.leave_panel();
     app.signal(Signal::CONT);
     app.until_list("the other one is gone", &[1, 3]);
