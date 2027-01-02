@@ -10,7 +10,7 @@ use crate::{
     far::{machine_of, number},
 };
 
-const NO_ROOM: &str = "there's no room here for another shell";
+const NO_ROOM: &str = "there's no room here for another split";
 
 impl App {
     /// Opens a shell at this side of the one with the keyboard, in its folder, and goes there.

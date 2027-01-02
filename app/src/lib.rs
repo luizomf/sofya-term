@@ -33,7 +33,9 @@ use objc2_core_graphics::{CGEventSource, CGEventSourceStateID, CGEventType};
 use objc2_foundation::{NSAppleEventManager, NSNotification, NSRunLoop, NSString};
 
 pub use keyboard::key_above_tab;
-pub use menu::{HELP, Keys, Line, Needs, Own, Titled, WINDOW, close_aside, keep_one_full_screen, show_menus};
+pub use menu::{
+    HELP, Keys, Line, Needs, Own, Titled, WINDOW, close_aside, keep_one_full_screen, name_item, show_menus,
+};
 pub use question::{ask, offer};
 pub use recorded::{is_heard, is_screen_watched};
 

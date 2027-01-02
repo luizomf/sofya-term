@@ -1,6 +1,7 @@
 //! Everything about the app and its windows that is specific to a Mac. `linux/system.rs` has the same names.
 
 use std::{
+    cell::Cell,
     ffi::OsString,
     path::Path,
     process::{Command, ExitStatus},
@@ -32,7 +33,7 @@ pub use sofya_notify::{notify, when_clicked};
 
 use crate::{
     Outcome,
-    menu::{Choice, menus},
+    menu::{Bars, Choice, menus, titles},
     open::Target,
     painter::{Gpu, Mark, Part},
     reserve, settings, signs,
@@ -61,6 +62,16 @@ pub fn show_menus(tell: impl Fn(Choice, bool) + 'static) {
     let chosen = move |place: usize, in_window| choices.get(place).into_iter().for_each(|one| tell(*one, in_window));
     if !sofya_app::show_menus(first, menus, chosen) {
         eprintln!("the menus have only what every app has");
+    }
+}
+
+/// Has the items that show or hide something say what a click would do to a window that is so.
+pub fn name_menus(bars: Bars) {
+    thread_local!(static SAID: Cell<Option<Bars>> = const { Cell::new(None) });
+    if SAID.replace(Some(bars)) != Some(bars) {
+        for (place, title) in titles(bars) {
+            sofya_app::name_item(place, title);
+        }
     }
 }
 

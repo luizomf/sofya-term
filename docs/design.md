@@ -58,7 +58,9 @@ The compiler keeps them apart: the server can't draw and the window can't parse.
 ## The list of windows
 
 In the code a **pane** is a shell with its server: `%17`, a number that is never used again. A **window** is one pane, or several that show
-together, and a **session** is only a name that panes share. Everything is in `~/.local/state/sofya`, which only its user can enter:
+together, and a **session** is only a name that panes share. Whoever uses it reads three other words. A **split** is each part of a window
+that shows several panes: tmux's pane and Ghostty's split. Only the commands with tmux's names, such as `list-panes`, say pane to them, which is too
+near to the **panel**, the list of every session at the side. A **shell** is the bash or the zsh itself, which ends and sleeps. Everything is in `~/.local/state/sofya`, which only its user can enter:
 
 | | |
 | --- | --- |

@@ -211,7 +211,7 @@ before by the same `ssh`.
 ## What another machine copies
 
 A program there may [put text in your clipboard](using.md#what-you-copy-in-a-tab-of-another-machine) while its tab is the one that shows, as
-any program in a terminal may, and nothing tells you. In a window with several shells, only while its shell is the one with the keyboard:
+any program in a terminal may, and nothing tells you. In a window with splits, only while its shell is the one with the keyboard:
 one that shows beside it copies nothing. It never hears what was there. Look at what you paste into a shell. A program
 of this computer copies whether its tab shows or not, and an `ssh` that is no tab of another machine is one of those.
 

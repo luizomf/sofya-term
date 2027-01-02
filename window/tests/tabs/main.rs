@@ -190,10 +190,7 @@ impl App {
     /// lets an app that still runs finish what it does.
     fn open_again(&mut self) {
         if self.process.try_wait().unwrap().is_none() {
-            let rested = self.folder.join("rested");
-            self.say("rested");
-            far::until("it has done all", || rested.exists(), String::new);
-            fs::remove_file(rested).unwrap();
+            self.rest();
         }
         self.process.kill().unwrap();
         self.process.wait().unwrap();
@@ -201,6 +198,14 @@ impl App {
     }
 
     /// Collects what the windows say from now on, in their titles or over the terminal: see hide.m.
+    /// Waits until the app has done all that it was told so far, and has nothing more to do.
+    fn rest(&mut self) {
+        let rested = self.folder.join("rested");
+        self.say("rested");
+        far::until("it has done all", || rested.exists(), String::new);
+        fs::remove_file(rested).unwrap();
+    }
+
     fn hear_labels(&self) {
         fs::write(self.folder.join("labels"), "").unwrap();
     }
@@ -329,6 +334,14 @@ impl App {
         let saved: serde_json::Value = serde_json::from_slice(&saved).unwrap_or_default();
         let windows = saved["windows"].as_array().cloned().unwrap_or_default();
         windows.iter().map(|window| window["no_status"] == true).collect()
+    }
+
+    /// Whether each window that is open has a title bar, as saved: a Mac's has none until its user asks.
+    fn with_bar(&self) -> Vec<bool> {
+        let saved = fs::read(self.folder.join("windows.json")).unwrap_or_default();
+        let saved: serde_json::Value = serde_json::from_slice(&saved).unwrap_or_default();
+        let windows = saved["windows"].as_array().cloned().unwrap_or_default();
+        windows.iter().map(|window| window["other_bar"] == true).collect()
     }
 
     /// The pane that the tab in front shows, as saved.

@@ -212,7 +212,7 @@ const OTHERS: [(&[&str], &str); 14] = [
     (&["kill-server"], "each window has a server of its own, and kill-window or kill-session ends it"),
     (&["start-server", "start"], "each window has a server of its own, which begins with it"),
     (&["swap-pane", "swapp", "rotate-window", "rotatew"], "join-pane -h -s %18 -t %17 puts %18 at the right of %17"),
-    (&["select-layout", "selectl"], "resize-pane -t %17 -x 30% gives a shell that much of the room"),
+    (&["select-layout", "selectl"], "resize-pane -t %17 -x 30% gives a split that much of the room"),
     (&["last-pane", "lastp"], "select-pane -t %17 takes the keyboard of whoever types it there"),
     (&["resize-window", "resizew"], "a window has the size of the tab that shows it"),
     (&["detach-client", "detach"], "Control B d leaves a window that shows in another terminal"),
@@ -632,7 +632,7 @@ fn pane<'a>(list: &List, windows: &Windows<'a>, given: &Given, option: char) -> 
             format!("%{} {}", pane.number, program.unwrap_or_else(|| pane.wakes_with()))
         };
         let all: Vec<_> = found.window.panes().map(runs).collect();
-        Failure::Other(readable(&format!("{address} is {} shells, say which one: {}", all.len(), all.join(", "))))
+        Failure::Other(readable(&format!("{address} has {} splits, say which one: {}", all.len(), all.join(", "))))
     })
 }
 

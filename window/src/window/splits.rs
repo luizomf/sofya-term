@@ -339,7 +339,7 @@ impl TerminalWindow {
     /// Writes in the list where a line stays. That is only now, so one that lost a terminal halfway changes nothing.
     pub(super) fn keep_line(&mut self, between: [u32; 2], share: f64) {
         if let Err(error) = self.list.share(between, share) {
-            eprintln!("the line between two shells goes back to where it was: {error}");
+            eprintln!("the line between two splits goes back to where it was: {error}");
         } else if machine_of(between[0]).is_some() {
             // What the list has is older until that machine answers, and the line would go back and forth. If it refuses, the
             // app reads the list again: see `end_move`.

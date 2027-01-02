@@ -187,7 +187,7 @@ fn the_keys_of_a_split_window_say_that_they_do_nothing_in_one_with_a_single_shel
     for key in [RIGHT, "6 z", "18 ! shift"] {
         app.hear_labels();
         app.say(&format!("prefix {key}"));
-        app.until_it_says("this shell is alone in its window");
+        app.until_it_says("this window has one shell only");
         app.say("text "); // the next key takes the remark away
     }
 }

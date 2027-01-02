@@ -71,7 +71,7 @@ pub fn break_pane(list: &List, arguments: &[OsString]) -> Done {
 pub fn resize_pane(list: &List, arguments: &[OsString]) -> Done {
     let given = parse("resize-pane", arguments, "LRUDZ", "txy")?;
     if given.has('Z') {
-        return Err(Failure::Usage("only a person gives one shell all the room, with Control B z".into()));
+        return Err(Failure::Usage("only a person gives one split all the room, with Control B z".into()));
     }
     let by = match given.rest.as_slice() {
         [] => 1.0,

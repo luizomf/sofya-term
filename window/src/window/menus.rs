@@ -1,12 +1,28 @@
 //! What was chosen in the menus, done as its key would do it in this window.
 
 use super::{ALONE, TerminalWindow};
-use crate::{app::Wish, menu::Choice, panel, prefix::Command};
+use crate::{
+    app::Wish,
+    menu::{Bars, Choice, Panel},
+    panel,
+    prefix::Command,
+};
 
 /// The panel shows other windows, and its user might mean one of those.
 const IN_PANEL: &str = "That's for the window behind the panel: close the panel first";
 
 impl TerminalWindow {
+    /// How it is, for the menus to say what a click would do to it.
+    pub fn bars(&self) -> Bars {
+        // As where the key that pins it closes it: a pinned one with no room beside the terminal is out of sight.
+        let panel = match (self.panel.is_pinned() && self.panel.area().is_some(), self.panel.is_typing()) {
+            (true, typing) => Panel::Beside { typing },
+            (false, true) => Panel::Card,
+            (false, false) => Panel::Closed,
+        };
+        Bars { bar: self.chrome.has_bar(), tabs: self.chrome.in_row() > 1, status: self.chrome.has_strip(), panel }
+    }
+
     pub fn choose(&mut self, choice: Choice) -> Option<Wish> {
         self.end_remark(true);
         self.glide.stop();

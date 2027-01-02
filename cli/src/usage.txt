@@ -46,13 +46,13 @@ Windows
   respawn-window        give a window a new shell
   kill-window           end a window's shell, and take it off the list
 
-Shells side by side, in one window
-  split-window          open a shell beside another, or with -d without going
-  join-pane             take a shell to a place beside another
-  break-pane            make a shell a window of its own
-  resize-pane           give a shell more of the room, or less
-  select-pane           go to another shell of the window
-  list-panes            list the shells of a window, or with -a of all
+Splits, the parts of a window that has several: tmux calls them panes
+  split-window          open a split beside this shell, or with -d without going
+  join-pane             take a split to a place beside another
+  break-pane            make a split a window of its own
+  resize-pane           give a split more of the room, or less
+  select-pane           go to another split of the window
+  list-panes            list the splits of a window, or with -a of all
 
 Sessions
   list-sessions         list the sessions, and how many windows are awake
@@ -82,8 +82,8 @@ WINDOW, for -t
   SESSION:2             the second in its row
   SESSION:NAME          the one with this name
   2, :NAME              the same, in the session where you type this
-  SESSION:2.1           the first shell of a window that has several. Whatever
-                        is done to one shell wants this, or its %17
+  SESSION:2.1           the first split of a window that has several. Whatever
+                        is done to one split wants this, or its %17
 
 Without -t it's the window where you type this, but type, send-keys and
 wait-window want a -t. Only wait-window takes several; what types in a window or

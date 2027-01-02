@@ -1105,6 +1105,8 @@ impl ApplicationHandler<AppEvent> for App {
         }
         self.look_after_agents();
         self.save();
+        #[cfg(target_os = "macos")]
+        self.name_menus();
         let windows = self.windows.iter().filter_map(TerminalWindow::next_wake);
         let next: Option<Instant> = windows
             .chain(self.again)

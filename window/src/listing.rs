@@ -77,22 +77,14 @@ impl Group {
         }
     }
 
-    /// What people call it, besides the words of its title.
-    const fn also(self) -> &'static [&'static str] {
-        match self {
-            Self::Splits => &["pane"],
-            Self::Tabs | Self::Windows | Self::Around | Self::Search | Self::Line | Self::App => &[],
-        }
-    }
-
-    /// Whether somebody who types this word means all of it.
+    /// Whether somebody who types this word means all of it: it's one of its title.
     fn is_called(self, word: &str) -> bool {
-        words(self.title()).any(|its| its == word) || self.also().contains(&word)
+        words(self.title()).any(|its| its == word)
     }
 }
 
-/// What people look for, and the word that the list has for it.
-const MEANT: [(&str, &str); 2] = [("font", "letter"), ("zoom", "room")];
+/// What people look for, and the word that the list has for it. A pane is tmux's name for a split.
+const MEANT: [(&str, &str); 3] = [("pane", "split"), ("font", "letter"), ("zoom", "room")];
 
 /// The word that the list has for this one.
 fn meant(word: &str) -> &str {
@@ -112,8 +104,8 @@ fn words(text: &str) -> impl Iterator<Item = String> {
 pub const SHORTCUTS: [(Shortcut, &str); 59] = [
     (Shortcut::OpenTab, "a new tab"),
     (Shortcut::Open, "a new window of the app"),
-    (Shortcut::Close, "close the tab, whose shell goes on, or this shell of several in it"),
-    (Shortcut::CloseTab, "close the tab with all its shells"),
+    (Shortcut::Close, "close the tab, whose shell goes on, or this split of several in it"),
+    (Shortcut::CloseTab, "close the tab with all its splits"),
     (Shortcut::CloseAll, "close the window of the app, with all its tabs"),
     (Shortcut::Reopen, "bring back the last tab that was closed"),
     (Shortcut::End, "end the shell of the tab, or the window that is lit in the panel"),
@@ -172,7 +164,7 @@ pub const SHORTCUTS: [(Shortcut, &str); 59] = [
 ];
 
 pub const COMMANDS: [(Command, &str); 21] = [
-    (Command::CloseTab, "close the tab with all its shells"),
+    (Command::CloseTab, "close the tab with all its splits"),
     (Command::Open, "open a window in this session"),
     (Command::Go(1), "to that window"),
     (Command::Next, "to the next window"),
@@ -251,7 +243,8 @@ fn sections<T: Told>(told: &[(T, &'static str)], keys: &[(String, T)], wanted: &
 /// Whether each of these words is a name of the group, or in what the line says.
 fn answers(group: Group, what: &str, wanted: &[String]) -> bool {
     let said: Vec<_> = words(what).collect();
-    wanted.iter().all(|word| group.is_called(word) || said.iter().any(|one| one == word || one == meant(word)))
+    let is_there = |word: &str| group.is_called(word) || said.iter().any(|one| one == word);
+    wanted.iter().all(|word| is_there(word) || is_there(meant(word)))
 }
 
 fn of<T: Told>(all: &[(String, T)], wanted: T) -> String {
@@ -479,10 +472,11 @@ mod tests {
             assert!(!said(&[word]).contains(MORE), "{word}: that's for whoever reads all of it");
         }
         let split = said(&["split"]);
-        assert_eq!(titles(&split), ["Splits", AFTER, "Splits"], "a group by its name, with all its keys");
+        let titled = ["Tabs", "Splits", AFTER, "Tabs", "Splits"];
+        assert_eq!(titles(&split), titled, "a group by its name, with all its keys, and the lines of another");
         // Some of its keys need a modifier that only a Mac has here, so these are two that every system has.
         assert!(split.contains("to the split at that side") && split.contains("a window of its own"));
-        assert!(!split.contains("tab"));
+        assert!(split.contains("or this split of several in it") && !split.contains("a new tab"));
         assert_eq!(
             [said(&["pane"]), said(&["Splits"]), said(&["splits"])],
             [&split, &split, &split].map(String::clone)

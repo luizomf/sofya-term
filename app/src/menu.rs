@@ -104,6 +104,26 @@ pub fn show_menus(first: Vec<Line>, menus: Vec<Titled>, chosen: impl Fn(usize, b
     true
 }
 
+/// Gives another title to the item at this place, counted as for `chosen` in `show_menus`: one that says what a click
+/// would do now. Nothing, if there's no such item.
+pub fn name_item(place: usize, title: &str) {
+    let Some(main) = MainThreadMarker::new() else { return };
+    let Ok(tag) = NSInteger::try_from(place) else { return };
+    let bar = NSApplication::sharedApplication(main).mainMenu();
+    if let Some(item) = bar.and_then(|bar| item_at(&bar, tag)) {
+        item.setTitle(&NSString::from_str(title));
+    }
+}
+
+/// The item of ours with this tag, in this menu or in one inside it. Those of macOS have a tag too, which is 0.
+fn item_at(menu: &NSMenu, tag: NSInteger) -> Option<Retained<NSMenuItem>> {
+    menu.itemArray().iter().find_map(|item| {
+        let inside = item.submenu();
+        let own = || (item.tag() == tag && item.action() == Some(sel!(chosen:))).then_some(item);
+        inside.map_or_else(own, |inside| item_at(&inside, tag))
+    })
+}
+
 /// Keeps macOS from adding a line for full screen to a menu called View, which has one. It only looks at this as the
 /// app begins, so it has to come before the event loop.
 pub fn keep_one_full_screen() {
