@@ -806,6 +806,30 @@ fn a_prompt_is_still_there_after_a_size_that_came_with_enter() {
     }
 }
 
+/// A shell may take long between reading a line and saying that it runs, as with a hook that looks something up, or
+/// on a busy machine. It draws nothing again then, so nothing of it may be erased.
+#[test]
+fn a_line_is_still_there_after_a_size_that_came_while_its_shell_was_slow_to_run_it() {
+    let home = Home::new("slow");
+    let pane = home.open(&[]);
+    let mut window = home.talk(pane);
+    let size = |cols| Size { cols, rows: 30, ..SIZE };
+    window.attach(size(100));
+    let mut talk = home.talk(pane);
+    assert_eq!(talk.give("preexec() { sleep 0.9 }"), Stop::Ended(0));
+    window.ask(&Request::Text("echo kept".into()));
+    home.wait_to_see(pane, "echo kept");
+    window.ask(&Request::Key(enter()));
+    thread::sleep(Duration::from_millis(30));
+    window.ask(&Request::Resize(size(60)));
+    home.wait_to_see(pane, "\nkept\n%");
+    let screen = talk.capture(Part::Rows([None, None]));
+    assert!(screen.trim_end().ends_with("% echo kept\nkept\n%"), "{screen}");
+    // The size waited for the shell, and is there once that said that it runs the line.
+    assert_eq!(talk.give("stty size"), Stop::Ended(0));
+    home.wait_to_see(pane, "\n30 60\n");
+}
+
 #[test]
 fn a_command_runs_with_the_size_that_came_before_it() {
     let home = Home::new("before");
