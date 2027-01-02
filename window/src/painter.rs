@@ -987,6 +987,41 @@ mod tests {
         }
     }
 
+    /// A program such as `htop` paints every cell, and covered the light that was under the letters.
+    #[test]
+    fn where_a_terminal_would_land_shows_over_a_program_that_paints_every_cell() {
+        let mut painter = shot::painter(20.0).expect("a GPU, or something that acts as one");
+        let green = [0, 215, 175];
+        let frame = Frame { cols: 8, cells: vec![cell("", Some(green)); 24], ..Frame::default() };
+        let card = card(&frame);
+        let [wide, high] = painter.glyphs.metrics().cell.map(u32::from);
+        let [width, height] = [8 * wide, 3 * high];
+        let at = |pixels: &[u8], x: u32, y: u32| {
+            let from = usize::try_from(4 * (y * width + x)).unwrap();
+            [pixels[from], pixels[from + 1], pixels[from + 2]]
+        };
+        let plain = painter.shot([width, height], alone(&card), [&[], &[]]).expect("a picture");
+        assert_eq!([at(&plain, width / 2, 0), at(&plain, 0, height / 2)], [green; 2], "the program paints it all");
+        let area = [0, 0, width, height].map(|length| i32::try_from(length).unwrap());
+        let marks = crate::block::Look::new(2.0).lands(area, [240; 3]);
+        let lit = painter.shot([width, height], alone(&card), [&marks, &[]]).expect("a picture");
+        for step in 0..4 {
+            let edges = [
+                at(&lit, width / 2, step),
+                at(&lit, width / 2, height - 1 - step),
+                at(&lit, step, height / 2),
+                at(&lit, width - 1 - step, height / 2),
+            ];
+            assert_eq!(edges, [[240; 3]; 4], "{step} from the edge");
+        }
+        // A little of the same color is over what is inside, and the program's own shows through it.
+        let inside = at(&lit, width / 2, height / 2);
+        assert_ne!(inside, green, "the program doesn't cover it");
+        let near = |one: u8, other: u8| one.abs_diff(other) <= 2;
+        let mixed = crate::theme::mix(green, [240; 3], 28.0 / 255.0);
+        assert!(inside.iter().zip(mixed).all(|(one, other)| near(*one, other)), "{inside:?} and {mixed:?}");
+    }
+
     #[test]
     fn a_mark_shows_the_part_of_its_image_that_it_asks_for() {
         let mut painter = shot::painter(20.0).expect("a GPU, or something that acts as one");
