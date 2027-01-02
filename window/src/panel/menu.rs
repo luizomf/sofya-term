@@ -21,6 +21,8 @@ pub struct Line {
     pub key: &'static str,
     /// There's a line across above it.
     pub is_apart: bool,
+    /// It would do nothing here. It keeps its place, and can't be chosen.
+    pub is_dim: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -39,14 +41,15 @@ pub struct Menu {
 
 impl Menu {
     /// For what the cursor is on: a shell, a window or a whole session. `is_here` says whether it's on this machine: the
-    /// panel ends nothing on another, see `Panel::end`.
-    pub fn new(rows: &Rows, entry: &Entry, of: Item, is_here: bool, at: [i32; 2]) -> Self {
+    /// panel ends nothing on another, see `Panel::end`. `has_tab` says whether a tab shows its session already: going
+    /// there opens no other, since a session has one tab.
+    pub fn new(rows: &Rows, entry: &Entry, of: Item, [is_here, has_tab]: [bool; 2], at: [i32; 2]) -> Self {
         let is_session = matches!(of, Item::Session(_));
         let shells = if let Item::Window(pane) = of { rows.shells(pane) } else { vec![entry.pane] };
-        let line = |choice, text: &str, key, is_apart| Line { choice, text: text.into(), key, is_apart };
+        let line = |choice, text: &str, key, is_apart| Line { choice, text: text.into(), key, is_apart, is_dim: false };
         let mut lines = vec![
             line(Choice::Go, "Go There", "⏎", false),
-            line(Choice::GoInNewTab, "Go There in a New Tab", HINTS[0], false),
+            Line { is_dim: has_tab, ..line(Choice::GoInNewTab, "Go There in a New Tab", HINTS[0], false) },
         ];
         if let Some(unseen) = entry.unseen.filter(|_| !is_session) {
             lines.push(line(Choice::Mark, if unseen { "Mark as Seen" } else { "Mark as Not Seen" }, MARKS, false));
@@ -72,18 +75,20 @@ impl Menu {
         Self { of, session, shells, lines, at, lit: None }
     }
 
-    /// Moves to the next line, or to the one before. Goes round at the ends.
-    pub const fn go(&mut self, down: bool) {
+    /// Moves to the next line that does something, or to the one before. Goes round at the ends.
+    pub fn go(&mut self, down: bool) {
         let count = self.lines.len();
-        self.lit = Some(match self.lit {
-            Some(at) if down => (at + 1) % count,
-            Some(at) => (at + count - 1) % count,
-            None if down => 0,
-            None => count - 1,
-        });
+        let from = self.lit.unwrap_or(if down { count - 1 } else { 0 });
+        let step = if down { 1 } else { count - 1 };
+        self.lit = (1..=count).map(|far| (from + far * step) % count).find(|at| self.acts(*at));
+    }
+
+    /// Whether this line is there and does something.
+    pub fn acts(&self, at: usize) -> bool {
+        self.lines.get(at).is_some_and(|line| !line.is_dim)
     }
 
     pub fn chosen(&self) -> Option<Choice> {
-        self.lines.get(self.lit?).map(|line| line.choice)
+        self.lines.get(self.lit?).filter(|line| !line.is_dim).map(|line| line.choice)
     }
 }

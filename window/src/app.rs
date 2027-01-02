@@ -294,10 +294,14 @@ impl App {
         self.windows.iter().flat_map(TerminalWindow::tabs)
     }
 
-    /// The same, with the names that they have in this list.
+    /// The panes that a tab shows, in any window. `show_here` goes to that tab, and opens no other.
+    fn shown(&self) -> HashSet<u32> {
+        self.tabs().flat_map(Tab::views).map(|view| view.pane.number).collect()
+    }
+
+    /// Their sessions, with the names that they have in this list.
     fn taken(&self, panes: &[Pane]) -> HashSet<String> {
-        let shown = self.tabs().flat_map(Tab::views).map(|view| view.pane.number).collect();
-        back::sessions_of(panes, &shown)
+        back::sessions_of(panes, &self.shown())
     }
 
     /// Reads the list. Tells the user about panes that can't be read, once for each, since no tab shows them.
@@ -1104,6 +1108,8 @@ impl ApplicationHandler<AppEvent> for App {
             self.end_walk();
         }
         self.look_after_agents();
+        let shown = self.shown();
+        self.windows.iter_mut().for_each(|window| window.note_tabs(&shown)); // a tab of one is a tab for all
         self.save();
         let windows = self.windows.iter().filter_map(TerminalWindow::next_wake);
         let next: Option<Instant> = windows
