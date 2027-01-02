@@ -51,7 +51,7 @@ pub fn find(layout: &Layout, pane: u32, at: [f64; 2], roof: f64, scale: f64) -> 
     all[1] = all[1].max(roof);
     // Above that are the tabs, which were asked first, and then what is out of the window. Whoever goes up goes to one
     // of them, so a little past this edge is no place of its own.
-    if at[1] < all[1] {
+    if at[1] < roof {
         return None;
     }
     let (side, far) = nearest(all, at, [1.0; 2]);
@@ -120,7 +120,11 @@ mod tests {
     }
 
     fn layout(shape: &Shape) -> Layout {
-        Layout::new(&Given {
+        Layout::new(&given(shape))
+    }
+
+    fn given(shape: &Shape) -> Given<'_> {
+        Given {
             shape,
             front: shape.panes()[0],
             is_split: shape.panes().len() > 1,
@@ -131,7 +135,7 @@ mod tests {
             cell: [16, 34],
             capital: [8, 26],
             has_strip: false,
-        })
+        }
     }
 
     fn found(pane: u32, at: [f64; 2]) -> Option<Target> {
@@ -171,6 +175,15 @@ mod tests {
         }
         assert_eq!(roofed([480.0, 650.0]), Some(beside(1, true, Side::Down)));
         assert_eq!(roofed([970.0, 320.0]), Some(beside(1, true, Side::Right)));
+        // With several tabs the first shell begins a little below them, and what is between is the top side too: the
+        // border would go out there, and somebody who let go would lose the move.
+        let shape = shape();
+        let layout = Layout::new(&Given { tabs: 3, ..given(&shape) });
+        let found = |down: f64| find(&layout, 3, [960.0, down], 52.0, 2.0);
+        assert_eq!(found(51.0), None, "the tabs");
+        for down in [52.0, 60.0, 67.0, 80.0] {
+            assert_eq!(found(down), Some(beside(1, true, Side::Up)), "{down} pixels down");
+        }
     }
 
     /// Two side by side and a third under the left one, which somebody wanted under both and couldn't find where.
