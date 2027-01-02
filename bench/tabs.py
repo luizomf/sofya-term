@@ -48,6 +48,9 @@ def main() -> None:
     # Short, since a socket's path can't be long.
     state = Path(tempfile.mkdtemp(prefix="sofya-", dir="/tmp"))
     environment = os.environ | {"SOFYA_STATE_DIR": str(state)}
+    # The window that is measured has the terminal alone, with the grid that bench/run.sh asks for. On a Mac the first
+    # window of somebody has a title bar, which takes two rows, so this one opens as after a window that had none.
+    (state / "windows.json").write_text('{"last":{}}')
     first = [sofya, "--font-size", "10.5", "--pace", pace]
     # Those after the first go to the app that runs, and return at once. Their servers are children of
     # the app, by which measure.py finds them: those that `sofya new-session` starts are nobody's.

@@ -37,7 +37,9 @@ else is different there. Sofya needs Wayland there, and doesn't run on X11.
 On a Mac the menus have nearly all that Sofya does, each with its key. `⌃B c` there means `Ctrl+B`, let go, and then `c` (macOS 13
 doesn't show those). On Linux, `sofya list-keys` prints them.
 
-The first window that you ever open has one line about what stays when you close it. It goes with your first key, for good.
+The first window that you ever open has one line about what stays when you close it. It goes with your first key, for good. On a Mac
+it also has its title bar, with the three lights and three buttons at the right. `Option+Cmd+T` takes the bar away, and brings it
+back: the terminal then has the whole window, and every window after that opens as the last one was.
 
 ## Open, close, get back
 
@@ -252,8 +254,9 @@ next time too, until another click there. While the mouse or the keyboard is in 
 
 On a Mac, a window with its title bar (`Option+Cmd+T`) has a button for this at the right end of the bar: a window with its right
 side marked. A click shows the panel beside the terminal and another hides it, as `Shift+Cmd+S` does, and the side is full while the
-panel is there. With no title bar there's no button, and on Linux the bar has none either, since the desktop draws it, and the one
-that Sofya has under GNOME takes no button: there the key does it.
+panel is there. Two more are at its left: a plus opens a tab, as `Cmd+T` does, and a window cut in two opens a split at the right of
+where you are, as `Cmd+D` does. Each says its name and its key to a mouse that stays. With no title bar there are no buttons, and on Linux
+the bar has none either, since the desktop draws it, and the one that Sofya has under GNOME takes no button: there the keys do it.
 
 ### Back and forth
 

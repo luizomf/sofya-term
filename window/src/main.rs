@@ -28,6 +28,8 @@ mod group;
 mod header;
 mod icons;
 mod keys;
+#[cfg(target_os = "macos")]
+mod kit;
 mod label;
 mod layout;
 mod leftover;
@@ -45,8 +47,6 @@ mod open;
 mod painter;
 mod panel;
 mod pictures;
-#[cfg(target_os = "macos")]
-mod pin;
 mod prefix;
 mod question;
 mod quit;

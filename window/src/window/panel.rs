@@ -100,14 +100,18 @@ impl TerminalWindow {
         }
     }
 
-    /// A click on the button of the title bar that shows and hides the panel: what its key does, wherever the keyboard
-    /// is. The panel isn't asked first, as it is for a key: it would close its menu, which `pin` does, and forget the
-    /// mark of a row that left by itself, which stays: an Enter right after the click is dropped once, the safe side.
-    pub fn click_pin(&mut self) -> Option<Wish> {
+    /// A click on a button of the title bar: what its key does, wherever the keyboard is. The panel isn't asked first,
+    /// as it is for a key. For its own button it would close its menu, which `pin` does, and forget the mark of a row
+    /// that left by itself, which stays: an Enter right after the click is dropped once, the safe side. What the
+    /// others open gets the keyboard, so the panel gives it back first, and one that isn't beside the terminal goes.
+    pub fn click_bar(&mut self, does: Shortcut) -> Option<Wish> {
         self.end_remark(true);
         self.glide.stop();
         self.wait_for_key(false);
-        self.obey(Shortcut::Pin)
+        if does != Shortcut::Pin {
+            self.leave_panel();
+        }
+        self.obey(does)
     }
 
     /// Fits the panel in the window, and has it painted if something is new.

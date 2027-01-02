@@ -31,10 +31,12 @@
 // - `limit`: writes to a file how many files the app may open.
 // - `rested`: writes to a file once the app has done all that it had to do.
 // - `turning`: writes to a file where something turns in the window: for each, how far from the left and from the top.
-// - `bar-button`: writes to a file what the button at the right end of the title bar says to a mouse that stays, or
-//   `none` if none shows. `click-bar-button` clicks it, which the system does in a title bar, where `click` can't go.
+// - `bar-button`: writes to a file what each button at the right end of the title bar says to a mouse that stays, one
+//   in each line from the left, or `none` if none shows. `click-bar-button 2` clicks the second from the left, and
+//   with no number the last one: the system does that in a title bar, where `click` can't go.
 //   `hit 21 14` writes to a file what the window finds for a click that far from its right edge and from its top:
-//   `button`, `terminal`, or `other` and what it is, as the title bar, where a double click is the system's.
+//   `button 3` for the third from the left, `terminal`, or `other` and what it is, as the title bar, where a double
+//   click is the system's.
 //
 // `bar-button`, `composing`, `copied`, `hit`, `limit`, `rested` and `turning` write to a file of that name. Lines with ` then ` between them run at
 // once, as in an app that was busy meanwhile.
@@ -270,13 +272,15 @@ __attribute__((used, section("__DATA,__interpose"))) static const struct {
 
 static char closed;
 
-// The button at the right end of the title bar, if it's one that a mouse would find.
-static NSButton *bar_button(NSWindow *window) {
+// The buttons at the right end of the title bar, from the left, if they are where a mouse would find them.
+static NSArray<NSButton *> *bar_buttons(NSWindow *window) {
+    NSMutableArray<NSButton *> *found = [NSMutableArray array];
     for (NSTitlebarAccessoryViewController *one in window.titlebarAccessoryViewControllers) {
-        NSView *view = one.view;
-        if ([view isKindOfClass:NSButton.class] && view.window && !view.hiddenOrHasHiddenAncestor) return (NSButton *)view;
+        for (NSView *view in one.view.subviews) {
+            if ([view isKindOfClass:NSButton.class] && view.window && !view.hiddenOrHasHiddenAncestor) [found addObject:(NSButton *)view];
+        }
     }
-    return nil;
+    return found;
 }
 
 // What a click is for, this far from the right edge of the window and from its top: the window finds it as it does
@@ -286,7 +290,8 @@ static NSButton *bar_button(NSWindow *window) {
 static NSString *hit(NSWindow *window, double right, double top) {
     NSView *frame = window.contentView.superview;
     NSView *found = [frame hitTest:NSMakePoint(NSMaxX(frame.bounds) - right, NSMaxY(frame.bounds) - top)];
-    if (found && found == bar_button(window)) return @"button";
+    NSUInteger which = found ? [bar_buttons(window) indexOfObjectIdenticalTo:(NSButton *)found] : NSNotFound;
+    if (which != NSNotFound) return [NSString stringWithFormat:@"button %lu", (unsigned long)which + 1];
     if (found == window.contentView || [found isDescendantOf:window.contentView]) return @"terminal";
     return [@"other " stringByAppendingString:NSStringFromClass(found.class) ?: @"nothing"];
 }
@@ -427,10 +432,14 @@ static BOOL type(NSString *line) {
             [answer writeToFile:file atomically:YES encoding:NSUTF8StringEncoding error:NULL];
         } else if ([words[0] isEqual:@"bar-button"]) {
             NSString *file = [@(getenv("SOFYA_STATE_DIR")) stringByAppendingPathComponent:words[0]];
-            NSString *answer = bar_button(window) ? bar_button(window).toolTip ?: @"" : @"none";
+            NSMutableArray<NSString *> *say = [NSMutableArray array];
+            for (NSButton *one in bar_buttons(window)) [say addObject:one.toolTip ?: @""];
+            NSString *answer = say.count ? [say componentsJoinedByString:@"\n"] : @"none";
             [answer writeToFile:file atomically:YES encoding:NSUTF8StringEncoding error:NULL];
         } else if ([words[0] isEqual:@"click-bar-button"]) {
-            [bar_button(window) performClick:nil];
+            NSArray<NSButton *> *all = bar_buttons(window);
+            NSUInteger which = words.count > 1 ? (NSUInteger)words[1].integerValue : all.count;
+            if (which >= 1 && which <= all.count) [all[which - 1] performClick:nil];
         } else if ([words[0] isEqual:@"hit"]) {
             NSString *file = [@(getenv("SOFYA_STATE_DIR")) stringByAppendingPathComponent:words[0]];
             NSString *found = hit(window, words[1].doubleValue, words[2].doubleValue);

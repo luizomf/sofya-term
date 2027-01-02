@@ -244,9 +244,9 @@ impl TerminalWindow {
         window.set_ime_allowed(true);
         window.set_cursor(CursorIcon::Text);
         let (tell, id) = (teller(proxy), window.id());
-        let pin = tell.clone();
+        let click = tell.clone();
         let take_drop = move |pieces, at| tell(AppEvent::Dropped(id, pieces, at));
-        let mut chrome = Chrome::new(Arc::clone(&window), take_drop, move || pin(AppEvent::Pin(id)));
+        let mut chrome = Chrome::new(Arc::clone(&window), take_drop, move |does| click(AppEvent::Clicked(id, does)));
         if saved.other_bar {
             chrome.toggle_bar(); // before anything depends on the size of the inside
         }

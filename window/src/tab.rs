@@ -118,8 +118,8 @@ pub enum AppEvent {
     Missing(u32, Missing),
     /// Whether the user wants Sofya installed at the end of these hops.
     Answered(Vec<Hop>, bool),
-    /// A click on the button in the title bar of this window that shows and hides its panel.
-    Pin(WindowId),
+    /// A click on a button in the title bar of this window, which does what this key does there.
+    Clicked(WindowId, Shortcut),
     /// The user dragged these into the window, to this place in points.
     Dropped(WindowId, Vec<Piece>, [f64; 2]),
     /// What another program had copied or selected, for this place in the window, when it took its time.
