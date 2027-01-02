@@ -1380,7 +1380,6 @@ impl TerminalWindow {
             Shortcut::Bar => {
                 self.chrome.toggle_bar();
                 self.stale = true;
-                self.show_panel(); // the icon that hides the panel is there only while the bar has none
             }
             Shortcut::Row => {
                 self.chrome.toggle_row();

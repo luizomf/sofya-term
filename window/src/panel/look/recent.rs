@@ -21,8 +21,7 @@ pub fn place(rows: &Rows, [left, top, room, high]: [i32; 4], look: &Look) -> (Pl
     let height = plan.whole(look).min(look.px(MOST)).min(high - 2 * margin).max(0);
     let area = [left + (room - width) / 2, top + (high - height) / 2, width, height];
     let bottom = area[1] + height;
-    let frame =
-        Frame { area, search: [area[1]; 2], list: [area[1], bottom], fold: [bottom; 2], foot: [bottom; 2], pin: false };
+    let frame = Frame { area, search: [area[1]; 2], list: [area[1], bottom], fold: [bottom; 2], foot: [bottom; 2] };
     (plan, frame)
 }
 
@@ -38,7 +37,6 @@ pub fn marks(rows: &Rows, (plan, frame): (&Plan, &Frame), scroll: i32, now: u64,
         rows,
         field: &field,
         hover: None,
-        says: None,
         is_lit: true,
         is_pinned: false,
         scroll,

@@ -169,12 +169,9 @@ pub fn stop_composing(window: &Window) {
     window.set_ime_allowed(true);
 }
 
-/// Whether the title bar can have the button that shows and hides the panel. Here the desktop draws the bar, or winit
-/// does where the desktop draws none, and neither takes a button from an app: so the panel has it, with a bar or with
-/// none.
-pub const PIN_IN_BAR: bool = false;
-
-pub const fn show_pin(_: &Window, _: bool, _: bool) {}
+/// Only a Mac has a button for the panel in its title bar. Here the desktop draws the bar, or winit does where the
+/// desktop draws none, and neither takes a button from an app.
+pub const fn show_pin(_: &Window, _: bool) {}
 
 pub fn set_bar(window: &Window, shows: bool) -> bool {
     window.set_decorations(shows);

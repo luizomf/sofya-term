@@ -238,12 +238,10 @@ long, or what a turn that is over left running. What sleeps is folded into one l
 next time too, until another click there. While the mouse or the keyboard is in the panel, every window keeps its place. Enter,
 `Esc` or a click on the terminal gives the keyboard back, and `Cmd+P` searches again.
 
-An icon does this with the mouse, a window with its right side marked. On a Mac, a window with its title bar (`Option+Cmd+T`)
-has it at the right end of the bar: a click shows the panel beside the terminal and another hides it, as `Shift+Cmd+S` does, and the
-side is full while the panel is there. With no title bar the panel itself has it, at the end of its search, and a click there hides
-the panel; the key brings it back. So it is on Linux too, with a bar or with none, since the desktop draws the bar there and takes
-no button. It's never over the terminal, and after it hid the panel a second click in the same place does nothing, so that a double
-click is not typed into your program.
+On a Mac, a window with its title bar (`Option+Cmd+T`) has a button for this at the right end of the bar: a window with its right
+side marked. A click shows the panel beside the terminal and another hides it, as `Shift+Cmd+S` does, and the side is full while the
+panel is there. With no title bar there's no button, and on Linux the bar has none either, since the desktop draws it, and the one
+that Sofya has under GNOME takes no button: there the key does it.
 
 ### Back and forth
 

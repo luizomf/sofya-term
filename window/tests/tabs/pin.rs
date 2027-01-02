@@ -1,12 +1,10 @@
-//! The icon that shows and hides the panel beside the terminal. It's a button at the right end of the title bar while
-//! that bar shows, and else it's in the panel, at the end of its search. Never in both, and never over a terminal.
+//! The button at the right end of the title bar, which shows and hides the panel beside the terminal. It's there only
+//! while the bar is.
 
 use std::{cell::RefCell, fs, thread, time::Duration};
 
 use super::{App, far::until};
 
-/// A click where the icon is in a panel beside the terminal: at the end of its search.
-const ON_ICON: &str = "click 929 30";
 const SHOWS: &str = "Show the panel  ⇧⌘S";
 const HIDES: &str = "Hide the panel  ⇧⌘S";
 
@@ -65,9 +63,6 @@ fn a_click_on_the_button_of_the_title_bar_shows_the_panel_beside_the_terminal_as
     app.say("click-bar-button");
     app.until_pinned(true);
     app.until_the_button_says("a click would hide it now", HIDES);
-    app.say(ON_ICON);
-    thread::sleep(Duration::from_millis(300)); // for what must not come
-    assert_eq!(app.pinned(), [true], "the panel has no icon while the bar has it: a click there is for the search");
     app.say("keys garden");
     app.enter_until(&["garden"]);
     app.until("the panel had the keyboard, as with its key", &["garden"], 2);
@@ -93,57 +88,27 @@ fn a_click_on_the_button_of_the_title_bar_shows_the_panel_beside_the_terminal_as
 }
 
 #[test]
-fn a_window_with_no_title_bar_has_the_icon_in_its_panel_and_never_in_both() {
+fn a_window_with_no_title_bar_has_no_button_and_gives_it_no_room() {
     let mut app = App::open("button-none");
     app.until_the_shell_answers();
     let size = app.size();
     assert_eq!(app.button(), "none", "a window opens with no bar");
     app.say("click-bar-button");
-    // With no panel that place is the terminal's.
-    app.say(ON_ICON);
+    // Where it was before it went to the bar: the first row of the terminal, which is the program's.
+    app.say("click 939 12");
     app.until_the_shell_answers();
     assert_eq!((app.pinned(), app.size()), (vec![false], size), "nothing there shows the panel");
 
-    app.pin_panel();
+    app.press("1 s", "shift+command");
     app.until_pinned(true);
-    assert_eq!(app.button(), "none", "the panel has it, and nothing is in a bar that doesn't show");
+    assert_eq!(app.button(), "none", "nor with the panel");
     app.toggle_bar();
     app.until_the_button_says("it comes as the panel is", HIDES);
-    app.say(ON_ICON);
-    thread::sleep(Duration::from_millis(300)); // for what must not come
-    assert_eq!(app.pinned(), [true], "and the panel has none now");
     app.toggle_bar();
     app.until_the_button_says("and goes with the bar", "none");
     app.say("click-bar-button");
-    thread::sleep(Duration::from_millis(300));
+    thread::sleep(Duration::from_millis(300)); // for what must not come
     assert_eq!(app.pinned(), [true], "one that hides takes no click");
-    app.say(ON_ICON);
-    app.until_pinned(false);
-    app.until_the_shell_answers();
-    assert_eq!(app.size(), size, "the panel has its icon again, and a click on it gives the room back");
-}
-
-/// A click on the icon takes the panel away, and the terminal is then under a mouse that hasn't moved. The second click
-/// of a double one was meant for the icon, so the terminal doesn't get it: its program hears nothing, and no word is
-/// chosen, which the same press would do.
-#[test]
-fn the_second_click_of_a_double_one_on_the_icon_of_the_panel_is_not_for_the_terminal_that_comes_under_it() {
-    let mut app = App::open("icon-twice");
-    app.until_the_shell_answers();
-    app.say(r"text printf '\033[?1000h\033[?1006h'");
-    let there = app.write_down("heard");
-    let heard = app.until_heard(&there, &[ON_ICON], "[<0;");
-    app.pin_panel();
-    app.until_pinned(true);
-    app.say(&format!("{ON_ICON} then {ON_ICON}"));
-    app.until_pinned(false);
-    app.until_written(&there, &format!("{heard}end\n"));
-
-    // Once the mouse moves, a click there is the terminal's. The shell gives it to the program with the next line.
-    app.say("click 928 30");
-    app.say("text ");
-    let is_told = || fs::read_to_string(&there).unwrap().matches("[<0;").count() > heard.matches("[<0;").count();
-    until("the program is_told no click where the icon was", is_told, || fs::read_to_string(&there).unwrap());
 }
 
 /// A double click on a title bar is the system's, which zooms the window or puts it away. On the button it's two clicks
@@ -164,6 +129,22 @@ fn a_double_click_on_the_button_of_the_title_bar_shows_and_hides_the_panel_and_i
     app.until_pinned(false);
     app.until_the_button_says("and the second one", SHOWS);
     assert_eq!(app.size(), size, "the window is as large as it was");
+}
+
+/// The app opens its windows as it left them: one with its bar has the button, drawn as its panel is.
+#[test]
+fn a_window_that_opens_with_its_title_bar_has_the_button() {
+    let mut app = App::open("button-opens");
+    app.until_the_shell_answers();
+    app.toggle_bar();
+    app.until_the_button_says("it comes with the bar", SHOWS);
+    app.pin_panel();
+    app.until_pinned(true);
+    app.open_again();
+    app.until_the_button_says("it's there from the start, and knows of the panel", HIDES);
+    app.say("click-bar-button");
+    app.until_pinned(false);
+    app.until_the_button_says("and a click is for the panel of this window", SHOWS);
 }
 
 /// The orders of a test go to the first window, and the keyboard is in the last one that opened.

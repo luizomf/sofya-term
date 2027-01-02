@@ -188,8 +188,6 @@ pub enum Item {
     New,
     /// Has back what was ended last.
     Undo,
-    /// The icon at the end of the search of a panel beside the terminal, which hides it. The cursor is never on it.
-    Pin,
 }
 
 impl Item {

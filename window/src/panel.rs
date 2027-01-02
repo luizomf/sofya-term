@@ -47,7 +47,6 @@ use crate::{
     keys::Shortcut,
     link::News,
     painter::Mark,
-    pin::{self, Says},
     prefix::is_modifier,
     quit::{Ending, Fate, Whole, host},
     search::{Search, Wanted},
@@ -111,9 +110,6 @@ pub struct Panel {
     folders: folders::Folders,
     /// Beside the terminal it also lists the panes that sleep.
     unfolded: bool,
-    /// Beside the terminal it has the icon that hides it, unless the title bar has it. With it, whether it says what it
-    /// does, under a mouse that stays.
-    pin: Option<Says>,
     /// Its user goes through the panes in their order, so that holds.
     walked: bool,
     /// The keys that went down here and are still down. Whoever has the keyboard next hears nothing of them.
@@ -506,15 +502,14 @@ impl Panel {
 
     pub fn ticks(&self) -> Option<Instant> {
         self.area()?;
-        self.open.as_ref()?.ticks.into_iter().chain(self.pin.and_then(Says::due)).min()
+        self.open.as_ref()?.ticks
     }
 
     /// Whether a time that is shown has changed, and the panel has to be painted again. It's true only once for each
     /// change: a window that the system doesn't show would be asked to paint without end.
     pub fn tick(&mut self, now: Instant) -> bool {
-        let says = self.pin.as_mut().is_some_and(|says| says.tick(now));
         self.open.as_mut().is_some_and(|open| {
-            let is_time = open.ticks.take_if(|ticks| *ticks <= now).is_some() || says;
+            let is_time = open.ticks.take_if(|ticks| *ticks <= now).is_some();
             open.drawn = open.drawn.take().filter(|_| !is_time);
             is_time
         })
@@ -668,15 +663,6 @@ impl Panel {
         self.room()
     }
 
-    /// Whether it has the icon that hides it while it's beside the terminal: the window says so where the title bar
-    /// hasn't that icon.
-    pub fn wear_pin(&mut self, wears: bool) {
-        if wears != self.pin.is_some() {
-            self.pin = wears.then(Says::default);
-            self.settle();
-        }
-    }
-
     pub fn room(&self) -> u32 {
         if !self.is_beside() {
             return 0;
@@ -714,7 +700,6 @@ impl Panel {
 
     fn settle(&mut self) {
         let is_beside = self.is_beside();
-        let has_pin = self.pin.is_some() && is_beside;
         let Some(open) = &mut self.open else { return };
         let Place { size, top, scale, foot } = self.place;
         if scale <= 0.0 {
@@ -731,7 +716,6 @@ impl Panel {
         let width = Frame::new(size, top, 0, foot, folds, look).area[2];
         open.plan = Plan::new(&open.rows, width, look);
         open.frame = Frame::new(size, top, open.plan.height, foot, folds, look);
-        open.frame.pin = has_pin;
         let view = open.frame.view();
         let follows = std::mem::take(&mut open.follows) && open.typing;
         if let Some(cursor) = open.rows.cursor().filter(|_| follows) {
@@ -771,12 +755,10 @@ impl Panel {
             let looked = if open.rows.is_lost() { looked(&open.machines) } else { String::new() };
             let next = open.rows.times().map(|since| changes_in(since, now)).min().filter(|_| is_beside);
             open.ticks = next.map(|next| Instant::now() + next);
-            let says = (self.pin == Some(Says::Now)).then(|| pin::says(true));
             let shown = Shown {
                 rows: &open.rows,
                 field: &open.field(),
                 hover: open.hover.as_ref(),
-                says: says.as_deref(),
                 is_lit: open.typing && self.lit,
                 is_pinned: open.pinned,
                 scroll: open.scroll,
@@ -962,10 +944,7 @@ impl Panel {
             }
             return changes;
         }
-        // The time before the icon says what it does is told to the window with the next tick.
-        let is_on_pin = found == Some(Item::Pin);
-        let says = self.pin.as_mut().is_some_and(|says| says.point(is_on_pin, Instant::now()));
-        let changes = found != open.hover || says;
+        let changes = found != open.hover;
         if changes {
             open.hover = found;
             open.drawn = None;
@@ -976,8 +955,7 @@ impl Panel {
     /// The mouse left the panel, or the window is no longer in front.
     pub fn forget_mouse(&mut self) -> bool {
         let Some(open) = &mut self.open else { return false };
-        let unsaid = self.pin.as_mut().is_some_and(|says| says.point(false, Instant::now()));
-        let forgot = open.hover.take().is_some() || unsaid;
+        let forgot = open.hover.take().is_some();
         open.drawn = open.drawn.take().filter(|_| !forgot);
         let was_pointed = std::mem::take(&mut open.pointed);
         was_pointed && self.catch_up() || forgot
@@ -1001,13 +979,6 @@ impl Panel {
                 Item::Fold => return self.toggle_fold(),
                 Item::New => return Wish::BeginAs(open.rows.query().into()),
                 Item::Undo => return self.undo(),
-                Item::Pin => {
-                    if let Some(says) = &mut self.pin {
-                        says.click();
-                    }
-                    open.drawn = None;
-                    return Wish::Obey(Shortcut::Pin);
-                }
                 item if open.rows.is_over_item(&item) => return Wish::Nothing,
                 Item::Window(_) | Item::Split(_) | Item::Session(_) | Item::Folder(_) => {}
             }
@@ -1031,12 +1002,6 @@ impl Panel {
         let open = self.open.as_ref()?;
         let [x, y] = whole(self.mouse);
         let [left, _, width, _] = open.frame.area;
-        if let Some([left, top, width, height]) = open.frame.pin_area(self.look.as_ref()?)
-            && (left..left + width).contains(&x)
-            && (top..top + height).contains(&y)
-        {
-            return Some(Item::Pin);
-        }
         if (open.frame.fold[0]..open.frame.fold[1]).contains(&y) {
             return (left..left + width).contains(&x).then_some(Item::Fold);
         }
@@ -1152,7 +1117,7 @@ fn go(item: Option<&Item>, new_tab: bool) -> Wish {
     match item {
         Some(Item::Window(pane) | Item::Split(pane)) => Wish::Go { pane: *pane, new_tab },
         Some(Item::Folder(folder)) => Wish::Begin { folder: folder.clone(), new_tab },
-        Some(Item::Session(_) | Item::Fold | Item::New | Item::Undo | Item::Pin) | None => Wish::Nothing,
+        Some(Item::Session(_) | Item::Fold | Item::New | Item::Undo) | None => Wish::Nothing,
     }
 }
 
@@ -1525,42 +1490,6 @@ mod tests {
         stage.open([false, true]);
         assert_eq!((stage.panel.room(), stage.panel.floats()), (0, true), "over the terminal, which keeps its size");
         assert!(!stage.panel.shows_pinned(), "one that isn't pinned leaves its button as it was");
-    }
-
-    #[test]
-    fn one_beside_the_terminal_has_the_icon_that_hides_it_where_the_title_bar_has_none() {
-        let mut stage = Stage::new("icon", 2);
-        stage.open([true, false]);
-        // The end of the search and the middle of its height, at twice the size.
-        let on_icon = |panel: &Panel| {
-            let [left, top, width, _] = panel.area().unwrap();
-            [f64::from(left + width - 46), f64::from(top + 44)]
-        };
-        let at = on_icon(&stage.panel);
-        assert!(!stage.panel.point(at) && stage.panel.find().is_none(), "the title bar has it");
-        stage.panel.wear_pin(true);
-        assert_eq!(stage.panel.find(), Some(Item::Pin));
-        assert!(stage.panel.point(at), "it lights under the mouse");
-        let (plain, soon) = (stage.panel.marks().len(), stage.panel.ticks().unwrap());
-        assert!(!stage.panel.tick(soon.checked_sub(Duration::from_millis(1)).unwrap()));
-        assert!(stage.panel.tick(soon), "a mouse that stays is told what a click does");
-        assert!(stage.panel.marks().len() > plain + 10);
-        stage.panel.open_menu();
-        assert!(!stage.panel.is_typing(), "the right button has no menu for it");
-        assert_eq!(stage.panel.click(false), Wish::Obey(Shortcut::Pin), "what the key of the panel does");
-        assert_eq!(stage.panel.marks().len(), plain, "and a click takes its words away");
-        assert!(!stage.panel.is_typing(), "the keyboard stays where it was");
-        assert!(stage.panel.forget_mouse(), "and the light goes with the mouse");
-
-        let narrow = Place { size: [1450, 2100], ..PLACE };
-        stage.panel.fit(narrow);
-        stage.panel.begin_typing();
-        assert!(stage.panel.floats());
-        let at = on_icon(&stage.panel);
-        stage.panel.point(at);
-        assert_eq!(stage.panel.find(), None, "one over the terminal has none");
-        stage.panel.click(false);
-        assert!(stage.panel.is_typing() && stage.panel.is_pinned(), "a click there is for the search");
     }
 
     #[test]
