@@ -190,7 +190,7 @@ fn the_button_is_for_its_own_window_and_not_for_the_one_in_front() {
 /// rectangle. What they choose after that stays.
 #[test]
 fn the_first_window_of_somebody_has_its_title_bar_with_three_buttons_until_they_take_it_away() {
-    let mut app = App::open_first("button-first");
+    let mut app = App::open_first("button-first", |_| ());
     app.until_the_shell_answers();
     assert_eq!(app.buttons(), [TAB, BESIDE, SHOWS]);
     assert_eq!([21, 51, 81].map(|right| app.found_at(right, 14)), ["button 3", "button 2", "button 1"]);
@@ -206,7 +206,7 @@ fn the_first_window_of_somebody_has_its_title_bar_with_three_buttons_until_they_
 
 #[test]
 fn a_click_on_the_plus_opens_a_tab_and_one_on_the_window_cut_in_two_a_shell_beside_as_their_keys_do() {
-    let mut app = App::open_first("button-opens-two");
+    let mut app = App::open_first("button-opens-two", |_| ());
     let first = sofya_panes::name_after(Some(&app.folder));
     app.until("it opens", &[&first], 1);
     app.until_the_shell_answers();
@@ -233,4 +233,23 @@ fn a_click_on_the_plus_opens_a_tab_and_one_on_the_window_cut_in_two_a_shell_besi
     app.until_the_shell_answers();
     assert!(app.columns() < wide / 2 + 2, "it has the keyboard, and the panel isn't over it");
     assert_eq!(app.pinned(), [false]);
+}
+
+/// A first window is for who never had one. Somebody whose only window ended with its session had one, with no title
+/// bar, and the next one is as that was.
+#[test]
+fn a_window_that_opens_after_all_that_was_written_down_ended_is_as_the_last_of_those_was() {
+    let gone = r#"{"windows":[{"born":7,"tabs":[{"session":"gone","pane":9}]}]}"#;
+    let mut app = App::open_with("button-all-gone", |folder| fs::write(folder.join("windows.json"), gone).unwrap());
+    app.until_the_shell_answers();
+    assert_eq!(app.button(), "none");
+    assert!(app.corner_is_the_terminals(), "{}", app.found_at(21, 14));
+}
+
+/// A file with nothing in it has nobody's choice, as no file.
+#[test]
+fn a_window_that_opens_with_a_file_that_says_nothing_is_a_first_one() {
+    let mut app = App::open_with("button-nothing", |folder| fs::write(folder.join("windows.json"), "{}").unwrap());
+    app.until_the_shell_answers();
+    assert_eq!(app.buttons(), [TAB, BESIDE, SHOWS]);
 }

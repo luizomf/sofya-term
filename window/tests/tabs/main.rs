@@ -141,9 +141,12 @@ impl App {
         Self::open_with(name, |_| ())
     }
 
-    /// As somebody who never had a window of it: the first one has its title bar on a Mac.
-    fn open_first(name: &str) -> Self {
-        Self::open_with(name, |folder| fs::remove_file(folder.join("windows.json")).unwrap())
+    /// As somebody who never had a window of it: the first one says how Sofya works, and has its title bar on a Mac.
+    fn open_first(name: &str, prepare: impl FnOnce(&Path)) -> Self {
+        Self::open_with(name, |folder| {
+            fs::remove_file(folder.join("windows.json")).unwrap();
+            prepare(folder);
+        })
     }
 
     /// `prepare` may put something in its folder before it begins. These tests count the rows of a window with no
