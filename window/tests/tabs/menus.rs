@@ -113,6 +113,10 @@ fn the_menu_says_show_or_hide_by_how_the_window_in_front_is() {
     app.until_lines("no row", plain);
     app.say("menu View/Show Tabs");
     app.until_lines("the row again", below);
+    app.press("11 b", "option+command");
+    app.until_lines("by its key", plain);
+    app.say("menu View/Show Tabs");
+    app.until_lines("the menu heard of the key", below);
 
     // With one tab there's no row to show, so that item is dim too: the row stays hidden for the next tab.
     app.say("menu View/Hide Tabs");

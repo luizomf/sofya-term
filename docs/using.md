@@ -430,7 +430,7 @@ it leads to the file of this one.
 | larger letters, smaller, normal | `Cmd++`, `Cmd+-`, `Cmd+0` | `Ctrl++`, `Ctrl+-`, `Ctrl+0` |
 | full screen | `Cmd+Enter`, `Ctrl+Cmd+F` | `Ctrl+Enter`, `F11` |
 | show or hide the title bar; new windows open as the last one was, also the next time | `Option+Cmd+T` | `Ctrl+Shift+F11` |
-| show or hide the tabs | `Shift+Cmd+B` | `Ctrl+Shift+Alt+B` |
+| show or hide the tabs | `Option+Cmd+B` | `Ctrl+Shift+Alt+B` |
 | show or hide the status line; new windows open as the last one was, also the next time | `Option+Cmd+/` | `Ctrl+Shift+/` |
 | minimize | `Cmd+M` | `Ctrl+Shift+M` |
 | open [the settings](settings.md) | `Cmd+,` | `Ctrl+,` |

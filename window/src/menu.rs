@@ -359,6 +359,15 @@ mod tests {
     use super::*;
     use crate::listing::{COMMANDS, SHORTCUTS};
 
+    /// The three that show or hide a part of the window are found together.
+    #[test]
+    fn the_title_bar_the_tabs_and_the_status_line_have_option_and_command() {
+        for (shortcut, letter) in [(Shortcut::Bar, 't'), (Shortcut::Row, 'b'), (Shortcut::Status, '/')] {
+            let keys = Keys::Command { key: letter, shift: false, option: true, control: false };
+            assert_eq!(key(shortcut), keys, "{shortcut:?}");
+        }
+    }
+
     /// What no menu has, and why.
     const LEFT_OUT: [Shortcut; 9] = [
         Shortcut::Quit,   // winit's menu of the app has it
