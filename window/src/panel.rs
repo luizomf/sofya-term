@@ -22,7 +22,7 @@ mod rows;
 mod several;
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     env, iter,
     path::{Path, PathBuf},
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
@@ -119,6 +119,9 @@ pub struct Panel {
     mouse: [f64; 2],
     /// The part of a pixel that the wheel has moved so far.
     wheel: f32,
+    /// The panes that a tab shows in any window of the app: see `Entry::has_tab` for this one. Going to one of them
+    /// opens no tab.
+    with_tab: HashSet<u32>,
 }
 
 /// A pane that is awake and has no tab in this window, with the link that tells how it is.
@@ -389,7 +392,16 @@ impl Panel {
         open.rows.point_to(item.clone());
         open.hover = None;
         if let Some((_, row)) = open.rows.chosen() {
-            open.menu = Some(Menu::new(&open.rows, &row.entry, item, is_here(pane), mouse));
+            let has_tab = row.entry.has_tab || self.with_tab.contains(&pane);
+            open.menu = Some(Menu::new(&open.rows, &row.entry, item, [is_here(pane), has_tab], mouse));
+        }
+    }
+
+    /// Takes the panes that a tab shows, in any window of the app: the tabs of the others are known only so. A menu
+    /// that is open stays as it was.
+    pub fn note_tabs(&mut self, with_tab: &HashSet<u32>) {
+        if self.with_tab != *with_tab {
+            self.with_tab.clone_from(with_tab);
         }
     }
 
@@ -563,6 +575,7 @@ impl Panel {
                 since,
                 unseen,
                 here: pane.number == here,
+                has_tab: tabs.iter().any(|tab| tab.has(pane.number)),
                 visited: pane.visited,
                 ended: false, // `Rows` knows
                 splits: vec![],
@@ -933,7 +946,7 @@ impl Panel {
         let Some(open) = &mut self.open else { return false };
         (open.unsure, open.pointed) = (open.unsure && is_still, true);
         if let (Some(menu), Some(look)) = (&mut open.menu, &self.look) {
-            let lit = look::menu::find(menu, whole(at), &open.frame, look);
+            let lit = look::menu::find(menu, whole(at), &open.frame, look).filter(|line| menu.acts(*line));
             let changes = lit != menu.lit && !is_still; // the arrows may have moved it since
             if changes {
                 (menu.lit, open.drawn) = (lit, None);
@@ -964,6 +977,9 @@ impl Panel {
         let Some(open) = &mut self.open else { return Wish::Nothing };
         if let (Some(menu), Some(look)) = (&open.menu, &self.look) {
             let line = look::menu::find(menu, mouse, &open.frame, look);
+            if line.is_some_and(|line| !menu.acts(line)) {
+                return Wish::Nothing; // a line that is dim does nothing, and the menu stays, as one of the system does
+            }
             let choice = line.map(|line| menu.lines[line].choice);
             return self.choose(choice);
         }
