@@ -1024,7 +1024,8 @@ impl TerminalWindow {
             return self.touch_card(&event, &touch);
         }
         if matches!(event, WindowEvent::MouseInput { state: ElementState::Pressed, .. }) {
-            self.begin_click(touch == Touch::Panel);
+            // The icon of the panel closes one that is open, so that can't leave before.
+            self.begin_click(matches!(touch, Touch::Panel | Touch::Pin));
         }
         self.tell_header();
         match touch {
@@ -1039,6 +1040,10 @@ impl TerminalWindow {
             Touch::Carry(pane, at) => self.carry(pane, at),
             Touch::Drop(pane, at) => return self.put_pane(pane, at),
             Touch::Search => self.type_in_bar(true),
+            Touch::Pin => {
+                self.point_out(None);
+                self.toggle_pin();
+            }
             Touch::Panel => {
                 self.point_out(None);
                 return self.touch_panel(&event);
@@ -1817,6 +1822,7 @@ impl TerminalWindow {
             .chain(self.card_due())
             .chain(self.panel_ticks())
             .chain(self.chrome.header_ticks().filter(|_| !self.hidden))
+            .chain(self.chrome.pin_says_at().filter(|_| !self.hidden))
             .chain(self.sendings.due())
             .chain(self.coming.due())
             .min()

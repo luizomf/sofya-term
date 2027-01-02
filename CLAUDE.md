@@ -65,7 +65,7 @@ A doc says what somebody does with it; an edge case goes in the test or the comm
 In `window`, `chrome.rs` has what surrounds the terminal: the title bar, the tabs and the handle that
 moves the window. `layout.rs` says where the terminal is among all that, and whatever has to know asks there; `block.rs` has the
 border and the light of what stands beside something else, a terminal or the panel. `dots.rs` has the dots over a window and over each of its shells, `header.rs` what comes in the
-place of those with the mouse, `line.rs` the line between two shells while it moves, `carry.rs` where a shell lands that the mouse carries, and `figures.rs` small drawings made of lines. Where each tab is and how it looks is in `row.rs`, only numbers, and `label.rs`
+place of those with the mouse, `line.rs` the line between two shells while it moves, `carry.rs` where a shell lands that the mouse carries, `pin.rs` the icon that shows and hides the panel beside the terminal, and `figures.rs` small drawings made of lines. Where each tab is and how it looks is in `row.rs`, only numbers, and `label.rs`
 writes the titles. `strip.rs` has the status line, with the windows of a session. The painter gets a scene and some marks to put over it, rectangles and images, and
 knows of none of these. What programs show with the Kitty protocol is a `Picture` in the code, and
 `pictures.rs` draws it. A window has what its tabs share, such as the fonts; `tab.rs` has what belongs to one

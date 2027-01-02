@@ -48,7 +48,7 @@ impl TerminalWindow {
     /// Opens the panel pinned, or pins the one that's open, or closes a pinned one. If a pinned one is out of sight,
     /// since there's no room beside the terminal, it opens.
     pub(super) fn toggle_pin(&mut self) {
-        if self.panel.is_pinned() && self.panel.area().is_some() {
+        if self.panel.shows_pinned() {
             if self.panel.is_typing() {
                 self.stop_composing();
             }
@@ -105,6 +105,7 @@ impl TerminalWindow {
         let top = row::height(self.chrome.in_row(), scale);
         let foot = layout::foot(self.layout.cell[1], scale);
         let aside = self.panel.fit(panel::Place { size: self.size, top, scale, foot });
+        self.chrome.show_pin(self.panel.shows_pinned());
         self.light_up();
         let card = self.card.area().map(|area| (area, true));
         self.chrome.show_panel(card.or_else(|| Some((self.panel.area()?, self.panel.floats()))), aside);

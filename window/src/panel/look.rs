@@ -21,6 +21,7 @@ use crate::{
     keys::{ENDS, HINTS, UNDOES},
     label::{Cut, Labels},
     painter::{Mark, Part},
+    pin,
     row::{disc, rounded, tint, whole},
     settings,
     signs::{Signs, State},
@@ -276,15 +277,18 @@ pub struct Frame {
 }
 
 impl Frame {
-    /// For a window of this size and a list of this height, from `top` on. `beside` is the height of the foot beside
-    /// the terminal, where the panel is as high as the window.
+    /// For a window of this size and a list of this height, whose tabs end at `top`. `beside` is the height of the foot
+    /// beside the terminal, where the panel goes down to the end of the window.
     pub fn new([width, height]: [i32; 2], top: i32, list: i32, beside: Option<i32>, folds: bool, look: &Look) -> Self {
         let margin = look.px(MARGIN);
         let wide = look.px(if beside.is_some() { BESIDE } else { WIDTH }).min(width - 2 * margin).max(0);
-        let room = (height - top - 2 * margin).max(0);
+        // As far below the tabs as from the edges of the window. With no tabs its icon is there, and it begins right
+        // below that, where a terminal beside it does.
+        let top = if top > 0 { top + margin } else { pin::band(0, look.scale).into() };
+        let room = (height - top - margin).max(0);
         let (search, foot) = (look.px(SEARCH), beside.unwrap_or_else(|| look.px(FOOT)));
         let high = beside.map_or_else(|| room.min(search + foot + list + 2 * look.px(PADDING[1])), |_| room);
-        let (left, top) = (width - margin - wide, top + margin);
+        let left = width - margin - wide;
         let search_end = top + search.min(high);
         let foot_start = (top + high - foot).max(search_end);
         let fold_start = (foot_start - if folds { look.px(card::FOLD) } else { 0 }).max(search_end);

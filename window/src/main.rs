@@ -45,6 +45,7 @@ mod open;
 mod painter;
 mod panel;
 mod pictures;
+mod pin;
 mod prefix;
 mod question;
 mod quit;

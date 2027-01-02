@@ -30,6 +30,7 @@ mod menus;
 mod output;
 mod pages;
 mod passing;
+mod pin;
 mod recent;
 mod refused;
 mod respawn;
@@ -784,7 +785,7 @@ fn the_mouse_the_clipboard_and_an_input_method_reach_the_panel_and_no_shell() {
     app.call_panel();
     app.say("keys gar");
     app.press("11 b", "control");
-    app.say("click 700 71");
+    app.say("click 700 81");
     app.until("a click", &["garden"], 2);
     app.say("keys c");
     app.until_written(&garden, "cend\n");

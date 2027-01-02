@@ -67,6 +67,16 @@ pub fn height(tabs: usize, scale: f32) -> i16 {
     if tabs < 2 { 0 } else { whole((TOP + HEIGHT) * scale) }
 }
 
+/// The space after the last tab, and how far the middle of a tab is from the top. What stands beside the tabs goes by
+/// them.
+pub fn end(scale: f32) -> i32 {
+    whole(SIDE * scale).into()
+}
+
+pub fn middle(scale: f32) -> i32 {
+    whole((TOP + HEIGHT / 2.0) * scale).into()
+}
+
 /// What the tabs of a screen are drawn with. Kept between frames, since each new image takes room in the atlas and a
 /// title may change many times a second.
 pub struct Look {
