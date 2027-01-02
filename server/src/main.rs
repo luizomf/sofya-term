@@ -20,6 +20,7 @@ mod linger;
 mod marks;
 mod mouse;
 mod outgoing;
+mod paths;
 mod png;
 mod resume;
 mod screen;
