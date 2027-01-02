@@ -67,6 +67,14 @@ impl Card {
         self.shown.is_some()
     }
 
+    /// Whether going to the window of this pane wakes nothing: see `Listed::is_all_awake`.
+    pub fn is_all_awake(&self, pane: u32, is_awake: impl Fn(u32) -> bool) -> bool {
+        match &self.source.open {
+            Some(open) => open.listed.is_all_awake(pane, is_awake),
+            None => is_awake(pane),
+        }
+    }
+
     /// As `Panel::hear`.
     pub fn hear(&mut self, link: u64, news: News) -> Option<News> {
         self.source.hear(link, news)

@@ -45,6 +45,14 @@ impl Listed {
     pub fn has(&self, number: u32) -> bool {
         self.pane(number).is_some()
     }
+
+    /// Whether nothing wakes when somebody goes to the window of this pane: it shows all its shells, and wakes those
+    /// that sleep. One that the list doesn't have is asked alone.
+    pub fn is_all_awake(&self, pane: u32, is_awake: impl Fn(u32) -> bool) -> bool {
+        let windows = self.windows();
+        let Some(window) = windows.of_pane(pane) else { return is_awake(pane) };
+        window.panes().all(|shell| is_awake(shell.number))
+    }
 }
 
 /// Each of them alone.

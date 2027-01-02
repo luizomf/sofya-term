@@ -196,10 +196,14 @@ impl TerminalWindow {
         }
     }
 
-    /// A tab knows at once that a pane went to sleep.
+    /// A tab knows at once that a pane went to sleep. Where it shares a window, all its shells count: going there wakes
+    /// those that sleep.
     fn is_awake(&self, pane: u32) -> bool {
-        let mut views = self.tabs.iter().flat_map(Tab::views);
-        let view = views.find(|view| view.pane.number == pane);
-        view.map_or_else(|| self.list.is_awake(pane), View::is_awake)
+        let is_awake = |pane| {
+            let mut views = self.tabs.iter().flat_map(Tab::views);
+            let view = views.find(|view| view.pane.number == pane);
+            view.map_or_else(|| self.list.is_awake(pane), View::is_awake)
+        };
+        self.card.is_all_awake(pane, is_awake)
     }
 }

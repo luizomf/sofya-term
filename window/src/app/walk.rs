@@ -17,6 +17,9 @@ impl App {
         let shown: HashMap<_, _> = views.map(|view| (view.pane.number, view.is_awake())).collect();
         let list = self.list.clone();
         let is_awake = |pane| shown.get(&pane).copied().unwrap_or_else(|| list.is_awake(pane));
+        // The order knows which windows have a shell that sleeps, but a moment later than a tab does.
+        let windows = listed.clone();
+        let is_awake = |pane| windows.is_all_awake(pane, is_awake);
         let Some(window) = self.windows.iter_mut().find(|window| window.id() == id) else { return Ok(()) };
         let from = window.view().pane.number;
         let (order, here) = window.order(listed);

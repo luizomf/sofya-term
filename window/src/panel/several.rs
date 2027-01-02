@@ -313,6 +313,16 @@ fn the_card_shows_the_window_that_is_lit_whichever_of_its_shells_it_is_known_by(
         let leads = |y: &i32| card.find([f64::from(left + width / 2), f64::from(*y)]) == Some(*lit);
         assert!((top..top + height).any(|y| leads(&y)), "{lit} is out of sight");
     }
+    // A click on the line of a window, or on that of any of its shells, leads to that one shell of it.
+    card.show(&order, 5, [0, 0, 2600, 2000], 2.0);
+    let [left, top, width, height] = card.area().unwrap();
+    let mut found: Vec<_> =
+        (top..top + height).filter_map(|y| card.find([f64::from(left + width / 2), f64::from(y)])).collect();
+    found.dedup();
+    assert_eq!(found, order, "each of its lines is the window, and none is another way in");
+    // Going there wakes every shell that the window shows, so one that sleeps beside makes it no place to go.
+    assert!(card.is_all_awake(5, |pane| pane != 1) && !card.is_all_awake(5, |pane| pane != 4));
+    assert!(card.is_all_awake(3, |pane| pane == 3) && !card.is_all_awake(9, |_| false), "alone, and unknown");
 }
 
 #[test]
