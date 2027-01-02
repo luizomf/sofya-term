@@ -1399,7 +1399,9 @@ impl<'a> Session<'a> {
         }
         if gives || lets_go(key) {
             (self.line, self.has_text) = (Line::None, false);
-            if who == Giver::Window && !goes_on {
+            if who == Giver::Window && goes_on {
+                self.talk.go_on();
+            } else if who == Giver::Window {
                 self.move_on();
             }
         } else if types && who == Giver::Window && !self.begins_nothing(key) {

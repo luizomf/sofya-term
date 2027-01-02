@@ -255,6 +255,26 @@ fn it_is_there_if_the_server_ends_before_the_agent_that_goes_on_with_it_is_seen(
     assert!(place.offered().starts_with("claude --resume "));
 }
 
+/// What the line ran left well before any agent was seen, as one does that is quit at once. That's over, as it is
+/// when an agent that was seen is quit, and the next shell has no line.
+#[test]
+fn what_the_line_ran_is_over_if_it_ends_well_before_an_agent_is_seen() {
+    let place = Place::new("left");
+    place.converse(&mut place.go(), "claude");
+    place.sleep();
+    let mut hand = place.go();
+    assert!(place.offered().starts_with("claude --resume "));
+    let turn = sofya_kernel::alone();
+    fs::write(place.home.folder.join("bin/claude"), "#!/bin/sh\necho left well\n").unwrap();
+    drop(turn);
+    hand.ask(&Request::Key(enter()));
+    place.see("\nleft well");
+    place.until("it's still there", |place| place.known().is_none());
+    place.sleep();
+    drop(place.go());
+    place.has_no_offer();
+}
+
 /// The line went on with nothing, as when its program is gone. It isn't forgotten for that, but the next line is
 /// another thing.
 #[test]
