@@ -8,6 +8,7 @@ use std::{
 };
 
 use rustix::process::{Pid, Signal, kill_process};
+use sofya_wire::{Activity, Stop};
 
 use super::{far::until, *};
 
@@ -156,11 +157,15 @@ fn a_call_knows_what_runs_in_a_window_without_asking_its_server() {
     app.go_to_the_garden();
     fs::write(log.with_extension("gone"), "").unwrap();
     until("it needs them", || app.called().len() == 1, || format!("{:?}", app.called()));
+    // It also rings for the first question. After an answer, that would be the end of a turn, and may call for that.
+    until("it rang", || app.list.status(1).unwrap().is_some_and(|status| status.rang), String::new);
     app.run(&["type", "-t", "%1", "--enter", "--no-wait", "--anyway", "ask now"]);
-    until("and again", || fs::read_to_string(&log).unwrap().ends_with("ask now\n"), String::new);
+    // Its server tells all at once, so the app knows it too.
+    let does = || app.list.details(1).unwrap().map(|details| details.activity);
+    let asks = || matches!(does(), Some(Activity::Stopped(Stop::Blocked { .. })));
+    until("and again", asks, || format!("{:?}", does()));
     let _frozen = Frozen::new(&app, 1);
-    until("it calls again", || app.called().len() == 3, || format!("{:?}", app.called()));
+    until("it calls again", || app.called().len() == 2, || format!("{:?}", app.called()));
     let call = format!("1|bash · {first}||Needs you: tea?");
-    // Its server was still in doubt about that Enter when it notified, which is then the end of a turn.
-    assert_eq!(app.called(), [&*call, &format!("1|bash · {first}||It waits"), &call]);
+    assert_eq!(app.called(), [&*call, &call]);
 }
