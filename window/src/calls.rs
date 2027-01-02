@@ -17,7 +17,12 @@
 //! bell or a notification of one that works, as its hooks may send: the turn is over until another begins, which shows
 //! in what it does, or in the next end. When the rest ends and nothing else is said, that's no news.
 //!
-//! One that is known to say what it answered, as by a hook, is silent for a turn that ended with no words.
+//! One that is known to say what it answered, as by a hook, is silent for a turn that it began by itself and ended
+//! with no words. A turn that its user began calls anyway, since they wait for its end. One that they stopped with a
+//! key doesn't: they know.
+//!
+//! What it says comes with the picture of its pane, and how it is by another connection, a little later. So neither
+//! order means anything, and what comes right after its user answered a question may be of what the agent did next.
 //!
 //! One glance at a pane is enough for its answer to count as seen. So its user can mark it as not seen, and then it
 //! stays so until they come back to it from elsewhere, give it something, or take the mark off. That's no news, so it
@@ -190,6 +195,27 @@ struct Agent {
     paused: Option<Instant>,
     /// The turn that just ended was told by a bell alone.
     rang: bool,
+    /// It was at work when its user last pressed Enter, as far as was known.
+    was_busy: bool,
+    /// Its user gave it something since the end before this turn, so they wait for the end of this one.
+    given: bool,
+    /// The turn that just ended is such a one.
+    wanted: bool,
+    /// When its user last pressed a key that stops it.
+    stopped: Option<Instant>,
+    /// The turn that just ended did so by such a key, so its user knows.
+    halted: bool,
+    /// When a key of its user went to what it asks. Its server says a little later whether it went on with that.
+    replied: Option<Instant>,
+    /// What it rang or said in the moment after that key, while it still counts as asking, and when.
+    late: Vec<(String, Instant)>,
+    /// When it went on after what it asked.
+    resumed: Option<Instant>,
+    /// When it rang with nothing new to tell, as it seemed: its report of another end may be on its way.
+    tolled: Option<Instant>,
+    /// The app before this one knew its turn to be over with something of it still running, which the first state
+    /// that this one hears doesn't tell.
+    waited: bool,
     /// What it said of the turn that goes on, or has just ended.
     word: String,
     /// What it said of the end before, which nobody has seen yet.
@@ -241,6 +267,16 @@ impl Agent {
             over: None,
             paused: None,
             rang: false,
+            was_busy: false,
+            given: false,
+            wanted: false,
+            stopped: None,
+            halted: false,
+            replied: None,
+            late: vec![],
+            resumed: None,
+            tolled: None,
+            waited: false,
             word: String::new(),
             unread: String::new(),
             speaks: false,
@@ -272,24 +308,43 @@ impl Agent {
     }
 
     fn give(&mut self, now: Instant) {
+        self.reply(now);
+        // Its server may have said already that it went on with this answer.
+        let answers = self.is_blocked() || self.resumed.is_some_and(|resumed| now <= resumed + MOMENT);
         // An Enter in a question of an agent that works for somebody else is only an answer.
-        if self.is_blocked() && self.left.is_none() && self.owner == Owner::Others {
+        if answers && self.left.is_none() && self.owner == Owner::Others {
             return;
         }
         (self.enter, self.is_opened, self.answered, self.unseen) = (Some(now), false, None, None);
+        self.was_busy = self.tells() && self.stop.is_none();
         self.word.clear();
         if self.reports {
             self.lent = self.served && (self.lent || self.owner == Owner::Others);
             self.owner = Owner::User;
         }
-        if self.over.take().is_some() {
+        // The answer to what a turn left asking begins no other turn.
+        if !answers && self.over.take().is_some() {
             self.look_for_a_wait(now);
         }
+        self.given = true;
+    }
+
+    /// Its user pressed a key that stops it. They don't wait for the end of what it was doing, and know of it.
+    fn halt(&mut self, now: Instant) {
+        self.reply(now);
+        (self.given, self.stopped) = (false, Some(now));
+    }
+
+    /// A key of its user went there, maybe to what it asks.
+    fn reply(&mut self, now: Instant) {
+        self.replied = self.is_blocked().then_some(now);
+        self.late.clear();
     }
 
     /// Another turn begins, by itself or by what somebody gave it.
     fn begin(&mut self) {
-        (self.answered, self.hushed, self.over, self.paused, self.rang) = (None, None, None, None, false);
+        (self.answered, self.hushed, self.over, self.paused) = (None, None, None, None);
+        (self.rang, self.wanted, self.halted) = (false, false, false);
         self.turn_the_page();
     }
 
@@ -322,6 +377,11 @@ impl Agent {
     fn meet(&mut self, now: Instant) {
         let is_theirs = self.owner == Owner::User;
         self.rested = None;
+        match self.stop {
+            None if self.waited => self.over = Some(now),
+            Some(Stop::Blocked { .. }) if self.waited => self.paused = Some(now),
+            _ => {}
+        }
         self.is_waiting = self.waits();
         let has_ended = self.is_waiting || matches!(self.stop, Some(Stop::Done(_) | Stop::Error(_)));
         let is_unseen = !self.seen && has_ended;
@@ -344,6 +404,12 @@ impl Agent {
             self.meet(now);
         }
         self.look_for_a_wait(now);
+    }
+
+    /// Whether an app that starts now should know that its turn is over: nothing would tell.
+    const fn rests(&self) -> bool {
+        let is_over = self.stop.is_none() && self.over.is_some() || self.is_blocked() && self.paused.is_some();
+        self.tells() && is_over
     }
 
     /// Whether its turn is over, and only what it began goes on.
@@ -420,10 +486,17 @@ impl Agent {
             self.change(None, left);
         }
         if stop != self.stop {
+            let late = mem::take(&mut self.late);
             self.change(stop, now);
             // Unless its user has just told it to leave.
             if died && self.enter.is_none_or(|enter| enter + CHAT <= now) {
                 self.answer(true, now);
+            }
+            // It said this after it went on, which is only known now: its words come by another way than how it is.
+            for (word, at) in late {
+                if now <= at + MOMENT {
+                    self.speak(word, now);
+                }
             }
         }
         // It has been working since before it could rest, so on what they typed.
@@ -437,6 +510,7 @@ impl Agent {
         if !reports && (self.stop.is_some() || self.owner == Owner::User) {
             // The next agent there is another.
             (self.owner, self.served, self.lent, self.speaks, self.over) = (Owner::Others, false, false, false, None);
+            self.given = false;
         }
         self.served |= self.tells() && self.stop.is_none() && self.owner == Owner::Others;
     }
@@ -468,9 +542,13 @@ impl Agent {
             self.unseen = None; // somebody answered
         }
         (self.stop, self.since, self.is_opened) = (stop, now, false);
+        self.resumed = (asked && self.stop.is_none()).then_some(now);
         // What a turn left running may ask something, and goes on with the answer: no other turn began.
         match &self.stop {
-            Some(Stop::Blocked { .. }) => self.paused = self.over.take().or(self.paused),
+            Some(Stop::Blocked { .. }) => {
+                self.paused = self.over.take().or(self.paused);
+                self.replied = None;
+            }
             Some(_) => (self.over, self.paused) = (None, None),
             None if asked && self.paused.is_some() => (self.over, self.is_waiting) = (self.paused.take(), self.tells()),
             None => {}
@@ -487,13 +565,24 @@ impl Agent {
             }
             Some(Stop::Blocked { .. }) if self.may_ask_them() => self.miss(Some(now), now),
             Some(Stop::Done(_) | Stop::Error(_)) => self.answer(true, now),
-            Some(Stop::Idle | Stop::Ended(_) | Stop::Gone) => self.unseen = None,
+            Some(Stop::Idle | Stop::Ended(_) | Stop::Gone) => (self.unseen, self.given) = (None, false),
             Some(Stop::Blocked { .. }) => {}
         }
     }
 
     /// It rang, or notified with these words.
     fn speak(&mut self, word: String, now: Instant) {
+        if self.is_blocked() {
+            // Whatever it says while it asks is a reminder of that, unless its user has just answered: then its
+            // server may be about to say that it went on.
+            if self.replied.is_some_and(|replied| now <= replied + MOMENT) {
+                self.late.push((word, now));
+            }
+            return;
+        }
+        // Its user stopped it a moment ago. So that turn is over, and what it says of that is no answer.
+        let is_stopped = self.stopped.is_some_and(|stopped| now <= stopped + MOMENT);
+        let word = if is_stopped { String::new() } else { word };
         let is_unknown = self.owner == Owner::Unknown;
         // One that ended a turn in this way has ended another, which didn't show when it began: long after, or with
         // other words.
@@ -504,20 +593,20 @@ impl Agent {
             self.look_for_a_wait(now);
         }
         // The words of an end that had none a moment ago.
-        if !word.is_empty() && !self.is_blocked() && self.hushed.take_if(|since| now <= *since + LAG).is_some() {
+        if !word.is_empty() && self.hushed.take_if(|since| now <= *since + LAG).is_some() {
             self.word.clone_from(&word);
             return self.miss(Some(now), now);
         }
         // It said so in its report, and some say a minute later that they still wait.
-        let is_known = self.is_waiting || self.stop.is_some() && (!is_unknown || self.is_blocked() || self.has_told);
+        let is_known = self.is_waiting || self.stop.is_some() && (!is_unknown || self.has_told);
         // The words of a turn that ends with them, or that it has just said to be over.
-        let is_of_the_end = self.stop.is_none() && !is_known || !self.is_blocked() && self.has_just_answered(now);
+        let is_of_the_end = self.stop.is_none() && !is_known || self.has_just_answered(now);
         if !is_known {
             self.has_told = true;
             if is_unknown {
                 self.miss(Some(now), now);
             } else if self.stop.is_none() {
-                (self.over, self.rang) = (Some(now), word.is_empty());
+                (self.over, self.rang, self.halted) = (Some(now), word.is_empty(), is_stopped);
                 self.look_for_a_wait(now);
             } else {
                 self.answer(false, now);
@@ -525,6 +614,10 @@ impl Agent {
         }
         if is_of_the_end && !word.is_empty() {
             (self.word, self.speaks, self.rang) = (word, true, false);
+        } else if word.is_empty() && is_known {
+            // The bell of an end that its report told first, or is about to tell.
+            self.rang |= is_of_the_end && self.word.is_empty();
+            self.tolled = Some(now);
         }
     }
 
@@ -541,16 +634,19 @@ impl Agent {
             Owner::Unknown | Owner::Unsure => return,
         }
         // An end right after an Enter that came while it worked is of the work before, and that Enter is for the next.
-        let is_before = self.enter.is_some_and(|enter| enter > self.began && now <= enter + MOMENT);
+        // If it was at rest, this is the end of what that Enter gave it, though it was never seen at work.
+        let is_before = self.was_busy && self.enter.is_some_and(|enter| enter > self.began && now <= enter + MOMENT);
         // What it does after the answer to what its user gave it is for whoever it worked for before.
         let is_theirs = !self.lent || self.enter.is_some();
         let is_another = !self.has_just_answered(now);
         if is_another {
             self.turn_the_page();
+            self.rang |= self.tolled.is_some_and(|tolled| now <= tolled + MOMENT);
             // Unless this one is silent, what it says is of itself.
             if !(self.rang && self.speaks) {
                 self.unread.clear();
             }
+            self.wanted = !is_before && mem::take(&mut self.given);
         }
         let calls = !is_before && is_theirs && is_another;
         self.answered = Some(now);
@@ -576,12 +672,14 @@ impl Agent {
         };
     }
 
-    /// Whether the turn that just ended had no words for its user: an agent that says them when there are some only
-    /// rang. Not while an end before it is still to call.
+    /// Whether nobody waits for the turn that just ended. Its user stopped it themselves. Or it began by itself and had
+    /// no words for them: an agent that says them when there are some only rang. Not while an end before it is still
+    /// to call.
     const fn is_silent(&self) -> bool {
         let owes = matches!(self.unseen, Some(Unseen { owes: true, .. }));
         let may_have_none = matches!(self.stop, None | Some(Stop::Done(_))) && self.tells();
-        self.rang && self.speaks && self.word.is_empty() && self.brings.is_none() && !owes && may_have_none
+        let is_expected = self.halted || self.rang && self.speaks && !self.wanted;
+        is_expected && self.word.is_empty() && self.brings.is_none() && !owes && may_have_none
     }
 
     /// Whether to call its user now. `touched` is when they last did something there, if they have it in front of them.
@@ -648,12 +746,15 @@ impl Agent {
         }
     }
 
+    /// What it said of the end that nobody has seen, or of the one before it if that one had no words.
+    fn heard(&self) -> Option<&str> {
+        let unread = Some(self.unread.as_str()).filter(|unread| !unread.is_empty() && self.unseen.is_some());
+        Some(self.word.as_str()).filter(|word| !word.is_empty()).or(unread)
+    }
+
     fn said(&self) -> String {
         let (what, why) = match &self.stop {
-            None | Some(Stop::Done(_)) if !self.word.is_empty() => return self.word.clone(),
-            None | Some(Stop::Done(_)) if !self.unread.is_empty() && self.unseen.is_some() => {
-                return self.unread.clone();
-            }
+            None | Some(Stop::Done(_)) if let Some(heard) = self.heard() => return heard.into(),
             None if self.left.is_some() => return "Answered".into(),
             None => return "Answered, and something of it still runs".into(),
             Some(Stop::Blocked { kind, why }) if why.is_empty() => return needs(kind).into(),
@@ -679,6 +780,8 @@ impl Agent {
             Some(Stop::Blocked { kind, why }) if why.is_empty() => needs(kind).into(),
             // Claude Code begins like this, and the mark already says so.
             Some(Stop::Blocked { why, .. }) => why.strip_prefix("answer: ").unwrap_or(why).into(),
+            // What it said of that end by a notification, if its report has no words.
+            Some(Stop::Done(why)) if why.is_empty() => self.heard().unwrap_or_default().into(),
             Some(Stop::Done(why)) => why.clone(),
             // It answered and works on. The answer is what its user hasn't seen yet.
             None if has_answered => self.said(),
@@ -694,6 +797,17 @@ impl Agent {
         let since = since.map(|since| self.turn.filter(|_| self.stop.is_none()).unwrap_or(since));
         Some(Told { sign, words: one_line(&words), since, marked: false })
     }
+}
+
+/// What somebody's hand gave to a program, as far as it says what the agent there does next.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Hand {
+    /// An Enter that sends something.
+    Enter,
+    /// A key that has a program stop what it does: Escape and Control C, as its server takes them.
+    Stop,
+    /// Anything else that it reads: it may be the answer to what the program asks.
+    Other,
 }
 
 /// What to say of a question when the agent only gives its kind.
@@ -726,6 +840,11 @@ pub struct Calls {
     last: HashSet<u32>,
     /// Its user has done something here since its windows opened.
     is_used: bool,
+    /// Those whose turn was over with something of it still running when the last app ended, until this one hears of
+    /// them: a turn ends by a bell or a notification, which nothing says again.
+    waited: BTreeSet<u32>,
+    /// The same of those that say what they answered, which is only learned as they do.
+    spoke: BTreeSet<u32>,
 }
 
 impl Calls {
@@ -745,9 +864,28 @@ impl Calls {
         self.agent(pane, now).give(now);
     }
 
+    /// Its user typed this there.
+    pub fn press(&mut self, pane: u32, hand: Hand, now: Instant) {
+        if hand == Hand::Enter {
+            return self.give(pane, now);
+        }
+        let Some(agent) = self.agents.get_mut(&pane) else { return };
+        match hand {
+            Hand::Stop => agent.halt(now),
+            Hand::Enter | Hand::Other => agent.reply(now),
+        }
+    }
+
     pub fn hear(&mut self, pane: u32, heard: Heard, now: Instant) {
         match heard {
-            Heard::Does(details, says) => self.agent(pane, now).hear(details, says, now),
+            Heard::Does(details, says) => {
+                let (waited, spoke) = (self.waited.remove(&pane), self.spoke.remove(&pane));
+                let agent = self.agent(pane, now);
+                if agent.is_met {
+                    (agent.waited, agent.speaks) = (waited, spoke);
+                }
+                agent.hear(details, says, now);
+            }
             Heard::Doing(doing) => {
                 self.agent(pane, now).does(doing, now);
             }
@@ -817,15 +955,15 @@ impl Calls {
 
     /// Marks it as not seen, or as seen.
     pub fn mark(&mut self, pane: u32, is_seen: bool) {
+        if let Some(agent) = self.agents.get_mut(&pane) {
+            agent.unseen = None; // either way they know of it, so it calls no more
+        }
         if !is_seen {
             self.marked.insert(pane);
             return;
         }
         self.marked.remove(&pane);
         self.answers.remove(&pane);
-        if let Some(agent) = self.agents.get_mut(&pane) {
-            agent.unseen = None;
-        }
     }
 
     /// The marks, to keep for the next start.
@@ -839,17 +977,32 @@ impl Calls {
         self.answers.iter().chain(unseen).copied().collect::<BTreeSet<_>>().into_iter().collect()
     }
 
+    /// Those whose turn is over while something of it still runs, and those that say what they answered: the next
+    /// app can't tell either by itself.
+    pub fn known(&self) -> [Vec<u32>; 2] {
+        let of = |is_so: fn(&Agent) -> bool, before: &BTreeSet<u32>| {
+            let now = self.agents.iter().filter(|(_, agent)| !agent.is_met && is_so(agent)).map(|(pane, _)| *pane);
+            // Not heard yet by this app.
+            let still = before.iter().copied().filter(|pane| self.agents.get(pane).is_none_or(|agent| agent.is_met));
+            now.chain(still).collect::<BTreeSet<_>>().into_iter().collect()
+        };
+        [of(Agent::rests, &self.waited), of(|agent| agent.speaks, &self.spoke)]
+    }
+
     /// Takes these back as the windows of the last time open.
-    pub fn take_back(&mut self, marked: &[u32], answers: &[u32]) {
+    pub fn take_back(&mut self, marked: &[u32], answers: &[u32], [waiting, speaking]: [&[u32]; 2]) {
         self.marked.extend(marked);
         self.answers.extend(answers);
+        self.waited.extend(waiting);
+        self.spoke.extend(speaking);
         self.last.clear();
         self.is_used = false;
     }
 
     pub fn drop_marks(&mut self, is_gone: impl Fn(u32) -> bool) {
-        self.marked.retain(|pane| !is_gone(*pane));
-        self.answers.retain(|pane| !is_gone(*pane));
+        for panes in [&mut self.marked, &mut self.answers, &mut self.waited, &mut self.spoke] {
+            panes.retain(|pane| !is_gone(*pane));
+        }
     }
 
     pub fn forget(&mut self, pane: u32) {
@@ -989,8 +1142,25 @@ mod tests {
         }
 
         fn give(&mut self) -> &mut Self {
+            self.enters().works()
+        }
+
+        /// Their Enter alone, before its server says what came of it.
+        fn enters(&mut self) -> &mut Self {
             self.calls.give(PANE, self.now);
-            self.works()
+            self
+        }
+
+        /// Their Escape.
+        fn halts(&mut self) -> &mut Self {
+            self.calls.press(PANE, Hand::Stop, self.now);
+            self
+        }
+
+        /// Any other key of theirs.
+        fn types(&mut self) -> &mut Self {
+            self.calls.press(PANE, Hand::Other, self.now);
+            self
         }
 
         fn touch(&mut self) -> &mut Self {
@@ -1053,6 +1223,10 @@ mod tests {
         stage.wait(300).speaks("Two of three are done").wait(600);
         let answered = told_of(Sign::Ended, "Two of three are done", None);
         assert_eq!(told(&stage), answered, "that it works since long ago isn't since when that waits");
+        stage.touch().give().leave().wait(300).speaks("All three are").says(done()).wait(600);
+        assert_eq!(told(&stage).words, "All three are", "its report of the end has no words");
+        stage.touch().give().leave().wait(300).says(done()).wait(600);
+        assert_eq!(told(&stage).words, "", "and neither has this end");
     }
 
     #[test]
@@ -1159,7 +1333,7 @@ mod tests {
         stage.speaks("That's removed").wait(2);
         assert_eq!(stage.heard(), ["That's removed"]);
         // They stop it in the middle of the next.
-        stage.touch().give().wait(5).speaks("").leave().wait(600);
+        stage.touch().give().wait(5).halts().speaks("").leave().wait(600);
         assert_eq!((stage.heard(), stage.sign()), (vec![], None));
         // The last one ends: its words, and then its report that nothing is left.
         stage.does("").wait(9).speaks("All three are done").says(done()).wait(600);
@@ -1213,21 +1387,115 @@ mod tests {
         assert_eq!(stage.heard(), ["The same words"]);
     }
 
-    /// One that only rings when it's done has nothing else to say it with.
+    /// One that only rings when it's done has nothing else to say it with. One that says what it answered had no words
+    /// for a turn that it began by itself, as when one of those that it left ends.
     #[test]
     fn a_bell_is_silent_only_for_an_agent_that_would_have_sent_words() {
         let mut stage = Stage::new();
-        stage.give().wait(30).speaks("").wait(2);
+        stage.give().does("a · b").wait(30).speaks("").wait(2);
         assert_eq!(stage.heard(), [STILL]);
         stage.touch().give().leave().wait(30).speaks("Here it is").wait(2);
         assert_eq!(stage.heard(), ["Here it is"]);
-        stage.touch().give().leave().wait(30).speaks("").wait(300);
+        stage.touch().leave().does("b").wait(5).speaks("").wait(300);
         assert_eq!((stage.heard(), stage.sign()), (vec![], None));
         // Its words may come after the bell, and an end that it only reports isn't one that it rang for.
-        stage.give().wait(30).speaks("").wait(3).speaks("Late words").wait(2);
+        stage.does("").wait(5).speaks("").wait(3).speaks("Late words").wait(2);
         assert_eq!(stage.heard(), ["Late words"]);
         stage.touch().give().leave().wait(30).says(done()).wait(300);
         assert_eq!(stage.heard(), ["Done"]);
+        // The last of them ends with no words, soon or long after the end before. The bell of that, that it does
+        // nothing any more and that it's done come by two ways, in any order.
+        for (gap, order) in [(5, 0), (5, 1), (5, 2), (50, 0), (50, 1), (50, 2)] {
+            let mut stage = Stage::new();
+            stage.give().does("a").wait(30).speaks("One is at it").wait(2).heard();
+            stage.touch().leave().wait(gap);
+            match order {
+                0 => stage.does("").speaks("").says(done()),
+                1 => stage.does("").says(done()).speaks(""),
+                _ => stage.speaks("").does("").says(done()),
+            };
+            assert_eq!((stage.wait(300).heard(), stage.sign()), (vec![], None), "{gap}, {order}");
+        }
+    }
+
+    /// A helper asks long after the turn that left it ended. The answer goes to the helper, and it's still the user's
+    /// turn. Their Enter and how the agent is then come by two ways, in either order.
+    #[test]
+    fn the_answer_to_what_a_turn_left_asking_begins_no_other_turn() {
+        for enter_first in [true, false] {
+            let mut stage = Stage::new();
+            stage.touch().give().does("a").leave().wait(2).speaks("One is at it").wait(9);
+            assert_eq!(stage.heard(), ["One is at it"]);
+            stage.wait(8).says(asks());
+            assert_eq!(stage.heard(), ["Needs you: run it"]);
+            stage.wait(6).speaks("It needs your permission").wait(8).touch();
+            if enter_first {
+                stage.enters().works()
+            } else {
+                stage.works().enters()
+            };
+            assert_eq!((stage.wait(3).sign(), stage.leave().wait(3).sign()), (None, None), "{enter_first}");
+            stage.does("").wait(1).speaks("That one is back").says(done()).wait(2);
+            assert_eq!(stage.heard(), ["That one is back"], "{enter_first}");
+        }
+    }
+
+    /// They know that it stopped, since they did that. The bell only says that no turn goes on.
+    #[test]
+    fn a_turn_that_its_user_stopped_calls_nobody() {
+        // Long in front of it, gone at once, and before it ever said what it answered.
+        for (speaks, stays) in [(true, 300), (true, 0), (false, 300)] {
+            let mut stage = Stage::new();
+            stage.touch().give().does("a").wait(30);
+            if speaks {
+                stage.speaks("One is at it").wait(2).touch().give().wait(5);
+            }
+            stage.halts().speaks("").wait(stays).leave().wait(300);
+            assert_eq!((stage.heard(), stage.sign()), (vec![], None), "{speaks}, {stays}");
+            let told = stage.calls.told().remove(&PANE).unwrap();
+            assert_eq!((told.words.as_str(), told.since), ("a", None), "no ring, and what still runs");
+            // What it says right then is no answer either, and the next turn is as any other.
+            stage.touch().give().wait(5).halts().speaks("It needs your permission").leave().wait(300);
+            assert_eq!((stage.heard(), stage.sign()), (vec![], None), "{speaks}, {stays}");
+            stage.touch().give().leave().wait(30).speaks("").wait(2);
+            assert_eq!(stage.heard(), [STILL], "{speaks}, {stays}: this one they wait for");
+        }
+    }
+
+    /// Its words come with the picture of the pane, and how it is by another way, a little later. So the end of a turn
+    /// may be heard while it still counts as asking.
+    #[test]
+    fn what_it_says_right_after_an_answer_is_of_what_came_after_it() {
+        let asking = || {
+            let mut stage = Stage::new();
+            stage.give().does("a").wait(30).speaks("One is at it").wait(2).heard();
+            stage.touch().give().wait(5).says(asks()).wait(3);
+            stage
+        };
+        // They allow it, with Enter or with the number of that choice, and the turn ends at once.
+        for with_enter in [true, false] {
+            let mut stage = asking();
+            if with_enter {
+                stage.enters()
+            } else {
+                stage.types()
+            };
+            stage.speaks("That's removed").works().leave().wait(2);
+            assert_eq!((stage.heard(), stage.sign()), (vec!["That's removed".into()], Some(Sign::Ended)));
+        }
+        // They stop it there, and by chance it reminds them of its question as it goes.
+        let mut stage = asking();
+        stage.halts().speaks("").speaks("It needs your permission").works().wait(300).leave().wait(300);
+        assert_eq!((stage.heard(), stage.sign()), (vec![], None), "no ring: the turn is over");
+        // It reminds them while they choose, and then they allow it: those words were of the question.
+        let mut stage = asking();
+        stage.wait(3).types().speaks("It needs your permission").enters().works().leave().wait(300);
+        assert_eq!((stage.heard(), stage.sign()), (vec![], Some(Sign::Works)));
+        assert_eq!(stage.speaks("That's removed").wait(2).heard(), ["That's removed"]);
+        // A key that didn't answer all of it, and a reminder long after.
+        let mut stage = asking();
+        stage.enters().wait(6).speaks("It needs your permission").wait(9).works().leave().wait(300);
+        assert_eq!((stage.heard(), stage.sign()), (vec![], Some(Sign::Works)));
     }
 
     /// The pane is in front of nobody in particular: the call for the first end waits, and the next turn has no words.
@@ -1250,6 +1518,69 @@ mod tests {
         assert_eq!((stage.touch().give().leave().wait(300).sign(), stage.heard()), (None, vec![]));
         stage.does("").wait(5).speaks("All done").says(done()).wait(2);
         assert_eq!(stage.heard(), ["All done"]);
+    }
+
+    /// They gave it something and went away, so they wait for its end, whatever it has to say. What it begins by
+    /// itself and ends with no words leaves everything as it was.
+    #[test]
+    fn a_turn_that_its_user_began_calls_though_it_ends_with_no_words() {
+        let mut stage = Stage::new();
+        stage.touch().give().leave().wait(30).speaks("Here it is").says(done()).wait(2);
+        assert_eq!(stage.heard(), ["Here it is"]);
+        stage.touch().give().leave().wait(30).speaks("").says(done()).wait(300);
+        assert_eq!((stage.heard(), stage.sign()), (vec!["Done".into()], Some(Sign::Ended)));
+        // The same while something of it still runs.
+        stage.touch().give().does("a").leave().wait(30).speaks("One is at it").wait(2).heard();
+        stage.touch().give().leave().wait(30).speaks("").wait(300);
+        assert_eq!((stage.heard(), stage.sign()), (vec![STILL.into()], Some(Sign::Ended)));
+        stage.touch().leave().does("").wait(5).speaks("").says(done()).wait(300);
+        assert_eq!((stage.heard(), stage.sign()), (vec![], None), "nobody gave it that");
+    }
+
+    /// As after an update. Its turn ended by a notification, which nothing says again, and its server only knows
+    /// that something of it works.
+    #[test]
+    fn after_a_restart_a_turn_that_was_over_still_is_and_the_agent_is_known_to_say_its_words() {
+        const NOTHING: [Vec<u32>; 2] = [vec![], vec![]];
+        let begin = |known: [&[u32]; 2]| {
+            let mut stage = Stage::again(true);
+            stage.calls.take_back(&[], &[], known);
+            stage.calls.hear(PANE, Heard::Past(Past { by_hand: true, seen: true }), stage.now);
+            stage.does("a · b").told(Some(false), Activity::Working, Some(true));
+            stage
+        };
+        let mut stage = Stage::new();
+        assert_eq!(stage.calls.known(), NOTHING);
+        stage.touch().give().does("a · b").wait(30).speaks("Two are at it").wait(2);
+        assert_eq!(stage.calls.known(), [[PANE], [PANE]]);
+        let mut stage = begin([&[PANE], &[PANE]]);
+        assert_eq!((stage.sign(), stage.calls.known()), (None, [vec![PANE], vec![PANE]]), "no ring, and once more");
+        // One of those is back and it has nothing to say of that.
+        stage.does("b").wait(2).speaks("").wait(300);
+        assert_eq!((stage.heard(), stage.sign()), (vec![], None));
+        stage.does("").wait(2).speaks("Both are back").says(done()).wait(2);
+        assert_eq!((stage.heard(), stage.calls.known()), (vec!["Both are back".into()], [vec![], vec![PANE]]));
+        // An app that was told nothing shows work, and takes the bell for all that such an agent has.
+        let mut stage = begin([&[], &[]]);
+        assert_eq!(stage.sign(), Some(Sign::Works));
+        assert_eq!(stage.does("b").wait(2).speaks("").wait(300).heard(), [STILL]);
+        // It asked something as the app ended, and the answer goes to what that turn left.
+        let mut stage = Stage::new();
+        stage.touch().give().does("a").wait(30).speaks("One is at it").wait(2).says(asks());
+        assert_eq!(stage.calls.known(), [[PANE], [PANE]]);
+        let mut stage = Stage::again(true);
+        stage.calls.take_back(&[], &[], [&[PANE], &[PANE]]);
+        stage.calls.hear(PANE, Heard::Past(Past { by_hand: true, seen: true }), stage.now);
+        stage.does("a").told(Some(false), Activity::Stopped(asks()), Some(true)).touch().give();
+        assert_eq!((stage.sign(), stage.heard()), (None, vec![]));
+        // What ended while no app was there is as it says.
+        let mut stage = Stage::again(true);
+        stage.calls.take_back(&[], &[], [&[PANE], &[PANE]]);
+        stage.says(done());
+        assert_eq!(stage.calls.known(), [vec![], vec![PANE]]);
+        stage.calls.drop_marks(|pane| pane == PANE);
+        stage.calls.forget(PANE);
+        assert_eq!(stage.calls.known(), NOTHING);
     }
 
     #[test]
@@ -1508,6 +1839,19 @@ mod tests {
         assert_eq!(stage.heard(), ["Done"], "it ended as they left");
         stage.touch().give().wait(300).says(done()).wait(30).leave().wait(300);
         assert_eq!((stage.heard(), stage.sign()), (vec![], None), "they read it and went on");
+    }
+
+    /// Its server tells how it is a few times a second, and another machine later still. So a quick turn may only
+    /// show by its end, and whoever left right after their Enter waits for it all the same.
+    #[test]
+    fn a_turn_too_quick_to_be_seen_at_work_calls_too() {
+        let mut stage = Stage::new();
+        stage.touch().says(Stop::Idle).wait(30).touch().enters().leave().says(done()).wait(3);
+        assert_eq!((stage.heard(), stage.sign()), (vec!["Done".into()], Some(Sign::Ended)));
+        // So may the rest of one that they let go on.
+        let mut stage = Stage::new();
+        stage.touch().give().wait(30).says(asks()).wait(3).touch().enters().leave().says(done()).wait(3);
+        assert_eq!((stage.heard(), stage.sign()), (vec!["Done".into()], Some(Sign::Ended)));
     }
 
     #[test]
@@ -1876,9 +2220,9 @@ mod tests {
     #[test]
     fn a_mark_is_still_there_after_the_windows_of_an_app_that_starts_came_to_the_front() {
         let mut stage = Stage::new();
-        stage.calls.take_back(&[PANE], &[]);
+        stage.calls.take_back(&[PANE], &[], [&[], &[]]);
         assert_eq!(stage.go_elsewhere().touch().sign(), Some(Sign::Ended), "nobody did that");
-        stage.calls.take_back(&[], &[]);
+        stage.calls.take_back(&[], &[], [&[], &[]]);
         stage.calls.use_it();
         assert_eq!(stage.touch().leave().touch().sign(), Some(Sign::Ended), "a click on that window was the first");
         assert_eq!(stage.go_elsewhere().touch().sign(), None);
@@ -1895,11 +2239,21 @@ mod tests {
         let mut stage = Stage::again(true);
         stage.says(done());
         assert_eq!(stage.sign(), None, "it may be an old one");
-        stage.calls.take_back(&[], &[PANE]);
+        stage.calls.take_back(&[], &[PANE], [&[], &[]]);
         assert_eq!((stage.touch().sign(), stage.heard()), (Some(Sign::Ended), vec![]), "nobody did that");
         assert_eq!(stage.calls.answers(), [PANE], "for one more restart");
         stage.calls.use_it();
         assert_eq!((stage.touch().sign(), stage.calls.answers()), (None, vec![]), "in front of them from the start");
+    }
+
+    /// They saw that answer, or they couldn't mark it. Leaving right after that isn't leaving as it ends.
+    #[test]
+    fn an_answer_marked_as_not_seen_by_whoever_is_there_calls_no_more() {
+        let mut stage = Stage::new();
+        stage.touch().give().wait(30).says(done());
+        stage.calls.mark(PANE, false);
+        stage.leave().wait(300);
+        assert_eq!((stage.heard(), stage.sign()), (vec![], Some(Sign::Ended)));
     }
 
     #[test]

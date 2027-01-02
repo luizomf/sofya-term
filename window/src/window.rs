@@ -49,7 +49,7 @@ use crate::{
     Outcome,
     app::Wish,
     back,
-    calls::Told,
+    calls::{Hand, Told},
     chrome::{Chrome, Touch},
     coming::{Coming, Ended},
     create, far,
@@ -173,8 +173,8 @@ pub struct TerminalWindow {
     touched: Instant,
     /// The same, without a mouse that only moves.
     acted: Instant,
-    /// The panes that got an Enter from their user, until the app takes them.
-    given: Vec<u32>,
+    /// What their user typed for the programs of which panes, until the app takes it.
+    typed: Vec<(u32, Hand)>,
     /// The panes that were in front of their user and no longer are, until the app takes them.
     left: Vec<u32>,
     /// What programs want their user to know, until the app takes it.
@@ -290,7 +290,7 @@ impl TerminalWindow {
             last_key: now,
             touched: now,
             acted: now,
-            given: vec![],
+            typed: vec![],
             left: vec![],
             notices: vec![],
             told: HashMap::new(),
@@ -358,7 +358,7 @@ impl TerminalWindow {
         }
         self.view_mut().note_typed(&request);
         if let Some(request) = self.sendings.hold(pane, request) {
-            self.note_enter(&request);
+            self.note_hand(&request);
             self.send(&request);
             self.show_notice(); // an earlier error was read by now
         }
@@ -396,7 +396,7 @@ impl TerminalWindow {
         self.coming.go_on(order, self.view().pane.number);
         for request in typed {
             self.view_mut().note_typed(request);
-            self.note_enter(request);
+            self.note_hand(request);
             self.send(request);
         }
     }

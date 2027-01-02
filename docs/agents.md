@@ -59,8 +59,9 @@ It says how it's doing by itself, and there's nothing to set up.
 **While a subagent works it reports work, whether its turn goes on or not.** So by itself the ring turns until the last one is
 done, and of all that it says meanwhile only a question calls. Two hooks tell Sofya when each turn ends: the first with a
 notification that has the first words of the answer, or a bell if there were none, and the second when you stop it with `Escape`.
-After its first answer with words, such a bell calls nobody. Then each answer calls, the ring stops, and the panel says which subagents still work. In
-`~/.claude/settings.json`:
+Then each answer calls, the ring stops, and the panel says which subagents still work. A turn with no words calls too if it was you
+who began it. One that the agent began by itself, as when a subagent ends and there's nothing to say of it, calls nobody, and neither
+does one that you stopped. In `~/.claude/settings.json`:
 
 ```json
 {

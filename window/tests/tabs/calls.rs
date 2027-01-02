@@ -3,8 +3,8 @@
 use super::{far::far, *};
 
 /// Reports its state as an agent does. When it stops it also rings and notifies, a little later. `ask gone` waits until
-/// the test lets `gone` go on. After a `tell`, something that it started goes on. With `give` it has the agent in `work`
-/// ask something, and hears of that.
+/// the test lets `gone` go on. After a `tell`, something that it started goes on, and so it does after a `ring`, which
+/// is how it ends a turn with nothing to say. With `give` it has the agent in `work` ask something, and hears of that.
 pub const AGENT: &str = r#"
 say() { printf '\033]7501;%s\a' "$1"; }
 say 'state=idle:app=agent'
@@ -16,6 +16,7 @@ while read -r line; do
     *'ask '*) say 'state=blocked:kind=question:msg=dGVhPw=='; sleep 1.5; printf '\a\033]777;notify;Agent;It waits\a' ;;
     *'give '*) "$2" type -t work --enter 'ask now' >> "$1"; say 'state=done' ;;
     *'tell '*) printf '\033]777;notify;Agent;Answered\a' ;;
+    *'ring '*) printf '\a' ;;
     *) say 'state=done' ;;
   esac
   echo "$line" >> "$1"
@@ -240,6 +241,38 @@ fn an_agent_that_they_have_just_opened_calls_nobody_for_what_a_command_gives_it(
 }
 
 /// Both here and on another machine, in panes that nobody looks at.
+/// They wait for the end of what they gave it, whatever it has to say of that. And they know of a turn that they
+/// stopped themselves.
+#[test]
+fn a_turn_with_no_words_calls_whoever_began_it_unless_they_stopped_it() {
+    let mut app = App::open("wordless");
+    let first = sofya_panes::name_after(Some(&app.folder));
+    app.until("it opens", &[&first], 1);
+    app.until_the_shell_answers();
+    let log = app.begin_agent();
+    let turn = |app: &mut App, line: &str, stops: bool| {
+        app.say("focus");
+        app.say(&format!("text {line}"));
+        if stops {
+            app.press("53 \u{1b}", "");
+        }
+        app.say("blur");
+        // The app hears that it works a little after it does. Before that, its words are those of any program.
+        thread::sleep(Duration::from_millis(500));
+        let_go(&log, line.rsplit(' ').next().unwrap());
+        until_logged(&log, line);
+    };
+    let answered = format!("1|bash · {first}||Answered");
+    turn(&mut app, "tell words", false);
+    app.until_called("it says what it answered", &[&answered]);
+    turn(&mut app, "ring bell", false);
+    let still = format!("1|bash · {first}||Answered, and something of it still runs");
+    app.until_called("they gave it that", &[&answered, &still]);
+    turn(&mut app, "ring stopped", true);
+    thread::sleep(2 * LONG_ENOUGH);
+    assert_eq!(app.called(), [answered, still], "they stopped that one");
+}
+
 #[test]
 fn an_answer_calls_though_something_of_it_still_runs() {
     let (mut near, _machines) = App::with_machines("word", &[]);
@@ -340,7 +373,7 @@ fn the_icon_says_how_many_wait_until_their_user_looks() {
     far::until("and leave the other", || app.saved("marked") == [2], || format!("{:?}", app.saved("marked")));
     app.say("blur");
     until(&app, "which still waits", "1");
-    assert_eq!(app.called(), [""; 0], "the number calls nobody");
+    assert_eq!(app.called(), [format!("1|bash · {first}||Done")], "its answer called, and the number calls nobody");
 }
 
 /// As after an update. The icon still says it, and so does its check.
@@ -374,6 +407,31 @@ fn an_answer_that_nobody_saw_is_still_there_after_a_restart() {
     until_saved(&app, "one look is enough", &[]);
 }
 
+/// Nothing tells an app that starts that a turn was over, or that this agent says what it answered.
+#[test]
+fn a_turn_that_was_over_still_is_after_a_restart() {
+    let mut app = App::open("rested");
+    let first = sofya_panes::name_after(Some(&app.folder));
+    app.until_the_shell_answers();
+    app.say("focus");
+    let log = app.begin_agent();
+    app.say("text tell gone");
+    thread::sleep(Duration::from_millis(500)); // the app hears that it works a little after it does
+    let_go(&log, "gone");
+    let known = |app: &App| (app.saved("waiting"), app.saved("speaking"));
+    far::until("it's saved", || known(&app) == (vec![1], vec![1]), || format!("{:?}", known(&app)));
+    app.open_again();
+    app.until("its window is back", &[&first], 1);
+    app.say("blur");
+    thread::sleep(SETTLED);
+    // A command gives it something, and it has nothing to say of that.
+    app.run(&["send-keys", "-t", "%1", "ring now", "Enter"]);
+    until_logged(&log, "ring now");
+    thread::sleep(2 * LONG_ENOUGH);
+    assert_eq!(app.called(), [""; 0], "it would have said what it answered");
+    assert_eq!(known(&app), (vec![1], vec![1]), "for one more restart");
+}
+
 /// They glance at an answer, and want to come back to it.
 #[test]
 fn a_window_marked_as_not_seen_stays_so_until_they_come_back_even_after_a_restart() {
@@ -387,6 +445,7 @@ fn a_window_marked_as_not_seen_stays_so_until_they_come_back_even_after_a_restar
     let log = app.begin_agent();
     app.say("text go now");
     until_logged(&log, "go now");
+    thread::sleep(SETTLED); // they read it
     let until_marked = |app: &App, what: &str, wanted: &[u64]| {
         far::until(what, || app.saved("marked") == wanted, || format!("{:?}", app.saved("marked")));
     };
