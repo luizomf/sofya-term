@@ -108,10 +108,10 @@ def is_alive(process: int) -> bool:
     return True
 
 
-def clear() -> None:
+def clear(label: str = OWNER) -> None:
     """Removes what killed runs left, if they were where this one is: of the others it can't know who lives."""
     for of, remove in (["ps", "-a"], ["rm", "-f"]), (["network", "ls"], ["network", "rm", "-f"]):
-        listed = docker(*of, "--filter", f"label={OWNER}", "--format", f'{{{{.ID}}}} {{{{.Label "{OWNER}"}}}}')
+        listed = docker(*of, "--filter", f"label={label}", "--format", f'{{{{.ID}}}} {{{{.Label "{label}"}}}}')
         for line in listed.splitlines():
             identity, _, owner = line.partition(" ")
             place, _, process = owner.rpartition(":")
@@ -256,6 +256,24 @@ def holds_on(network: str, here: list[str], near: list[str], known: frozenset[IP
         raise TryError(why)
 
 
+def clears() -> None:
+    """Raises unless what a dead run left goes, and stays if its number is of another place."""
+    dead = subprocess.Popen(["true"])
+    dead.wait()
+    label = f"{OWNER}.{os.getpid()}"  # no other run clears these
+    # On Linux the name of the machine alone doesn't say where a number counts.
+    other = socket.gethostname() if sys.platform == "linux" else "elsewhere"
+    made = [docker("create", "--label", f"{label}={place}:{dead.pid}", BASE).strip() for place in (PLACE, other)]
+    try:
+        clear(label)
+        left = docker("ps", "-aq", "--no-trunc", "--filter", f"label={label}").split()
+    finally:
+        docker("rm", "-f", *made)
+    if left != made[1:]:
+        why = "What killed runs left isn't cleared as it should"
+        raise TryError(why)
+
+
 def knows_itself() -> None:
     """Raises unless `own` has the address by which this machine reaches the internet."""
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as way:
@@ -276,6 +294,7 @@ def knows_itself() -> None:
 def holds() -> None:
     """Raises unless the internet answers behind the wall, and neither this machine nor a neighbour does."""
     clear()
+    clears()
     knows_itself()
     with on_this_machine() as here, public_looking() as network, ThreadPoolExecutor() as pool:
         tries = [
