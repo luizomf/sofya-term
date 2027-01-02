@@ -152,6 +152,33 @@ say '✦  Working… (work)' again; say 'Gemini CLI (work)' silent; sleep 60
     follow(&home, pane, REPORTED).until_reported((false, &Activity::Working));
 }
 
+/// Shells set one at each prompt, and so do agents that say how they are by OSC 7501. And an editor that an agent opens
+/// does, while that one still waits behind it.
+#[test]
+fn a_plain_title_takes_back_no_report_but_that_of_the_title_before_it() {
+    // Somebody's editor, which is no shell.
+    const PLAIN: &str = r#"awk 'BEGIN { printf "\033]0;a plain title\007titled\n"; fflush() } { }'"#;
+    let home = Home::new("plain-title");
+    let gemini = home.folder.join("gemini");
+    std::os::unix::fs::symlink("/bin/bash", &gemini).unwrap();
+    let says = format!(r"printf '\033]7501;state=working:app=agent\a'; read -r _; {PLAIN}; :");
+    let titled = format!(r"set -m; printf '\033]0;%-80s\a' '✦  Working… (work)'; read -r _; {PLAIN}; :");
+    // With `set -m`, what it opens is a job of its own and has the terminal.
+    for command in [["/bin/sh", "-c", &says], [gemini.to_str().unwrap(), "-c", &titled]] {
+        let pane = home.open(&command);
+        follow(&home, pane, REPORTED).until_reported((true, &Activity::Working));
+        home.talk(pane).write(Typing { awaited: false, anyway: true, ..line_of("") });
+        home.wait_to_see(pane, "titled");
+        thread::sleep(Duration::from_millis(100));
+        let reports = loop {
+            if let Reply::Reported { reports, .. } = follow(&home, pane, REPORTED).hear() {
+                break reports;
+            }
+        };
+        assert!(reports, "{command:?} still works");
+    }
+}
+
 #[test]
 fn when_something_was_last_printed_can_be_asked() {
     let home = Home::new("last-print");
