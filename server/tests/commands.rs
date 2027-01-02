@@ -830,6 +830,61 @@ fn a_line_is_still_there_after_a_size_that_came_while_its_shell_was_slow_to_run_
     home.wait_to_see(pane, "\n30 60\n");
 }
 
+/// A shell of somebody else, inside, whose prompt has a mark and nothing more. It never says that it runs a line, so
+/// a size waits for it as for any that says nothing, and its command has it: late, the size would also erase all that
+/// the command printed until then.
+#[test]
+fn a_size_is_not_late_for_a_shell_inside_whose_marks_tell_of_prompts_alone() {
+    let home = Home::new("inside");
+    let pane = home.open(&[]);
+    let mut window = home.talk(pane);
+    let size = |cols| Size { cols, rows: 30, ..SIZE };
+    window.attach(size(100));
+    let mut talk = home.talk(pane);
+    assert_eq!(talk.give("true"), Stop::Ended(0));
+    window.ask(&Request::Text("PS1=$'%{\\e]133;A\\a%}other%# ' zsh -f".into()));
+    window.ask(&Request::Key(enter()));
+    home.wait_to_see(pane, "\nother%");
+    window.ask(&Request::Text("sleep 1.5; stty size; echo over".into()));
+    home.wait_to_see(pane, "echo over");
+    window.ask(&Request::Key(enter()));
+    thread::sleep(Duration::from_millis(30));
+    window.ask(&Request::Resize(size(60)));
+    home.wait_to_see(pane, "\nover\n");
+    let screen = talk.capture(Part::Rows([None, None]));
+    assert!(screen.contains("30 60\nover\n"), "{screen}");
+}
+
+/// A shell that hasn't read its line yet didn't end its row: the cursor is after what was typed. The longer wait is
+/// for a word that comes after that, and not for a shell that is busy or stopped.
+#[test]
+fn a_size_waits_no_longer_for_a_shell_that_has_not_read_its_line() {
+    let home = Home::new("unread");
+    let pane = home.open(&[]);
+    let mut window = home.talk(pane);
+    let size = |cols| Size { cols, rows: 30, ..SIZE };
+    window.attach(size(100));
+    let mut talk = home.talk(pane);
+    let shell = home.folder.join("shell");
+    assert_eq!(talk.give(&format!("echo $$ > {}", shell.display())), Stop::Ended(0));
+    let shell = fs::read_to_string(shell).unwrap();
+    let signal = |name: &str| {
+        let sent = std::process::Command::new("kill").args([name, shell.trim()]).status();
+        assert!(sent.unwrap().success());
+    };
+    window.ask(&Request::Text("stty size; echo over".into()));
+    home.wait_to_see(pane, "echo over");
+    signal("-STOP");
+    window.ask(&Request::Key(enter()));
+    thread::sleep(Duration::from_millis(30));
+    window.ask(&Request::Resize(size(60)));
+    thread::sleep(Duration::from_secs(1));
+    signal("-CONT");
+    home.wait_to_see(pane, "\nover\n");
+    let screen = talk.capture(Part::Rows([None, None]));
+    assert!(screen.contains("30 60\nover\n"), "the size was there before the shell went on: {screen}");
+}
+
 #[test]
 fn a_command_runs_with_the_size_that_came_before_it() {
     let home = Home::new("before");

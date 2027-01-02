@@ -141,7 +141,11 @@ impl Session<'_> {
         for told in mem::take(&mut self.terminal.effect_handler_mut::<Effects>()?.told) {
             match told {
                 Told::Mark(mark) => {
-                    self.fit.go_on(now);
+                    match mark {
+                        Mark::Output => self.fit.run(now),
+                        Mark::End(_) => self.fit.end(now),
+                        Mark::Prompt | Mark::Rest => self.fit.go_on(now),
+                    }
                     self.direct = Direct::default();
                     self.follow_mark(mark, now)?;
                     self.turn.mark(mark, now);
