@@ -460,7 +460,7 @@ mod tests {
     /// Which of the two a pane is of is asked of its number.
     #[test]
     fn the_list_of_this_machine_is_asked_and_the_last_word_of_another_is_not() {
-        let state = std::env::temp_dir().join(format!("sofya-visits-{}", std::process::id()));
+        let state = std::env::temp_dir().join(format!("sofya-awake-{}", std::process::id()));
         let shells = Shells::from(List::at(&state).unwrap());
         let there = Far::pane(1, 1);
         // No server is anywhere, and nothing is known of another machine: both lists say that it sleeps.
