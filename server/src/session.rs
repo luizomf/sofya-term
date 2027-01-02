@@ -155,7 +155,8 @@ const GRACE: Duration = Duration::from_secs(3);
 const JUST_NOW: Duration = Duration::from_secs(2);
 /// Between two tries at something that the system had no room for.
 const PAUSE: Duration = Duration::from_millis(100);
-/// How long a server that has begun nothing waits for a window. Whoever starts one connects a moment later.
+/// How long a server that has begun nothing waits for a window. Whoever starts one stays connected until its window
+/// comes, and then this doesn't pass.
 const LONGEST_WAIT: Duration = Duration::from_secs(5);
 
 /// Runs until the shell ends or the command goes well, and the pane leaves the list. An error means that it was ended
@@ -224,7 +225,9 @@ fn first_window(listener: &UnixListener, clients: &mut Vec<Client>) -> Outcome<O
     let began = Instant::now(); // not since the last one left, or clients that only look would keep this here
     loop {
         let comes = clients.iter().any(Client::may_attach);
-        let left = (!comes).then(|| LONGEST_WAIT.saturating_sub(began.elapsed()));
+        // One that came late would find nobody if its first word, that it watches, ended the wait.
+        let since = clients.iter().filter_map(Client::only_watches_since).fold(began, Instant::max);
+        let left = (!comes).then(|| LONGEST_WAIT.saturating_sub(since.elapsed()));
         if left.is_some_and(|left| left.is_zero()) {
             return Ok(None);
         }

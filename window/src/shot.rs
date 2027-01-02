@@ -33,7 +33,7 @@ pub fn take(options: &Options, path: &Path) -> Outcome<()> {
     let size = grid_size([width, height], origin, painter.set_font_size(options.font_size() * SCALE));
     let list = List::open()?;
     let request = SpawnRequest { command: options.command.clone(), ..SpawnRequest::default() };
-    let pane = begin(&list, request, Named::Automatically)?;
+    let (pane, _server) = begin(&list, request, Named::Automatically)?;
     let mut view = View::new(pane);
     let (tell, news) = mpsc::channel();
     view.find(&list.clone().into(), move |_, news| {

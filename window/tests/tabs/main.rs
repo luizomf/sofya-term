@@ -36,6 +36,7 @@ mod respawn;
 mod rings;
 mod said;
 mod sizes;
+mod slow;
 mod split;
 mod splitting;
 mod trust;
@@ -59,6 +60,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use rustix::process::{Pid, WaitId, WaitIdOptions, waitid};
 use sofya_panes::{List, Pane};
 
 const SOFYA: &str = env!("CARGO_BIN_EXE_sofya");
@@ -337,6 +339,21 @@ impl App {
         window["tabs"][usize::try_from(window["front"].as_u64()?).unwrap()]["pane"].as_u64()
     }
 
+    /// What tells why a wait for this pane was for nothing.
+    fn state(&self, pane: u32) -> String {
+        let log = fs::read_to_string(self.list.place(pane).log).unwrap_or_default();
+        let status = self.list.status(pane);
+        let [tabs, shown, runs] =
+            [format!("{:?}", self.tabs()), format!("{:?}", self.shown()), self.runs().to_string()];
+        format!("{tabs}, {shown} shows, app runs: {runs}, log: {log:?}, {status:?}")
+    }
+
+    fn runs(&self) -> bool {
+        let process = Pid::from_raw(self.process.id().try_into().unwrap()).unwrap();
+        let how = WaitIdOptions::EXITED | WaitIdOptions::NOHANG | WaitIdOptions::NOWAIT;
+        waitid(WaitId::Pid(process), how).is_ok_and(|ended| ended.is_none())
+    }
+
     /// Waits until these are the tabs, and somebody is in this pane, which is awake. When the shell of another pane
     /// ends, the list knows that before the app does, and until then what is typed goes to the one that ended.
     fn until(&self, what: &str, tabs: &[&str], pane: u32) {
@@ -348,8 +365,7 @@ impl App {
             if self.tabs() == tabs && is_here && is_awake {
                 return;
             }
-            let seen = || format!("{:?}, in {last:?} and {:?}, awake: {is_awake}", self.tabs(), self.shown());
-            assert!(Instant::now() < end, "{what}: {}", seen());
+            assert!(Instant::now() < end, "{what}: in {last:?}, awake: {is_awake}, {}", self.state(pane));
             thread::sleep(Duration::from_millis(20));
         }
     }
@@ -361,7 +377,8 @@ impl App {
         self.say(&format!("text : > {}", answer.display()));
         let end = Instant::now() + PATIENCE;
         while !answer.exists() {
-            assert!(Instant::now() < end, "no shell in {:?}", self.tabs());
+            let shown = || self.shown().and_then(|pane| pane.try_into().ok()).unwrap_or(1);
+            assert!(Instant::now() < end, "no shell: {}", self.state(shown()));
             thread::sleep(Duration::from_millis(20));
         }
         fs::remove_file(answer).unwrap();
