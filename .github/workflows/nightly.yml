@@ -1,5 +1,5 @@
 # Makes an alpha of what main is at, if it passes its checks, and leaves it as a draft that somebody publishes: docs/releasing.md.
-# It only runs when somebody starts it. The file has the name of what comes later, an alpha that makes itself each night.
+# It only runs when somebody starts it, whatever the name of the file says.
 # Nothing here runs for a pull request. Only the job `sign` gets the key, and it builds nothing.
 # Every job of a run can change its artifacts. So a job that makes one also gives the checksum as an output, and the next compares.
 name: alpha
