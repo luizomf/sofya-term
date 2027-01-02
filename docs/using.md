@@ -240,6 +240,11 @@ long, or what a turn that is over left running. What sleeps is folded into one l
 next time too, until another click there. While the mouse or the keyboard is in the panel, every window keeps its place. Enter,
 `Esc` or a click on the terminal gives the keyboard back, and `Cmd+P` searches again.
 
+On a Mac, a window with its title bar (`Option+Cmd+T`) has a button for this at the right end of the bar: a window with its right
+side marked. A click shows the panel beside the terminal and another hides it, as `Shift+Cmd+S` does, and the side is full while the
+panel is there. With no title bar there's no button, and on Linux the bar has none either, since the desktop draws it, and the one
+that Sofya has under GNOME takes no button: there the key does it.
+
 ### Back and forth
 
 Hold `Ctrl` and tap the key above `Tab`, the one that has a `` ` `` on an American keyboard, and you're in the window that you used
