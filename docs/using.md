@@ -168,13 +168,15 @@ letter on your keyboard, press the space bar after it, as you do to type one:
 
 The one with the keyboard has its three dots in blue, and a lighter edge.
 
-With the mouse, go to the top of a split, above its first row. A header comes there with what runs in it, how its agent is and since when, what
+With the mouse, go to the top of a split, above its first row. A header comes there, under the dots, with what runs in it, how its agent is and since when, what
 the agent asks, and the folder if the others here are in another one. At its right are four buttons: a split at the right, one below, all the room or
 back, and close. A click anywhere else on the header only goes to that split. It leaves with the mouse, or as soon as you type, and no row moves.
 A program with something of its own to click in its first row gets the mouse there when it comes from below.
 
-Drag a split by its header to put it elsewhere in the window. What lights up is where it lands: near a side of another split it takes that half of
-it, near an edge of the window that whole side, and in the middle of another the two change places. Nothing moves until you let go, and Esc gives up.
+Drag a split by its header to put it elsewhere in the window: the mouse is an open hand there, and an arrow over the buttons. A bright border,
+with a little of its color inside, shows where it lands, over whatever runs there: near a side of another split it takes that half of it, near an
+edge of the window that whole side, and in the middle of another the two change places. The edge of the window counts all along it and a little past
+it, so a split goes under all the others, or beside them all, from wherever it is. Nothing moves until you let go, and Esc gives up.
 
 The tabs are at the top while you drag, also when there is only one. Let go on a tab and the split goes to the right of what that one shows. Wait
 over it for half a second and it opens, so you choose the place in there. Let go between two tabs, or after the last, and the split gets a tab of its
