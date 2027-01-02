@@ -28,9 +28,14 @@ pub struct Kept {
     /// What the writer was last given.
     given: Option<Known>,
     next: Option<Instant>,
+    /// None once it's finished.
+    writer: Option<Writer>,
+}
+
+struct Writer {
     /// Takes one more while it writes another.
     news: SyncSender<Known>,
-    writer: JoinHandle<()>,
+    thread: JoinHandle<()>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -46,8 +51,8 @@ impl Kept {
     pub fn new(list: List, pane: u32) -> io::Result<Self> {
         let (news, waiting) = mpsc::sync_channel(1);
         let busy = list.without_waiting();
-        let writer = thread::Builder::new().spawn(move || write_each(&busy, pane, &waiting))?;
-        Ok(Self { list, pane, now: None, given: None, next: None, news, writer })
+        let thread = thread::Builder::new().spawn(move || write_each(&busy, pane, &waiting))?;
+        Ok(Self { list, pane, now: None, given: None, next: None, writer: Some(Writer { news, thread }) })
     }
 
     pub fn note(&mut self, folder: Option<&Path>, size: [u16; 2], conversation: Option<&Conversation>) {
@@ -75,21 +80,26 @@ impl Kept {
         if !self.wait().is_some_and(|wait| wait.is_zero()) {
             return;
         }
-        let Some(now) = &self.now else { return };
-        if self.news.try_send(now.clone()).is_ok() {
+        let (Some(now), Some(writer)) = (&self.now, &self.writer) else { return };
+        if writer.news.try_send(now.clone()).is_ok() {
             self.given.clone_from(&self.now);
         }
         self.next = Some(Instant::now() + PACE);
     }
 
-    /// Gives the writer what it doesn't have yet, whether it's time or not, and waits for it, as the server ends: the pane
-    /// may sleep from now on, and wake by what the list says.
-    pub fn finish(self) {
-        if let Some(last) = self.now.filter(|now| self.given.as_ref() != Some(now)) {
-            let _ = self.news.send(last); // it only fails if the writer is gone
+    /// Gives the writer what it doesn't have yet, whether it's time or not, and waits until it's through. Nothing is
+    /// written after that.
+    ///
+    /// This comes once the shell has ended, and before the pane leaves the list: that takes the lock of the list, which
+    /// the writer has for as long as the disk takes. A pane whose shell was ended from outside stays, and wakes by what
+    /// is written here. One that is put to sleep has its server ended at once, and never comes here.
+    pub fn finish(&mut self) {
+        let Some(Writer { news, thread }) = self.writer.take() else { return };
+        if let Some(last) = self.now.take().filter(|now| self.given.as_ref() != Some(now)) {
+            let _ = news.send(last); // it only fails if the writer is gone
         }
-        drop(self.news);
-        let _ = self.writer.join();
+        drop(news);
+        let _ = thread.join();
     }
 }
 

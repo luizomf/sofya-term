@@ -113,7 +113,7 @@ fn run() -> Outcome<()> {
     listener.set_nonblocking(true)?;
     let mut kept = Kept::new(list, pane)?;
     let outcome = session::run(&listener, &command, size, &mut kept);
-    kept.finish();
+    kept.finish(); // for a shell that was ended from outside
     outcome
 }
 

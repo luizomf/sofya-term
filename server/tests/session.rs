@@ -13,12 +13,9 @@ use std::{
         fs::{DirBuilderExt, PermissionsExt},
         net::UnixStream,
     },
-    path::PathBuf,
+    path::{Path, PathBuf},
     process::{self, Child, Command, Stdio},
-    sync::{
-        atomic::{AtomicBool, Ordering},
-        mpsc,
-    },
+    sync::atomic::{AtomicBool, Ordering},
     thread,
     time::{Duration, Instant},
 };
@@ -303,7 +300,7 @@ fn a_pane_that_no_window_came_to_see_sleeps_again() {
 fn only_the_user_can_reach_the_socket() {
     let server = Server::start("private", &sh("echo ready; sleep 60"));
     server.window().see("ready"); // it's ready to be reached a moment before it has these permissions
-    let mode = |path: &std::path::Path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
+    let mode = |path: &Path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
     assert_eq!(mode(&server.place.socket), 0o600);
     assert_eq!(mode(server.place.socket.parent().unwrap()), 0o700);
 }
@@ -695,25 +692,70 @@ fn a_shell_goes_on_while_somebody_else_has_the_list() {
     }
 }
 
+/// Holds whoever changes the list in the middle of that, as a slow disk does: the file of another pane is a pipe, and
+/// reading it waits until somebody writes there. Nobody else can read the list meanwhile.
+fn hold_the_list(server: &Server) -> PathBuf {
+    let pipe = server.list.place(8).file;
+    assert!(Command::new("mkfifo").arg(&pipe).status().unwrap().success());
+    pipe
+}
+
+/// Lets them go on, and leaves no pipe to the next reader.
+fn let_go(pipe: &Path) {
+    let mut file = File::options().write(true).open(pipe).unwrap();
+    fs::remove_file(pipe).unwrap();
+    io::Write::write_all(&mut file, b"{}").unwrap();
+}
+
 /// Whoever writes the list waits until the disk has it, and a busy disk once took longer for that than a program left
 /// its words on the screen.
 #[test]
 fn a_disk_that_is_slow_to_take_the_list_holds_neither_the_screen_nor_the_keys() {
-    let server = Server::start_as("slow-disk", &sh("printf ready; cat"), |server| {
-        server.stderr(Stdio::null()); // the pipe takes what is written, and then can't be the pane's file
-    });
-    // The server writes a draft and gives it the name of the pane's file. A pipe in its place takes nothing until
-    // somebody reads it. Nothing is written before a window comes.
-    let draft = server.place.file.with_extension("new");
-    assert!(Command::new("mkfifo").arg(&draft).status().unwrap().success());
+    let server = Server::start("slow-disk", &sh("printf ready; cat"));
+    let pipe = hold_the_list(&server);
     let mut window = server.window();
     window.see("ready");
+    // The first one is being written, the next one waits, and there's no room for the last one.
+    for cols in [50, 60] {
+        thread::sleep(Duration::from_millis(1100)); // the writer gets one a second
+        window.ask(&Request::Resize(Size { cols, ..SIZE }));
+    }
+    thread::sleep(Duration::from_millis(1100));
     window.type_in("typed\r");
     window.see("typed\ntyped");
-    let (read, was_read) = mpsc::channel();
-    thread::spawn(move || read.send(fs::read_to_string(draft)));
-    let written = was_read.recv_timeout(PATIENCE).expect("it was being written all that time").unwrap();
-    assert!(written.contains("\"size\""), "{written}");
+    let_go(&pipe);
+    let size = || server.list.read().unwrap().remove(0).size;
+    let end = Instant::now() + PATIENCE;
+    while size() != Some([60, 10]) {
+        assert!(Instant::now() < end, "it ends at {:?}", size());
+        thread::sleep(Duration::from_millis(10));
+    }
+}
+
+/// The server itself writes the list then, for longer than it would wait for anybody else who does.
+#[test]
+fn a_pane_leaves_the_list_however_long_the_disk_takes() {
+    let mut server = Server::start_as("slow-end", &sh("printf ready; read -r _"), |server| {
+        let home = PathBuf::from(server.get_envs().find(|(name, _)| *name == "HOME").unwrap().1.unwrap());
+        server.stderr(File::create(home.join("complaints")).unwrap());
+    });
+    let complaints = File::open(server.home.join("complaints")).unwrap();
+    let pipe = hold_the_list(&server);
+    let mut window = server.window();
+    window.see("ready");
+    window.type_in("\r");
+    thread::sleep(Duration::from_secs(6));
+    let_go(&pipe);
+    let end = Instant::now() + PATIENCE;
+    let status = loop {
+        if let Some(status) = server.process.try_wait().unwrap() {
+            break status;
+        }
+        assert!(Instant::now() < end, "it's still there");
+        thread::sleep(Duration::from_millis(10));
+    };
+    assert_eq!(io::read_to_string(complaints).unwrap(), "");
+    assert!(status.success() && !server.place.file.exists());
 }
 
 /// It takes these to wake it.
