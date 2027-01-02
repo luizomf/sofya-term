@@ -358,7 +358,8 @@ impl App {
             }
             self.saved = Saved::begin(found, &listed.windows(), awake);
             self.last = self.last.take().or_else(|| self.saved.last.take());
-            self.calls.take_back(&self.saved.marked, &self.saved.answers);
+            let known = [&*self.saved.waiting, &*self.saved.speaking];
+            self.calls.take_back(&self.saved.marked, &self.saved.answers, known);
             // Lists only the tabs that this app has now. The last list may have more, and `sweep` would keep those.
             self.tell_tabs();
             self.leftovers.sweep(&self.list, &listed.panes, &self.saved);
@@ -521,7 +522,8 @@ impl App {
         // Another machine takes a moment to report that a window woke there, and the tab that has it knows already.
         let views = self.tabs().flat_map(Tab::views).filter(|view| view.is_awake());
         let shown: HashSet<_> = views.map(|view| view.pane.number).collect();
-        let next = back::before(&panes, &here.session, |pane| shown.contains(&pane) || self.list.is_awake(pane));
+        let is_awake = |pane| self.list.is_awake_for_a_visit(pane, shown.contains(&pane).then_some(true));
+        let next = back::before(&panes, &here.session, is_awake);
         let Some(next) = next else {
             if let Some(window) = self.windows.iter_mut().find(|window| window.view().pane.number == from) {
                 window.remark(back::NO_SESSION.into());
@@ -576,9 +578,11 @@ impl App {
         for window in &mut self.windows {
             stale |= mem::take(&mut window.stale);
         }
-        let (marked, answers) = (self.calls.marked(), self.calls.answers());
+        let (marked, answers, [waiting, speaking]) = (self.calls.marked(), self.calls.answers(), self.calls.known());
         stale |= marked != self.saved.marked || answers != self.saved.answers;
+        stale |= waiting != self.saved.waiting || speaking != self.saved.speaking;
         (self.saved.marked, self.saved.answers) = (marked, answers);
+        (self.saved.waiting, self.saved.speaking) = (waiting, speaking);
         if stale {
             self.uncover();
             self.tell_tabs();

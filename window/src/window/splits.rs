@@ -282,7 +282,7 @@ impl TerminalWindow {
         }
         let (pane, said) = (view.pane.number, self.said_of(view, iter::empty()));
         let before = Some(self.came_from).filter(|before| *before != pane);
-        let before = before.or_else(|| tab.last().filter(|_| pulled == Pulled::Window));
+        let before = before.or_else(|| self.last_window().filter(|_| pulled == Pulled::Window));
         self.chrome.lift(pane, said);
         if let Some(before) = before {
             self.go_to(before);

@@ -58,7 +58,10 @@ use rustix::{
     process::{Pid, test_kill_process_group},
     termios::{tcgetpgrp, ttyname},
 };
-use sofya_panes::{chance, files, own_program, shell};
+use sofya_panes::{
+    agents::{Says, Titled},
+    chance, files, own_program, shell,
+};
 use sofya_wire::{
     Colors, IMAGES, Key, Matches, Notice, Progress, Reply, Request, Rgb, Scroll, Scrolled, Size, State, Status,
 };
@@ -183,6 +186,7 @@ pub fn run(listener: &UnixListener, command: &[OsString], size: Option<[u16; 2]>
         }
     }
     session.say_goodbye(command.is_empty());
+    session.kept.finish(); // or its writer could have the lock that the pane needs to leave the list
     // A shell that ends with nobody at it may be the first to go as the machine shuts down, and closing its tab would
     // lose it. So this pane stays in sight until it leaves the list. The windows aren't told before that, or they would
     // find this server still here, connect again, and be sent away without end.
@@ -428,6 +432,8 @@ enum Told {
     Asks(String),
     /// How to come back to a program, as it reported that: see `resume`.
     WayBack(Vec<u8>),
+    /// What a new title says, if it's one that an agent sets that says how it is only there.
+    Title(Option<(&'static Titled, Says)>),
 }
 
 impl OnBell for Effects {
@@ -513,8 +519,16 @@ impl OnUnknownSequence for Effects {
 
 impl OnTitleChanged for Effects {
     fn on_title_changed(&mut self, terminal: &Terminal<'_>) {
-        if let (Ok(Screen::Primary), Ok(title)) = (terminal.active_screen(), terminal.title()) {
+        let Ok(title) = terminal.title() else { return };
+        if matches!(terminal.active_screen(), Ok(Screen::Primary)) {
             title.clone_into(&mut self.title);
+        }
+        // In either screen. One that says nothing counts too: it may be of an agent that said something before. Not an
+        // empty one, which a program leaves as it ends, and so does one that starts itself again: what comes next says
+        // more, and that an agent was here has to be known once it left. The price is one that empties its title and
+        // never sets another, as when it's hidden in its settings: its last sign stays until it ends.
+        if !title.is_empty() {
+            self.told.push(Told::Title(str::from_utf8(title).ok().and_then(Titled::of)));
         }
     }
 }
@@ -683,6 +697,8 @@ struct Session<'a> {
     leader: Option<Pid>,
     /// The group in front when a program last reported how it is, and its first program.
     reporter: Option<(Pid, Option<PathBuf>)>,
+    /// The agent whose title was last taken as its report, if what it reported still stands.
+    titled: Option<&'static Titled>,
     /// The group in front when something was last printed, and the one before it that is still alive.
     fronts: [Option<Pid>; 2],
     /// Who asked for each of `REPORTS` that is on. The leader isn't noted, and neither is one that nobody can tell any
@@ -806,6 +822,7 @@ impl<'a> Session<'a> {
             fit: Fit::default(),
             leader: None,
             reporter: None,
+            titled: None,
             fronts: [None; 2],
             askers: [None; REPORTS.len()],
             taken: Taken::default(),

@@ -414,10 +414,11 @@ impl Tab {
         same.or_else(used).unwrap_or(0)
     }
 
-    /// The pane that is awake and was used before this window.
-    pub fn last(&self) -> Option<u32> {
+    /// The pane that is awake and was used before this window. Whoever asks says which are awake: the list may know
+    /// better than a tab.
+    pub fn last(&self, is_awake: impl Fn(&View) -> bool) -> Option<u32> {
         let others = self.groups.iter().enumerate().filter(|(place, _)| *place != self.front);
-        let awake = others.flat_map(|(_, group)| &group.views).filter(|view| view.is_awake());
+        let awake = others.flat_map(|(_, group)| &group.views).filter(|view| is_awake(view));
         awake.max_by_key(|view| view.pane.visited).map(|view| view.pane.number)
     }
 
@@ -726,12 +727,13 @@ mod tests {
     fn after_one_that_ends_comes_one_that_is_awake() {
         let panes = [pane(1, "a", 9), pane(2, "a", 1), pane(3, "a", 2), pane(4, "a", 10)];
         let mut asleep = tab(&panes, 4);
-        assert_eq!(asleep.last(), None, "it would wake one");
+        assert_eq!(asleep.last(View::is_awake), None, "it would wake one");
         assert!(!asleep.follow(&listed(&panes[..3]), |_| false));
         assert_eq!(asleep.place(), 0, "they all sleep");
         let mut tab = tab(&panes, 4);
         let _servers: Vec<_> = tab.views_mut().filter(|view| [2, 3].contains(&view.pane.number)).map(wake).collect();
-        assert_eq!(tab.last(), Some(3), "its user was in the first one after that, and it sleeps");
+        assert_eq!(tab.last(View::is_awake), Some(3), "its user was in the first one after that, and it sleeps");
+        assert_eq!(tab.last(|view| view.is_awake() && view.pane.number != 3), Some(2), "as does one more for the list");
         assert!(!tab.follow(&listed(&panes[..3]), |_| false));
         assert_eq!(tab.place(), 2);
     }

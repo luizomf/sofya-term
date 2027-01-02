@@ -101,8 +101,8 @@ impl App {
         }
     }
 
-    /// Collects from the windows which panes got an Enter, and which were in front of the user. Those of a walk that
-    /// went on at once aren't among them.
+    /// Collects from the windows what the user typed for the programs of which panes, and which panes were in front of
+    /// them. Those of a walk that went on at once aren't among them.
     pub(super) fn note_hands(&mut self) {
         for index in 0..self.windows.len() {
             let mut left = self.windows[index].take_left();
@@ -113,8 +113,8 @@ impl App {
             for pane in left {
                 self.board.see(pane, Instant::now());
             }
-            for pane in self.windows[index].take_given() {
-                self.calls.give(pane, Instant::now());
+            for (pane, hand) in self.windows[index].take_typed_for_programs() {
+                self.calls.press(pane, hand, Instant::now());
             }
         }
     }

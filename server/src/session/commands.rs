@@ -16,7 +16,7 @@ use rustix::{
     termios::{LocalModes, QueueSelector, tcflush, tcgetattr, tcgetpgrp},
 };
 use sofya_panes::{
-    agents::{Agent, Input},
+    agents::{Agent, Input, Says, Titled},
     shells::{self, Front},
 };
 use sofya_wire::{COMING, Capture, Details, Doing, How, Key, Part, Past, QUIET, Reply, Step, Stop, Typing, Until};
@@ -32,7 +32,7 @@ use crate::{
     history::bash_changes,
     keys::{encode, gives},
     outgoing::Given,
-    turn::{Mark, Record, Runs, Verdict},
+    turn::{Mark, Record, Report, Runs, Verdict},
     words::{self, Printed},
 };
 
@@ -144,22 +144,9 @@ impl Session<'_> {
                     self.follow_mark(mark, now)?;
                     self.turn.mark(mark, now);
                 }
-                Told::Report(report, app) => {
-                    // A report without a name is of the same program.
-                    if !app.is_empty() {
-                        let input = Agent::called(&app).and_then(|agent| agent.input);
-                        self.draft.program = self.who_reports().zip(input);
-                    }
-                    self.reporter = tcgetpgrp(&self.pty).ok().map(|front| (front, first_program(front)));
-                    self.direct.report(&app);
-                    self.turn.report(report, now);
-                    self.hands.follow(&self.turn, now);
-                }
-                Told::Clear(id) => {
-                    self.fit.go_on(now);
-                    self.turn.clear(&id, now);
-                    self.direct.stands &= !self.turn.reports().is_empty();
-                }
+                Told::Report(report, app) => self.take_report(report, &app, now),
+                Told::Title(said) => self.hear_title(said, now),
+                Told::Clear(id) => self.drop_report(&id, now),
                 Told::Expands => self.expands = true,
                 Told::Silent => self.turn.expect_nothing(now),
                 Told::Begins => self.direct = Direct::default(),
@@ -168,6 +155,52 @@ impl Session<'_> {
             }
         }
         Ok(())
+    }
+
+    fn take_report(&mut self, report: Report, app: &str, now: Instant) {
+        // A report without a name is of the same program.
+        if !app.is_empty() {
+            let input = Agent::called(app).and_then(|agent| agent.input);
+            self.draft.program = self.who_reports().zip(input);
+        }
+        self.reporter = tcgetpgrp(&self.pty).ok().map(|front| (front, first_program(front)));
+        self.direct.report(app);
+        self.turn.report(report, now);
+        self.hands.follow(&self.turn, now);
+    }
+
+    /// Takes what the title of an agent says as its report, for one that says how it is only there.
+    ///
+    /// Anything that prints can set a title, so it counts only while a process of that agent is the one in front. Once
+    /// its title says nothing, as with that turned off in its settings or with a sign that a later version brings, what
+    /// it said before is taken back: it's a program that doesn't say how it is, and never one with an old sign.
+    fn hear_title(&mut self, said: Option<(&'static Titled, Says)>, now: Instant) {
+        let Some((titled, says)) = said else {
+            if self.titled.take().is_some_and(|titled| self.is_in_front_as(titled)) {
+                self.drop_report("", now);
+            }
+            return;
+        };
+        if self.is_in_front_as(titled) {
+            let record = match says {
+                Says::Rests => Record::Idle,
+                Says::Works => Record::Working,
+                Says::Asks => Record::Blocked(String::new()),
+            };
+            self.titled = Some(titled);
+            let report = Report { id: String::new(), record, title: String::new(), message: String::new() };
+            self.take_report(report, titled.app, now);
+        }
+    }
+
+    fn is_in_front_as(&self, titled: &Titled) -> bool {
+        self.in_front().and_then(sofya_kernel::arguments).is_some_and(|arguments| (titled.is)(&arguments))
+    }
+
+    fn drop_report(&mut self, id: &str, now: Instant) {
+        self.fit.go_on(now);
+        self.turn.clear(id, now);
+        self.direct.stands &= !self.turn.reports().is_empty();
     }
 
     /// Passes on the word of a `sofya` at the end of an ssh. The way there isn't in it: the window reads that from the

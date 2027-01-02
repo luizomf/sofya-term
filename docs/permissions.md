@@ -72,7 +72,8 @@ could open the same socket by itself, or change the files that your shell reads.
 - Another user of the computer can't type in your windows: only you can enter that folder.
 
 **What looks like an agent may not be one.** Any output can have the codes by which an agent says how it's doing (OSC 7501), a file that you
-`cat` included. After an Enter of yours, it can make Sofya call you with a text of its choice. A click there only goes to that window. It can also
+`cat` included. The title of a window says the same for an agent that only speaks so, as Gemini CLI, but only while that agent is the
+program in front: then whatever prints in that window can set it too, such as a job that the shell left in the background. After an Enter of yours, it can make Sofya call you with a text of its choice. A click there only goes to that window. It can also
 draw something like Claude Code's input box, and so hold `sofya type` back, or let it type where you have a line begun. And a message that an
 agent writes to another is then typed for whatever program is in front, which does with it what it does with any line: a Python that waits, or
 the other end of an `ssh`. Not when what began the program in front is a shell of this computer that Sofya knows by its name and that may
@@ -137,7 +138,9 @@ and neither is an option that [Pi](agents.md#pi-where-you-left-it) or [Kimi Code
 [get](install.md). The app and its servers talk by sockets in the folder above. What does leave this computer, or may:
 
 - **Your `ssh`, to the machines that you name.** Sofya starts the one of your system, with your own `~/.ssh/config`. It also goes back by itself, at
-  each start and when the network returns, to [a machine that has a tab](#a-tab-of-another-machine).
+  each start and when the network returns, to [a machine that has a tab](#a-tab-of-another-machine). While such a machine can't be
+  reached, Sofya tries its `ssh` again every 10 seconds (after a refused login, every 5 minutes to an hour), and for up to 10 minutes after its last
+  tab closed.
 - **A link that you open** goes to your browser. For [a page of another machine](#pages-of-another-machine) Sofya also opens a port that only
   this computer can reach. It opens no other.
 - **What you run.** An agent, a `git push` or a prompt that looks for updates does here what it does in any terminal, and Sofya doesn't limit it.

@@ -206,6 +206,19 @@ fn a_window_is_marked_from_the_panel_unless_it_needs_its_user() {
     assert_eq!(mark_key(&mut stage), Wish::Nothing, "a whole session has no answer");
 }
 
+/// A tap with two fingers on a trackpad is a click with the right button, and may also scroll by nothing, or by very
+/// little.
+#[test]
+fn the_wheel_leaves_an_open_menu_alone() {
+    let mut stage = Stage::new("wheel-menu", 2);
+    stage.open([false, true]);
+    point_to_menu_of(&mut stage, 5);
+    for down in [0.0, 0.4, 0.7, 30.0, -30.0] {
+        stage.panel.scroll(down);
+        assert_ne!(choices(&stage), [], "{down}");
+    }
+}
+
 #[test]
 fn a_click_beside_the_menu_and_any_other_key_only_close_it() {
     let mut stage = Stage::new("beside-menu", 2);

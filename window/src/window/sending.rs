@@ -10,7 +10,7 @@ use winit::{
     platform::modifier_supplement::KeyEventExtModifierSupplement,
 };
 
-use super::{TerminalWindow, teller};
+use super::{TerminalWindow, calls::note_hand, teller};
 use crate::{
     far::{self, Load},
     keys,
@@ -85,9 +85,7 @@ impl TerminalWindow {
         }) {
             for request in requests {
                 view.send(request);
-                if keys::is_enter(request) {
-                    self.given.push(view.pane.number); // it was typed by hand, though it waited
-                }
+                note_hand(&mut self.typed, view.pane.number, request); // by hand, though it waited
             }
         }
         self.show_notice();

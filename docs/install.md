@@ -1,8 +1,5 @@
 # Installing Sofya
 
-> **The first download isn't out yet,** so the links on this page find nothing. It will be on
-> [the page of releases](https://github.com/luizomf/sofya-term/releases). Until then, [build it](developing.md#build).
-
 **Sofya is an alpha.** Anything may change from one to the next, and something may break on your machine: if it does,
 [tell me](https://github.com/luizomf/sofya-term/issues). An update may ask you to end your open shells first. Then
 [its notes](https://github.com/luizomf/sofya-term/releases) say so, and those of each one after it, so read the newest before you update.

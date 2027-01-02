@@ -13,33 +13,37 @@ part alone.
 
 ## When an agent needs you
 
-Give an agent something to do and go away. When it answers, or asks something, Sofya calls: a notification with a sound, and
+Give an agent something to do and go away. When its turn ends, or it asks something, Sofya calls: a notification with a sound, and
 a mark in the panel and on the tab. A click on the notification goes there, and `Cmd+J` goes to the next window that needs you, on any
-machine. [The signs](using.md#the-signs) say at a glance who works, who answered and who needs you. Looked, but have no time to read it now?
+machine. [The signs](using.md#the-signs) say at a glance whose turn it is. Looked, but have no time to read it now?
 `Shift+Cmd+U` [marks it as not seen](using.md#the-signs).
-
-**Behind other windows, or with none open,** Sofya's icon says how many wait for you: those with a yellow dot or a green check. That's in the
-Dock of a Mac, if Sofya may notify you, and on Linux in the taskbar of KDE and in other docks that know of it. No number on your Mac? Turn on
-*Badge application icon* in System Settings, Notifications, Sofya.
 
 | | |
 | --- | --- |
+| its turn ends: it answered, or failed | calls within a second or two, whatever of it still runs. Also when it wasn't you who began that turn but one that works for it, or a command, once it's yours |
 | it asks for a permission, a decision or a login | calls at once |
-| it answered or failed, a minute or more after your last Enter | calls at once |
-| it answered sooner than that | calls when the minute is over, if you haven't been there |
 | you're looking at that window | doesn't call, unless you touch nothing for two minutes |
-| another agent, or a script, gave it the work | never calls. It's for whoever asked, even if that one is gone by then. [A small, dim sign](using.md#the-signs) says how it is |
+| only another agent, or a script, ever gave it work | never calls. It's for whoever asked, even if that one is gone by then. [A small, dim sign](using.md#the-signs) says how it is. If you type something to it yourself, it calls for the answer to that, and for what it asks |
 | that one asks something, and the agent that gave it the work knows and ends its turn without an answer | calls some ten seconds later, once for each question: nobody else is left to answer. The notification has the question, and goes to the agent you talk with |
 
+**The ring turns while its turn goes on, and then it's yours.** An agent may end its turn with something still running: others that
+work for it, a server, a watcher. That's an answer like any other, and what still runs is said in the panel beside the terminal. When
+one of those ends and the agent has something to say of it, that's another turn, and another call. [Each agent](#what-each-agent-has) tells its turns apart as well as it can.
+
+**A banner is gone in a few seconds, and these stay:** the check or the yellow dot, in the panel and on the tab, `Cmd+J`, and the
+number on Sofya's icon, which counts the windows with one of the two. That's in the Dock of a Mac, if Sofya may notify you, and on
+Linux in the taskbar of KDE and in other docks that know of it. On a Mac, System Settings, Notifications, Sofya has the rest: *Badge
+application icon* for the number, and *Persistent* for a notification that stays until you close it. Notifications and your Focus
+there decide what comes through, and by default a Mac shows none while its display is mirrored or shared.
+
 It makes no sound while a program listens to a microphone, or when nobody has touched the Mac for half an hour. While the screen is
-recorded or shared it shows only the marks, and the newest notification comes after. System Settings, Notifications and
-your Focus decide the rest.
+recorded or shared it shows only the marks, and the newest notification comes after.
 
 If you also have that window open in Sofya on another Mac, the one where you typed calls you.
 
 ## What each agent has
 
-| | Claude Code, Pi, Qwen Code, Grok Build, Crush, Codex, Copilot, Kimi Code | one that sends OSC 7501, such as Antigravity CLI | any other program, such as Gemini CLI |
+| | Claude Code, Pi, Qwen Code, Grok Build, Crush, Codex, Copilot, Kimi Code | one that sends OSC 7501, such as Antigravity CLI, and Gemini CLI by its title | any other program, such as aider |
 | --- | --- | --- | --- |
 | goes on when you close the window | yes | yes | yes |
 | signs, and calls when it needs you | yes | yes | only when it rings or notifies |
@@ -50,19 +54,44 @@ If you also have that window open in Sofya on another Mac, the one where you typ
 
 It says how it's doing by itself, and there's nothing to set up.
 
-**When it answers and leaves a command running,** such as a server or a watcher, that's an answer: the ring stops, and Sofya calls you.
-While a subagent works the ring goes on, and the call comes at the end of it all.
+**When its turn ends and a command still runs,** such as a server or a watcher, it says so: the ring stops, and Sofya calls you.
 
-That's enough for most. If you also want to be called for what it answers while a subagent still works, which Claude Code doesn't report,
-one hook does it at the end of each turn. In `~/.claude/settings.json`:
+**While a subagent works it reports work, whether its turn goes on or not.** So by itself the ring turns until the last one is
+done, and of all that it says meanwhile only a question calls. Two hooks tell Sofya when each turn ends: the first with a
+notification that has the first words of the answer, or a bell if there were none, and the second when you stop it with `Escape`.
+Then each answer calls, the ring stops, and the panel says which subagents still work. A turn with no words calls too if it was you
+who began it. One that the agent began by itself, as when a subagent ends and there's nothing to say of it, calls nobody, and neither
+does one that you stopped. In `~/.claude/settings.json`:
 
 ```json
 {
   "hooks": {
-    "Stop": [{ "hooks": [{ "type": "command", "command": "[ -z \"$SOFYA_PANE\" ] || echo '{\"terminalSequence\":\"\\u001b]777;notify;Claude Code;Answered, and still at work\\u0007\"}'" }] }]
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ -z \"$SOFYA_PANE\" ] || jq -c '.last_assistant_message // \"\" | gsub(\"[\\\\p{Cc}\\\\s]+\"; \" \") | .[:100] | {terminalSequence: (if test(\"\\\\S\") then \"\\u001b]777;notify;Claude Code;\\(.)\\u0007\" else \"\\u0007\" end)}' 2>/dev/null || true"
+          }
+        ]
+      }
+    ],
+    "Interrupt": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ -z \"$SOFYA_PANE\" ] || printf '{\"terminalSequence\":\"\\\\u0007\"}'"
+          }
+        ]
+      }
+    ]
   }
 }
 ```
+
+The first needs `jq`, and both do nothing outside Sofya. Nothing says when a turn begins, so the
+ring comes back with your Enter, or when what the agent does changes, as when a subagent ends.
 
 <a id="claude-code-where-you-left-it"></a>**After a restart,** or when you go back to a window that slept with a Claude Code in the middle of
 something, the way back is already typed:
@@ -156,6 +185,8 @@ as [Pi's](#pi-where-you-left-it) is, and nothing runs before your Enter: `crush 
 - **It comes back asking.** Crush leaves `--yolo` and `--sysadmin` out of what it reports. If your settings have it ask nothing, that's still so.
 - There's no line if you began it with `--normal` or `--clean`, which would be lost, or with `--data-dir`, `--host` or `--prompt`, which may be
   anything. `crush --continue` has the conversation then.
+- In a folder that's new to it and has files, it asks whether to look at the project first, and says that it's idle meanwhile. So answer that
+  yourself before another agent gives it work: the first message would go to that question.
 
 ### Codex
 
@@ -202,17 +233,20 @@ It says how it's doing by itself, and there's nothing to set up. It doesn't tell
 
 ### Gemini CLI
 
-It doesn't say how it's doing, so there's no ring and no check, and another agent has to [wait until it's quiet](#a-program-that-doesnt-say-how-it-is). It can
-notify you when it has answered or asks for a permission, and doesn't until you turn that on, in `~/.gemini/settings.json`:
+It says how it's doing in the title that it gives its window, as in `✦  Working…`, and Sofya reads it there: the signs, the calls and the waits
+of other agents are as with the others, and there's nothing to set up.
 
-```json
-{
-  "general": { "enableNotifications": true }
-}
-```
+- **When it needs you, it doesn't say for what,** so neither does Sofya: a permission or a question. It says the same when a command of it has
+  printed something and then nothing for half a minute, whether that waits for you or for nobody, so a quiet build calls you too.
+- It says that it's ready after a request that failed, as after an answer, so that reads as done. And in a folder that's new to it, while it asks
+  whether you trust that: answer it yourself before another agent gives it work.
+- **With its title turned off it says nothing more,** and another agent has to [wait until it's quiet](#a-program-that-doesnt-say-how-it-is): that's
+  `ui.dynamicWindowTitle` or `ui.hideWindowTitle` in `~/.gemini/settings.json`. If you hide it in `/settings`, quit Gemini and start it again, or
+  its last sign stays. It can still notify you then, with `general.enableNotifications`.
+- Sofya takes such a title only from a program named `gemini`, while it's the one in front. Started by `npx` or by a script that stays in
+  front of it, or at the other end of an `ssh`, it's a program that doesn't say how it is.
 
-It doesn't notify when it asks whether you trust a folder. After a restart there's only the shell, and `gemini --resume` in the same folder goes
-on with the last conversation that was there.
+After a restart there's only the shell, and `gemini --resume` in the same folder goes on with the last conversation that was there.
 
 ### Any other agent
 
@@ -239,25 +273,26 @@ that says which of its options may be typed for you. Sofya never types a command
 ### What was tried
 
 Each of these ran in Sofya, with a made-up model that answers and asks for a command. The signs were tried on Linux, and the way back on Linux and,
-where it says so, on macOS. "Comes back" is the whole round: the shell is killed, the line is there, Enter brings the conversation with what
-was said in it, and nothing is left after you quit. A later version may do it in another way.
+where it says so, on macOS, which may have been with the version before. "Comes back" is the whole round: the shell is killed, the line is there, Enter brings the conversation with what
+was said in it, and nothing is left after you quit. A later version may do it in another way, and
+[`just test-agents`](developing.md#the-agents-as-they-are-this-week) tries each of them again, at its version of the week.
 
 | | says that it works | that it ended | that it needs you | comes back |
 | --- | --- | --- | --- | --- |
-| Claude Code 2.1.358 | yes | yes | yes | yes |
-| Pi 1.11.0 | yes | yes | it ran the command without asking | yes |
-| Qwen Code 0.31.0 | yes | yes | yes | yes, on macOS too |
-| Grok Build 1.0.119 | yes | yes | yes | yes, on macOS too |
-| Crush 1.1.0 | yes | yes | yes | yes, on macOS too |
+| Claude Code 2.1.358 | yes | yes | yes, also when it asks whether you trust the folder | yes |
+| Pi 1.12.0 | yes | yes | it ran the command without asking | yes |
+| Qwen Code 0.31.1 | yes | yes | yes | yes, on macOS too |
+| Grok Build 1.0.120 | yes | yes | yes | yes, on macOS too |
+| Crush 1.2.1 | yes | yes | for a command, yes. Not when it asks whether to look at a project that is new to it | yes, on macOS too |
 | Codex 0.180.0 | yes | yes | yes | yes, on macOS too |
 | Copilot 1.0.129 | yes | yes | for a command, yes. Not when it asks whether you trust the folder | yes, on macOS too |
-| Kimi Code 2.11.0 | yes | yes | yes | yes, on macOS too |
+| Kimi Code 2.11.0 | yes | yes | yes, also when it asks whether you trust the folder | yes, on macOS too |
 | OpenCode 2.6.7 | yes | yes | yes | no: it doesn't report its way back |
 | Antigravity CLI 1.6.7 | yes | yes | yes, also when it asks whether you trust the folder | no: it doesn't report its way back |
-| Gemini CLI 0.74.1 | no | [if you turn it on](#gemini-cli), by a notification | the same, but not when it asks whether you trust the folder | no: it doesn't report its way back |
+| Gemini CLI 0.74.1 | yes | yes | yes, without saying for what, and also after half a minute without a word from a command of it. Not when it asks whether you trust the folder | no: it doesn't report its way back |
 | Cursor, Amp, Droid | not tried | not tried | not tried | not tried |
 
-OpenCode says "done" after a request that failed, too.
+OpenCode and Gemini CLI say "done" after a request that failed, too.
 
 ## Let an agent use other windows
 
@@ -326,7 +361,7 @@ sofya kill-pane -t $pane                         # their window is as it was bef
 | --- | --- |
 | `ended 1` | the command ended with this exit code |
 | `idle` | the shell is at its prompt |
-| `done` | an agent finished its turn, and what it left in the background |
+| `done` | an agent finished its turn, and what it left in the background. You asked for a result, and a turn that ended with work still going has none yet. One that left a server running never gets here: give a `--timeout`, or wait for a `--text` |
 | `blocked permission approve …` | an agent asks something, and says so itself. Look, and answer with `send-keys`. A plain `read`, `less` or an editor is a command that still runs |
 | `error …` | a program says that it failed |
 | `found` | what `--text` waited for |
@@ -391,13 +426,13 @@ sofya wait-window -t %18 -t %19                  # without %17, which you've see
 
 ### A program that doesn't say how it is
 
-Gemini CLI, aider, Python, or a shell at the other end of an `ssh`: none of them says when it's done. Give it work without waiting, and then wait.
+aider, Python, or a shell at the other end of an `ssh`: none of them says when it's done. Give it work without waiting, and then wait.
 That ends with `quiet` and 1 once it has printed nothing for 5 seconds. Agents draw something all the time while they work, so most often it's done,
 but only its screen tells:
 
 ```sh
-sofya type -t $pane --enter --no-wait 'gemini'
-sofya wait-window -t $pane --text 'Type your message'
+sofya type -t $pane --enter --no-wait 'aider'
+sofya wait-window -t $pane --text 'Aider v'
 sofya type -t $pane --enter --no-wait 'Fix the first test that fails'
 sofya wait-window -t $pane                       # quiet
 sofya capture-pane -t $pane                      # an answer, or a question

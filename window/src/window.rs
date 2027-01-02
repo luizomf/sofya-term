@@ -50,7 +50,7 @@ use crate::{
     Outcome,
     app::Wish,
     back,
-    calls::Told,
+    calls::{Hand, Told},
     chrome::{Chrome, Touch},
     coming::{Coming, Ended},
     create,
@@ -184,8 +184,8 @@ pub struct TerminalWindow {
     touched: Instant,
     /// The same, without a mouse that only moves.
     acted: Instant,
-    /// The panes that got an Enter from their user, until the app takes them.
-    given: Vec<u32>,
+    /// What their user typed for the programs of which panes, until the app takes it.
+    typed: Vec<(u32, Hand)>,
     /// The panes that were in front of their user and no longer are, until the app takes them.
     left: Vec<Vec<u32>>,
     /// What programs want their user to know, until the app takes it.
@@ -303,7 +303,7 @@ impl TerminalWindow {
             last_key: now,
             touched: now,
             acted: now,
-            given: vec![],
+            typed: vec![],
             left: vec![],
             notices: vec![],
             told: HashMap::new(),
@@ -374,7 +374,7 @@ impl TerminalWindow {
         }
         self.view_mut().note_typed(&request);
         if let Some(request) = self.sendings.hold(pane, request) {
-            self.note_enter(&request);
+            self.note_hand(&request);
             self.send(&request);
             self.show_notice(); // an earlier error was read by now
         }
@@ -416,7 +416,7 @@ impl TerminalWindow {
         self.coming.go_on(order, self.view().pane.number);
         for request in typed {
             self.view_mut().note_typed(request);
-            self.note_enter(request);
+            self.note_hand(request);
             self.send(request);
         }
     }
@@ -1272,6 +1272,12 @@ impl TerminalWindow {
         self.chrome.show_waiting(waits);
     }
 
+    /// The window that was used before this one in its session, for whoever wakes nothing: see
+    /// `Shells::is_awake_for_a_visit`.
+    fn last_window(&self) -> Option<u32> {
+        self.tab().last(|view| self.list.is_awake_for_a_visit(view.pane.number, Some(view.is_awake())))
+    }
+
     fn command(&mut self, command: Command) -> Option<Wish> {
         let (count, front) = (self.tab().groups.len(), self.tab().place());
         match command {
@@ -1283,7 +1289,7 @@ impl TerminalWindow {
             Command::Go(_) => {}
             Command::Next => self.show_window((front + 1) % count),
             Command::Previous => self.show_window(front.checked_sub(1).unwrap_or(count - 1)),
-            Command::Last => match self.tab().last() {
+            Command::Last => match self.last_window() {
                 Some(last) => {
                     self.go_to(last);
                 }

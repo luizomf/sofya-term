@@ -244,6 +244,12 @@ pub struct Saved {
     /// Those with an answer that nobody has seen.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub answers: Vec<u32>,
+    /// Those whose agent ended its turn with something of it still running, which nothing tells an app that starts.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub waiting: Vec<u32>,
+    /// Those whose agent says what it answered, which is only learned as it does.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub speaking: Vec<u32>,
     /// How the last window was, while there's none: the next one is as that, also in the next app.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub last: Option<SavedWindow>,
@@ -321,7 +327,8 @@ impl Saved {
             }
         }
         closed.reverse();
-        Self { windows: open, closed, marked: found.marked, answers: found.answers, last: found.last }
+        let Self { marked, answers, waiting, speaking, last, .. } = found;
+        Self { windows: open, closed, marked, answers, waiting, speaking, last }
     }
 }
 
@@ -475,11 +482,14 @@ mod tests {
             closed: vec![closed(1, &[("b", 3)], &[1, 2]), closed(1, &[("c", 4)], &[1, 2])],
             marked: vec![3],
             answers: vec![4],
+            waiting: vec![5],
+            speaking: vec![5, 6],
             last: None,
         };
         let begun = begin(Some(saved.clone()), |_| true);
         assert_eq!((shown(&begun.windows), begun.closed), (vec!["a%1 b%3 c%4 d%5 3".into()], vec![]));
         assert_eq!((begun.marked, begun.answers), (vec![3], vec![4]));
+        assert_eq!((begun.waiting, begun.speaking), (vec![5], vec![5, 6]));
         let begun = begin(Some(saved.clone()), |pane| pane == 3);
         assert_eq!(shown(&begun.windows), ["a%1 b%3 d%5 2"]);
         assert_eq!(begun.closed, saved.closed[1..], "it sleeps, and waits to be asked for");
@@ -610,6 +620,8 @@ mod tests {
             closed: vec![Closed { window, left: vec![1, 2], split: None }],
             marked: vec![1],
             answers: vec![],
+            waiting: vec![2],
+            speaking: vec![],
         };
         keeper.save(&saved).unwrap();
         assert_eq!(Saved::read(&list).unwrap(), Some(saved));

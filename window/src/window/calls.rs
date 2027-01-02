@@ -8,22 +8,22 @@ use winit::event::{Ime, WindowEvent};
 
 use super::TerminalWindow;
 use crate::{
-    calls::Told,
+    calls::{Hand, Told},
     keys::{self, Shortcut},
     notice,
     prefix::is_modifier,
 };
 
 impl TerminalWindow {
-    /// Notes an Enter, since the answer to it is for whoever pressed it: see `../calls.rs`.
-    pub(super) fn note_enter(&mut self, request: &Request) {
-        if keys::is_enter(request) {
-            self.given.push(self.view().pane.number);
-        }
+    /// Notes what was typed for a program, in its order. The answer to an Enter is for whoever pressed it, whoever
+    /// stops a program knows that it stopped, and any key may answer what it asks: see `../calls.rs`.
+    pub(super) fn note_hand(&mut self, request: &Request) {
+        let pane = self.view().pane.number;
+        note_hand(&mut self.typed, pane, request);
     }
 
-    pub fn take_given(&mut self) -> Vec<u32> {
-        mem::take(&mut self.given)
+    pub fn take_typed_for_programs(&mut self) -> Vec<(u32, Hand)> {
+        mem::take(&mut self.typed)
     }
 
     pub fn take_notices(&mut self) -> Vec<notice::Notice> {
@@ -54,6 +54,15 @@ impl TerminalWindow {
             self.told.clone_from(told);
             self.name(false);
         }
+    }
+}
+
+/// Adds what this request is for the program of that pane, if it was typed.
+pub(super) fn note_hand(typed: &mut Vec<(u32, Hand)>, pane: u32, request: &Request) {
+    let Some(hand) = keys::hand(request) else { return };
+    // A line of letters is one thing.
+    if hand != Hand::Other || typed.last() != Some(&(pane, hand)) {
+        typed.push((pane, hand));
     }
 }
 

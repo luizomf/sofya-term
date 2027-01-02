@@ -12,11 +12,11 @@ impl App {
     /// other, it says so.
     pub(super) fn walk(&mut self, events: &ActiveEventLoop, id: WindowId, way: Way) -> Outcome<()> {
         let listed = self.list.read()?;
-        // A tab knows at once that a window woke, or went to sleep. Another machine takes a moment to say so.
+        // A tab knows at once that a window woke. The list knows first that a command put one to sleep.
         let views = self.windows.iter().flat_map(TerminalWindow::tabs).flat_map(Tab::views);
         let shown: HashMap<_, _> = views.map(|view| (view.pane.number, view.is_awake())).collect();
         let list = self.list.clone();
-        let is_awake = |pane| shown.get(&pane).copied().unwrap_or_else(|| list.is_awake(pane));
+        let is_awake = |pane| list.is_awake_for_a_visit(pane, shown.get(&pane).copied());
         // The order knows which windows have a shell that sleeps, but a moment later than a tab does.
         let windows = listed.clone();
         let is_awake = |pane| windows.is_all_awake(pane, is_awake);
