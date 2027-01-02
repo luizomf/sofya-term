@@ -1,7 +1,7 @@
 //! The panel in its window: opening, pinning and closing it, who has the keyboard, how much room is left for the
 //! terminal, and doing what its user asks for. `../panel.rs` has the panel itself.
 
-use std::time::Instant;
+use std::{collections::HashSet, time::Instant};
 
 use winit::{
     dpi::PhysicalPosition,
@@ -236,6 +236,11 @@ impl TerminalWindow {
                 Some(Wish::BeginAs(name))
             }
         }
+    }
+
+    /// Takes the panes that a tab shows, in this window of the app or in another: see `Panel::note_tabs`.
+    pub fn note_tabs(&mut self, with_tab: &HashSet<u32>) {
+        self.panel.note_tabs(with_tab);
     }
 
     pub(super) fn list_in_panel(&mut self, listed: &Listed) {

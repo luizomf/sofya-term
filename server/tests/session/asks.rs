@@ -61,3 +61,48 @@ fn only_an_ssh_that_somebody_logged_in_by_is_named_with_the_word_that_came_by_it
         thread::sleep(Duration::from_millis(1500)); // until the shell is in front again
     }
 }
+
+/// A program that prints a name and its own, and stays.
+const STAYS: &str = r#"
+#include <stdio.h>
+#include <unistd.h>
+int main(int count, char **words) {
+    printf("b.rs by %s\n", words[0]);
+    fflush(stdout);
+    sleep(60);
+}
+"#;
+
+/// The file is on the other machine.
+#[test]
+fn a_path_at_the_end_of_an_ssh_is_no_link() {
+    let server = Server::start_as("ssh-paths", &[], |server| {
+        at_home(server);
+        server.env("SHELL", "/bin/bash").env("PS1", "$ ");
+    });
+    let source = server.home.join("stays.c");
+    fs::write(&source, STAYS).unwrap();
+    fs::write(server.home.join("b.rs"), "").unwrap();
+    for name in ["ssh", "other"] {
+        let built =
+            sofya_kernel::output(Command::new("cc").arg("-o").arg(server.home.join(name)).arg(&source)).unwrap();
+        assert!(built.status.success(), "{built:?}");
+    }
+    let mut window = server.window();
+    window.see("$");
+    for (name, is_link) in [("./other", true), ("./ssh", false)] {
+        window.type_in(&format!("{name} box\r"));
+        let printed = format!("b.rs by {name}");
+        window.see(&printed);
+        let row = window.frame.text().lines().position(|line| line == printed).unwrap();
+        window.ask(&Request::FindAny([1, row.try_into().unwrap()]));
+        let link = loop {
+            if let Some(Reply::Link(link)) = window.hear() {
+                break link;
+            }
+        };
+        assert_eq!(link.is_some(), is_link, "{name}");
+        window.type_in("\u{3}");
+        window.wait(|screen| screen.trim_end().ends_with('$'), "the prompt");
+    }
+}

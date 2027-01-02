@@ -3,7 +3,7 @@
 
 use rustix::process::{Pid, Signal, kill_process};
 
-use super::{far::until, *};
+use super::{come::begin, far::until, *};
 
 const NOTHING_LOST: Duration = Duration::from_millis(700);
 
@@ -305,4 +305,26 @@ fn the_right_button_opens_a_menu_that_ends_what_is_under_it() {
     assert_eq!(app.list(), [1, 2]);
     app.leave_panel();
     app.until_list("it's gone", &[1]);
+}
+
+/// A session has one tab, so the line that goes there in a new one is dim where a tab shows it, in any window of the
+/// app, and the arrows pass it. If they stopped on it, the third would stop a line too early, on the one that marks.
+#[test]
+fn the_arrows_pass_the_line_of_a_new_tab_for_a_session_that_another_app_window_shows() {
+    let (mut app, ..) = begin("dim-line", &[]);
+    app.press("45 n", "command");
+    app.until_list("another window", &[1, 2]);
+    app.say("focus"); // the first one
+    app.until_the_shell_answers();
+    let name = app.list.read().unwrap().into_iter().find(|pane| pane.number == 2).unwrap().session;
+    app.run(&["rename-session", "-t", &name, "shed"]);
+    thread::sleep(Duration::from_secs(3)); // by then it no longer counts as new
+    app.call_panel();
+    app.say("keys shed");
+    app.say("right-click 700 60");
+    for _ in 0..3 {
+        app.press("125 down", ""); // Go There, Mark as Not Seen, Sleep
+    }
+    app.enter();
+    app.until_asleep(2);
 }

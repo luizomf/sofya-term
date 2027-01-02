@@ -20,7 +20,7 @@ use rustix::net::sockopt::set_socket_send_buffer_size;
 use serde::Serialize;
 use sofya_cli::{BEAT, Greeting, hear};
 use sofya_panes::readable;
-use sofya_wire::{AHEAD, IMAGES, Inbox, OUTPUTS, Reply, Request, pack, shared};
+use sofya_wire::{AHEAD, IMAGES, Inbox, OUTPUTS, PATHS, Reply, Request, pack, shared};
 
 use super::{Pace, There};
 use crate::link::OLDER;
@@ -233,6 +233,7 @@ fn send(
             // `Seen` has to come before the first request for a screen.
             Some(Request::Hello(_)) if version < AHEAD => write(to, &[Request::Hello(version), Request::Seen])?,
             Some(Request::Hello(_)) => write(to, &[Request::Hello(version), Request::Seen, Request::Ahead])?,
+            Some(Request::FindAny(at)) if version < PATHS => write(to, &[Request::Find(at)])?,
             Some(Request::Capture(_)) if version < OUTPUTS => write(out, &[Reply::Failed(OLDER.into())])?,
             Some(request) => {
                 guard.lock().unwrap_or_else(PoisonError::into_inner).note(&request);
@@ -360,7 +361,8 @@ mod tests {
     fn a_machine_that_is_too_old_for_a_question_is_not_asked_and_the_app_hears_why() {
         let ((mut app, near), (mut far, to)) = (sofya_kernel::pair().unwrap(), sofya_kernel::pair().unwrap());
         let ask = Request::Capture(Capture { part: Part::Output, joined: true, colored: false });
-        write(&Mutex::new(app.try_clone().unwrap()), &[Request::Hello(OUTPUTS), ask]).unwrap();
+        write(&Mutex::new(app.try_clone().unwrap()), &[Request::Hello(OUTPUTS), ask, Request::FindAny([1, 2])])
+            .unwrap();
         app.shutdown(Shutdown::Write).unwrap();
         let (to, out) = (Mutex::new(to), Mutex::new(near.try_clone().unwrap()));
         send(&near, [&to, &out], &Mutex::default(), OUTPUTS - 1).unwrap();
@@ -369,7 +371,8 @@ mod tests {
         while asked.fill(&mut far).unwrap() {}
         while heard.fill(&mut app).unwrap() {}
         let asked: Vec<Request> = std::iter::from_fn(|| asked.take().unwrap()).collect();
-        assert_eq!(asked, [Request::Hello(OUTPUTS - 1), Request::Seen]);
+        // A machine that knows sites and no paths is asked for a site.
+        assert_eq!(asked, [Request::Hello(OUTPUTS - 1), Request::Seen, Request::Find([1, 2])]);
         assert_eq!(heard.take().unwrap(), Some(Reply::Failed(OLDER.into())));
     }
 

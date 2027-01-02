@@ -83,3 +83,37 @@ fn a_page_of_another_machine_opens_by_a_port_of_this_one_and_one_of_here_as_it_i
     let is_open = || TcpStream::connect(("127.0.0.1", given)).is_ok();
     until("the port is let go of", || !is_open(), String::new);
 }
+
+/// Names that a shell, a list of options or `open` itself would take for something else.
+const ODD: [&str; 5] = ["-a Calculator", "$(touch ran)", "a;touch ran;.command", "%2e%2e", "à long name #1"];
+
+#[test]
+fn a_file_is_only_shown_in_its_folder_whatever_its_name_and_not_from_a_far_tab() {
+    let (mut app, machines) = App::with_machines("file", &["box"]);
+    let here = sofya_panes::name_after(Some(&app.folder));
+    app.until("it opens", &[&here], 1);
+    app.until_the_shell_answers();
+    app.say("text mkdir odd; cd odd");
+    let folder = app.place();
+    for name in ODD {
+        fs::write(folder.join(name), "").unwrap();
+        fs::set_permissions(folder.join(name), fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let shown = |name: &str| format!("-R {}", folder.join(name).display());
+    for name in ODD {
+        let _ = fs::remove_file(app.folder.join("opened"));
+        app.click_on(&format!("./{name}"), |app| !app.opened().is_empty());
+        assert_eq!(app.opened()[0], shown(name));
+    }
+    assert!(!folder.join("ran").exists());
+
+    app.type_in("--host box");
+    app.until_tabs("a tab there", &[&here, &App::there(1, "home")]);
+    assert_eq!(app.place(), machines[0].home());
+    fs::write(machines[0].home().join("there.png"), "").unwrap();
+    fs::remove_file(app.folder.join("opened")).unwrap();
+    app.hear_labels();
+    let said = |app: &App| fs::read_to_string(app.folder.join("labels")).unwrap();
+    app.click_on("there.png", |app| said(app).contains("that file is on box"));
+    assert_eq!(app.opened(), [""; 0]);
+}

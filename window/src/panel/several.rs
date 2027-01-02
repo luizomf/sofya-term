@@ -154,7 +154,7 @@ fn a_mark_is_for_the_shell_that_the_line_speaks_of() {
         let mut mark = |item: Item| {
             several.rows().point_to(item.clone());
             let entry = several.rows().chosen().unwrap().1.entry.clone();
-            let has_line = Menu::new(several.rows(), &entry, item, true, [0; 2]);
+            let has_line = Menu::new(several.rows(), &entry, item, [true, false], [0; 2]);
             let has_line = has_line.lines.iter().any(|line| line.choice == Choice::Mark);
             assert_eq!(has_line, entry.unseen.is_some());
             let key = Key::Character("u".into());
@@ -225,7 +225,7 @@ fn the_menu_ends_no_more_shells_of_a_window_than_it_says() {
     several.rows().point_to(Item::Window(6));
     let open = several.stage.panel.open.as_mut().unwrap();
     let entry = open.rows.chosen().unwrap().1.entry.clone();
-    let menu = |rows: &Rows, item| Menu::new(rows, &entry, item, true, [0, 0]);
+    let menu = |rows: &Rows, item| Menu::new(rows, &entry, item, [true, false], [0, 0]);
     let [one, two] = [Item::Window(6), Item::Window(4)].map(|item| menu(&open.rows, item));
     assert_eq!((one.shells, two.shells), (vec![6], vec![4, 5]));
     for (shells, ends) in [(vec![4], vec![4]), (vec![4, 5], vec![4, 5])] {
@@ -340,7 +340,7 @@ fn the_menu_says_how_many_shells_go_with_the_window() {
         several.rows().point_to(item.clone());
         let rows = several.rows();
         let entry = rows.chosen().unwrap().1.entry.clone();
-        let menu = Menu::new(rows, &entry, item, true, [0; 2]);
+        let menu = Menu::new(rows, &entry, item, [true, false], [0; 2]);
         let of = |choice| menu.lines.iter().find(|line| line.choice == choice).map(|line| line.text.clone()).unwrap();
         [of(Choice::Sleep), of(Choice::End), of(Choice::EndSession)]
     };

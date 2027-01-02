@@ -21,6 +21,8 @@ const BETWEEN: f32 = 24.0;
 /// How much of the text's color goes into its surface, more than into that of the panel.
 const RAISED: f32 = SURFACE[1] + 0.05;
 const KEYS: f32 = 0.62;
+/// The same for a line that does nothing here, and for its key.
+const IDLE: f32 = 0.36;
 
 /// The corner and the size of each line, and of all of the menu. It goes down and right from the mouse, unless the panel
 /// ends there.
@@ -68,11 +70,15 @@ pub fn marks(menu: &Menu, frame: &Frame, look: &mut Look) -> Vec<Mark> {
             let across = top - look.px(ACROSS) / 2;
             marks.push(solid([left, across], [wide, border(look.scale)], tint(RAISED + super::LINES)));
         }
-        let is_lit = menu.lit == Some(at);
+        let is_lit = menu.lit == Some(at) && !line.is_dim;
         if is_lit {
             marks.extend(rounded([left, top], [wide, high], &look.discs[1], blue));
         }
-        let [text, key] = if is_lit { [on_blue; 2] } else { [tint(1.0), tint(KEYS)] };
+        let [text, key] = match (is_lit, line.is_dim) {
+            (true, _) => [on_blue; 2],
+            (_, true) => [tint(IDLE); 2],
+            _ => [tint(1.0), tint(KEYS)],
+        };
         let baseline = look.words.baseline(top, high);
         let end = f64::from(left + wide) - look.far(SIDE);
         let start = end - look.small.width(line.key);

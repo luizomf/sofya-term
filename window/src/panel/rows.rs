@@ -64,6 +64,8 @@ pub struct Entry {
     pub unseen: Option<bool>,
     /// The user is in it.
     pub here: bool,
+    /// A tab of this window shows it.
+    pub has_tab: bool,
     /// When somebody last went to it, as in the list.
     pub visited: u64,
     /// Its user ended it here, and may still have it back.
