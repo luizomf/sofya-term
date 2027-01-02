@@ -447,8 +447,7 @@ fn a_tap_goes_to_a_window_with_several_shells_by_the_one_used_last_and_never_to_
     app.until_at("the window before is another one, and not the shell beside", 4);
 
     // Going to a window wakes every shell that it shows, and the card wakes none.
-    app.run(&["sleep-window", "-t", "%3"]);
-    until("a shell of it sleeps", || app.list.process(3).unwrap().is_none(), String::new);
+    app.put_to_sleep(3);
     app.tap();
     app.until_at("so it's left out", 1);
     thread::sleep(LONG_ENOUGH);

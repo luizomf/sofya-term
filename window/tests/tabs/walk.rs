@@ -178,8 +178,7 @@ fn a_window_with_a_shell_that_sleeps_is_passed_over_and_the_key_for_what_was_not
     app.open_tab();
     app.until_at("another tab", 4);
     app.until_the_shell_answers();
-    app.run(&["sleep-window", "-t", "%3"]);
-    until("the one beside sleeps", || app.list.process(3).unwrap().is_none(), String::new);
+    app.put_to_sleep(3);
     assert_eq!([app.step(), app.step()], [1, 4], "round, with that window left out");
     assert_eq!(app.list.process(3).unwrap(), None, "it still sleeps");
     app.press("38 j", "command");

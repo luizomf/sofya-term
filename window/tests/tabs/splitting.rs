@@ -46,6 +46,15 @@ impl App {
     pub(super) fn until_at(&self, what: &str, pane: u64) {
         until(what, || self.shown() == Some(pane), || format!("{:?}", self.shown()));
     }
+
+    /// Puts one shell to sleep with the command, as nothing in the app does for one of several. The app hears of it by
+    /// its link, a moment after the list knows, and writes that nowhere: with many tests at once a key sent right then
+    /// found the shell still awake, so this gives the app the time to hear.
+    pub(super) fn put_to_sleep(&self, pane: u32) {
+        self.run(&["sleep-window", "-t", &format!("%{pane}")]);
+        until("it sleeps", || self.list.process(pane).unwrap().is_none(), String::new);
+        thread::sleep(Duration::from_millis(600));
+    }
 }
 
 /// On many keyboards the quote only comes with a space, and then as text, with no key.
