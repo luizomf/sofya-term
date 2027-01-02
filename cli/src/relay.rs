@@ -220,7 +220,7 @@ pub fn relay(list: &List, arguments: &[OsString]) -> Done {
             let window = window.to_str().ok_or_else(|| Failure::Other("a window is text".into()))?;
             let (panes, splits) = list.read_windows()?;
             let found = Windows::of(&panes, &splits).find(window, None)?.pane;
-            pass(list, found.ok_or_else(|| format!("{window} is more than one shell: say which one by its %NUMBER"))?)
+            pass(list, found.ok_or_else(|| format!("{window} has more than one split: say which one by its %NUMBER"))?)
         }
         _ => Err(Failure::Usage("relay takes one window, or none for the list".into())),
     }

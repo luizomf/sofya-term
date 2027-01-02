@@ -153,8 +153,8 @@ impl<'a> Windows<'a> {
         let found = pane.and_then(|pane| window.panes().nth(pane));
         let found = found.ok_or_else(|| {
             let address = self.address(window);
-            let all = if count == 1 { "one".into() } else { format!("{address}.1 to {address}.{count}") };
-            format!("there's no pane {target}: {address} has {all}")
+            let all = if count == 1 { "one shell only".into() } else { format!("{address}.1 to {address}.{count}") };
+            format!("there's no split {target}: {address} has {all}")
         });
         Ok(Found { window, pane: Some(found?) })
     }
@@ -284,7 +284,7 @@ mod tests {
         ] {
             assert_eq!(found(&panes, target, Some("a")).ok(), number, "{target}");
         }
-        assert_eq!(found(&panes, "2.5", Some("a")).unwrap_err(), "there's no pane a:2.5: a:2 has one");
+        assert_eq!(found(&panes, "2.5", Some("a")).unwrap_err(), "there's no split a:2.5: a:2 has one shell only");
         assert_eq!(found(&panes, "8", Some("a")).unwrap_err(), "there's no window 8 in the session a");
         let why = "there's no window 9 in the session a; the session 9 is 9:";
         assert_eq!(found(&panes, "9", Some("a")).unwrap_err(), why);
@@ -407,7 +407,7 @@ mod tests {
             assert_eq!(find(target, &panes[1]), found, "{target}");
         }
         assert_eq!(find(".1", &panes[0]), Some((2, Some(2))));
-        let why = "there's no pane a:2.0: a:2 has a:2.1 to a:2.3";
+        let why = "there's no split a:2.0: a:2 has a:2.1 to a:2.3";
         assert_eq!(windows.find("2.0", Some(&panes[1])).unwrap_err(), why);
         let addresses = panes.iter().map(|pane| windows.address_of(pane).unwrap()).collect::<Vec<_>>();
         assert_eq!(addresses, ["a:1", "a:2.2", "a:2.3", "a:2.1", "a:3", "a:4"]);

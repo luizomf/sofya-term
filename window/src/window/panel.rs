@@ -101,8 +101,9 @@ impl TerminalWindow {
     }
 
     /// A click on a button of the title bar: what its key does, wherever the keyboard is. The panel isn't asked first,
-    /// as it is for a key. For its own button all it would do is close its menu, and `pin` does. What the others open
-    /// gets the keyboard, so the panel gives it back first, and one that isn't beside the terminal goes.
+    /// as it is for a key. For its own button it would close its menu, which `pin` does, and forget the mark of a row
+    /// that left by itself, which stays: an Enter right after the click is dropped once, the safe side. What the
+    /// others open gets the keyboard, so the panel gives it back first, and one that isn't beside the terminal goes.
     pub fn click_bar(&mut self, does: Shortcut) -> Option<Wish> {
         self.end_remark(true);
         self.glide.stop();

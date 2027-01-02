@@ -1109,6 +1109,8 @@ impl ApplicationHandler<AppEvent> for App {
         let shown = self.shown();
         self.windows.iter_mut().for_each(|window| window.note_tabs(&shown)); // a tab of one is a tab for all
         self.save();
+        #[cfg(target_os = "macos")]
+        self.name_menus();
         let windows = self.windows.iter().filter_map(TerminalWindow::next_wake);
         let next: Option<Instant> = windows
             .chain(self.again)

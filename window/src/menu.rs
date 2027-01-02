@@ -1,6 +1,8 @@
 //! What is in the menus of a Mac: everything that Sofya does, by its name and with its key, for somebody who knows none
 //! of it yet. Each key is looked up where the keys are handled, so a menu can't show a wrong one.
 
+use std::sync::OnceLock;
+
 use sofya_app::{HELP, Keys, Line, Needs, Titled, WINDOW, key_above_tab};
 use sofya_panes::Side;
 use sofya_wire::{Scroll, Seek};
@@ -46,6 +48,84 @@ impl Choice {
     }
 }
 
+/// How the window in front is, for the items that say what a click would do to it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Bars {
+    pub bar: Part,
+    pub tabs: Part,
+    pub status: Part,
+    pub panel: Panel,
+}
+
+/// Something that a window shows or hides.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Part {
+    Shown,
+    Hidden,
+    /// Nothing would show now, whatever its user asks for: the tabs of a window with one, the status line of a session
+    /// that nobody named, and the title bar in full screen.
+    Absent,
+}
+
+impl Part {
+    /// The title of its item, and whether a click there does anything now.
+    const fn says(self, show: &'static str, hide: &'static str) -> (&'static str, bool) {
+        match self {
+            Self::Shown => (hide, true),
+            Self::Hidden => (show, true),
+            Self::Absent => (show, false),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Panel {
+    Closed,
+    /// Over the terminal, with the keyboard.
+    Card,
+    /// Pinned beside the terminal.
+    Beside {
+        typing: bool,
+    },
+}
+
+/// What an item is called in a window that is so, if that changes, and whether a click does anything there: it says
+/// what a click would do, as in other apps, and is dim if that is nothing.
+const fn said(shortcut: Shortcut, bars: Bars) -> Option<(&'static str, bool)> {
+    Some(match (shortcut, bars.panel) {
+        (Shortcut::Bar, _) => bars.bar.says("Show Title Bar", "Hide Title Bar"),
+        (Shortcut::Row, _) => bars.tabs.says("Show Tabs", "Hide Tabs"),
+        (Shortcut::Status, _) => bars.status.says("Show Status Line", "Hide Status Line"),
+        (Shortcut::Panel, Panel::Closed) => ("Show Panel with Every Session", true),
+        // Only one of the two hides it: its own key while it's over the terminal, and the key that pins it once it's
+        // pinned, as its button there. Its own key then takes the keyboard there and back, and the panel stays.
+        (Shortcut::Panel, Panel::Card) | (Shortcut::Pin, Panel::Beside { .. }) => ("Hide Panel", true),
+        (Shortcut::Panel, Panel::Beside { typing: false }) => ("Go to Panel", true),
+        (Shortcut::Panel, Panel::Beside { typing: true }) => ("Leave Panel", true),
+        (Shortcut::Pin, Panel::Closed | Panel::Card) => ("Pin Panel", true),
+        _ => return None,
+    })
+}
+
+/// What follows the window: for each such item, its place among all as `menus` counts them, its title, and whether a
+/// click there does anything.
+pub fn titles(bars: Bars) -> Vec<(usize, &'static str, bool)> {
+    static PLACES: OnceLock<Vec<(usize, Shortcut)>> = OnceLock::new();
+    let places = PLACES.get_or_init(|| {
+        let (_, _, choices) = menus();
+        let place = |(place, choice): (usize, &Choice)| match *choice {
+            Choice::Press(shortcut) => said(shortcut, bars).map(|_| (place, shortcut)),
+            Choice::After(_) | Choice::Page(_) | Choice::Report => None,
+        };
+        choices.iter().enumerate().filter_map(place).collect()
+    });
+    let title = |(place, shortcut): &(usize, Shortcut)| {
+        let (title, is_of_use) = said(*shortcut, bars)?;
+        Some((*place, title, is_of_use))
+    };
+    places.iter().filter_map(title).collect()
+}
+
 enum Row {
     Press(&'static str, Shortcut),
     After(&'static str, Command),
@@ -70,7 +150,7 @@ const MENUS: &[(&str, &[Row])] = &[
             Press("Split Right", Shortcut::Split(Side::Right)),
             Press("Split Down", Shortcut::Split(Side::Down)),
             Gap,
-            Press("Close", Shortcut::Close), // one of several shells, or the tab
+            Press("Close", Shortcut::Close), // one of several splits, or the tab
             Press("Close Tab", Shortcut::CloseTab),
             Press("Close Window", Shortcut::CloseAll),
             Gap,
@@ -101,7 +181,8 @@ const MENUS: &[(&str, &[Row])] = &[
     (
         "View",
         &[
-            Press("Panel with Every Session", Shortcut::Panel),
+            // These five say what a click does to a new window, and then follow the one in front: `said` has the others.
+            Press("Show Panel with Every Session", Shortcut::Panel),
             Press("Pin Panel", Shortcut::Pin),
             Gap,
             Press("Larger Letters", Shortcut::Bigger),
@@ -121,9 +202,9 @@ const MENUS: &[(&str, &[Row])] = &[
                 ],
             ),
             Gap,
-            Press("Show or Hide Tabs", Shortcut::Row),
-            Press("Show or Hide Status Line", Shortcut::Status),
-            Press("Show or Hide Title Bar", Shortcut::Bar),
+            Press("Show Tabs", Shortcut::Row),
+            Press("Show Status Line", Shortcut::Status),
+            Press("Show Title Bar", Shortcut::Bar),
             Press("Full Screen", Shortcut::FullScreen),
         ],
     ),
@@ -136,10 +217,10 @@ const MENUS: &[(&str, &[Row])] = &[
             After("Last Window", Command::Last),
             After("Last Session", Command::LastSession),
             Gap,
-            Press("Next Shell", Shortcut::NextShell),
-            Press("Previous Shell", Shortcut::PreviousShell),
+            Press("Next Split", Shortcut::NextShell),
+            Press("Previous Split", Shortcut::PreviousShell),
             Menu(
-                "Go to Shell",
+                "Go to Split",
                 &[
                     Press("Left", Shortcut::Go(Side::Left)),
                     Press("Right", Shortcut::Go(Side::Right)),
@@ -147,9 +228,9 @@ const MENUS: &[(&str, &[Row])] = &[
                     Press("Below", Shortcut::Go(Side::Down)),
                 ],
             ),
-            Press("Zoom Shell", Shortcut::Zoom), // away from the Zoom of macOS, which is for the whole window
+            Press("Zoom Split", Shortcut::Zoom), // away from the Zoom of macOS, which is for the whole window
             Menu(
-                "Resize Shells",
+                "Resize Splits",
                 &[
                     Press("Same Room for All", Shortcut::Even),
                     Gap,
@@ -159,7 +240,7 @@ const MENUS: &[(&str, &[Row])] = &[
                     Press("Move Line Down", Shortcut::Stretch(Side::Down)),
                 ],
             ),
-            After("Make Shell a Window", Command::BreakOff),
+            After("Make Split a Window", Command::BreakOff),
             Gap,
             After("Rename Window…", Command::NameWindow),
             After("Rename Session…", Command::NameSession),
@@ -255,8 +336,9 @@ const NAMED: [(NamedKey, char); 9] = [
     (NamedKey::PageDown, '\u{f72d}'),
 ];
 
-/// What a menu calls this, for something else that does the same.
-pub fn name(shortcut: Shortcut) -> Option<&'static str> {
+/// What a menu calls this in a window whose panel is so, for something else that does the same: a button of the
+/// title bar says what its item says. Nothing here asks it of an item that follows another part of the window.
+pub fn name(shortcut: Shortcut, panel: Panel) -> Option<&'static str> {
     fn among(rows: &'static [Row], shortcut: Shortcut) -> Option<&'static str> {
         rows.iter().find_map(|row| match row {
             Press(name, its) if *its == shortcut => Some(*name),
@@ -264,7 +346,9 @@ pub fn name(shortcut: Shortcut) -> Option<&'static str> {
             _ => None,
         })
     }
-    MENUS.iter().find_map(|(_, rows)| among(rows, shortcut))
+    let bars = Bars { bar: Part::Absent, tabs: Part::Absent, status: Part::Absent, panel };
+    let follows = said(shortcut, bars).map(|(name, _)| name);
+    follows.or_else(|| MENUS.iter().find_map(|(_, rows)| among(rows, shortcut)))
 }
 
 /// Its key as a menu shows it, such as `⇧⌘S`. Empty if it has none with Command.
@@ -309,6 +393,92 @@ mod tests {
         Shortcut::Type("\x1bf"),
         Shortcut::Type("\x15"),
     ];
+
+    /// A new window: one tab, and a session that nobody named.
+    const NEW: Bars = Bars {
+        bar: if crate::system::BAR { Part::Shown } else { Part::Hidden },
+        tabs: Part::Absent,
+        status: Part::Absent,
+        panel: Panel::Closed,
+    };
+
+    /// The title of each item, in the order of the choices.
+    fn written(lines: &[Line]) -> Vec<&'static str> {
+        let written = |line: &Line| match line {
+            Line::Item { title, .. } => vec![*title],
+            Line::Menu((_, lines)) => written(lines),
+            Line::Own(_) | Line::Gap => vec![],
+        };
+        lines.iter().flat_map(written).collect()
+    }
+
+    #[test]
+    fn an_item_that_shows_or_hides_says_which_of_the_two_a_click_would_do() {
+        let with = |panel| Bars { panel, ..NEW };
+        let pinned = |typing| with(Panel::Beside { typing });
+        let all = [
+            (Shortcut::Bar, Bars { bar: Part::Hidden, ..NEW }, "Show Title Bar"),
+            (Shortcut::Bar, Bars { bar: Part::Shown, ..NEW }, "Hide Title Bar"),
+            (Shortcut::Row, Bars { tabs: Part::Shown, ..NEW }, "Hide Tabs"),
+            (Shortcut::Row, Bars { tabs: Part::Hidden, ..NEW }, "Show Tabs"),
+            (Shortcut::Status, Bars { status: Part::Hidden, ..NEW }, "Show Status Line"),
+            (Shortcut::Status, Bars { status: Part::Shown, ..NEW }, "Hide Status Line"),
+            (Shortcut::Panel, with(Panel::Closed), "Show Panel with Every Session"),
+            (Shortcut::Panel, with(Panel::Card), "Hide Panel"),
+            (Shortcut::Panel, pinned(false), "Go to Panel"), // it's there already, and stays
+            (Shortcut::Panel, pinned(true), "Leave Panel"),
+            (Shortcut::Pin, with(Panel::Closed), "Pin Panel"),
+            (Shortcut::Pin, with(Panel::Card), "Pin Panel"),
+            (Shortcut::Pin, pinned(false), "Hide Panel"),
+            (Shortcut::Pin, pinned(true), "Hide Panel"),
+        ];
+        for (shortcut, bars, title) in all {
+            assert_eq!(said(shortcut, bars), Some((title, true)), "{shortcut:?} with {bars:?}");
+        }
+        assert_eq!(said(Shortcut::FullScreen, NEW), None, "the others are called the same however the window is");
+    }
+
+    /// Nobody clicks for nothing, or looks for what changed.
+    #[test]
+    fn an_item_is_dim_where_nothing_would_show_whatever_is_asked_for() {
+        let absent = Bars { bar: Part::Absent, ..NEW };
+        for (shortcut, title) in
+            [(Shortcut::Bar, "Show Title Bar"), (Shortcut::Row, "Show Tabs"), (Shortcut::Status, "Show Status Line")]
+        {
+            assert_eq!(said(shortcut, absent), Some((title, false)), "{shortcut:?}");
+        }
+        let dim = |bars| titles(bars).iter().filter(|(_, _, is_of_use)| !is_of_use).count();
+        assert_eq!([dim(absent), dim(NEW)], [3, 2], "a new window has a title bar to show");
+    }
+
+    /// Two of them would leave whoever looks for one to guess.
+    #[test]
+    fn only_one_item_hides_the_panel_however_it_is() {
+        for panel in [Panel::Closed, Panel::Card, Panel::Beside { typing: false }, Panel::Beside { typing: true }] {
+            let titles = titles(Bars { panel, ..NEW });
+            let hide = titles.iter().filter(|(_, title, _)| *title == "Hide Panel").count();
+            assert_eq!(hide, usize::from(panel != Panel::Closed), "{panel:?}: {titles:?}");
+        }
+    }
+
+    #[test]
+    fn the_titles_that_follow_the_window_are_for_their_own_items_which_begin_as_in_a_new_one() {
+        let (first, menus, choices) = menus();
+        let lines = menus.iter().flat_map(|(_, lines)| written(lines));
+        let written: Vec<_> = written(&first).into_iter().chain(lines).collect();
+        assert_eq!(written.len(), choices.len());
+        let shown = if NEW.bar == Part::Shown { Part::Hidden } else { Part::Shown };
+        let other = Bars { bar: shown, tabs: Part::Shown, status: Part::Shown, panel: Panel::Beside { typing: false } };
+        let keys = [Shortcut::Panel, Shortcut::Pin, Shortcut::Row, Shortcut::Status, Shortcut::Bar];
+        for bars in [NEW, other] {
+            let titles = titles(bars);
+            let items: Vec<_> = titles.iter().map(|(place, ..)| choices[*place]).collect();
+            assert_eq!(items, keys.map(Choice::Press), "each with the place of what does it, for {bars:?}");
+            let same = titles.iter().filter(|(place, title, _)| written[*place] == *title).count();
+            assert_eq!(same, if bars == NEW { keys.len() } else { 0 }, "the menus are made for a new window");
+        }
+        assert!(written.iter().all(|title| !title.contains(" or ")), "none says two things: {written:?}");
+    }
 
     #[test]
     fn whatever_has_a_key_is_in_a_menu_with_it() {

@@ -57,8 +57,6 @@ const STEP_DOWN: f32 = 18.0;
 const LINES: usize = 6;
 /// The least width of a terminal where it has only the room of that.
 const READABLE: f32 = 300.0;
-/// How much of the text's color there is where a terminal that is carried would land.
-const ZONE: f32 = 0.1;
 /// A tab opens when something has been carried over it for this long.
 const OPENS: Duration = Duration::from_millis(500);
 
@@ -325,6 +323,12 @@ impl Chrome {
         self.status && !self.rows.shown().windows.is_empty()
     }
 
+    /// Whether the session in front has what a status line lists.
+    #[cfg(target_os = "macos")]
+    pub const fn lists_windows(&self) -> bool {
+        !self.rows.shown().windows.is_empty()
+    }
+
     pub const fn wants_status(&self) -> bool {
         self.status
     }
@@ -366,6 +370,8 @@ impl Chrome {
             self.unsure = true;
             self.held = None;
             self.approach(self.inside.then_some(self.mouse));
+            // The same header may now be of a terminal with nowhere to go, or of one that has again.
+            self.window.set_cursor(cursor(self.under, self.has_several()));
         }
     }
 
@@ -432,8 +438,8 @@ impl Chrome {
 
     fn put_down(&mut self) {
         (self.dragged, self.landing, self.opens, self.drawn) = (None, None, None, None);
-        self.window.set_cursor(cursor(self.under));
         self.approach(self.inside.then_some(self.mouse));
+        self.window.set_cursor(cursor(self.under, self.has_several()));
         self.window.request_redraw();
     }
 
@@ -521,22 +527,12 @@ impl Chrome {
         &mut self.over[at]
     }
 
-    /// What is behind a terminal whose background isn't that of the window.
-    /// Above that, and still behind the letters, is where a terminal that is carried would land.
+    /// What is behind a terminal whose background isn't that of the window. Where one that is carried would land
+    /// has nothing here: a program that paints its own cells would cover it, and the light would be there over some
+    /// terminals and not over others.
     pub fn behind(&mut self, place: &Place, color: Option<Rgb>) -> Vec<Mark> {
-        let zone = if let Some(Landing::In(zone, _)) = self.landing { Some(zone) } else { None };
-        let is_first = place.pane == self.layout.front().pane;
         let look = self.block_look();
-        let mut marks = place.block.zip(color).map_or_default(|(area, color)| look.fill(area, color));
-        if let Some(zone) = zone {
-            if is_first {
-                marks.extend(look.fill(zone, tint(ZONE))); // the whole of it, since this is painted before the others
-            } else if let Some(color) = color {
-                let lit = mix(color, settings::now().theme.colors.foreground, ZONE);
-                marks.extend(common(zone, place.inside).map(|area| block::solid(area, lit)));
-            }
-        }
-        marks
+        place.block.zip(color).map_or_default(|(area, color)| look.fill(area, color))
     }
 
     fn block_look(&mut self) -> &block::Look {
@@ -631,6 +627,11 @@ impl Chrome {
             self.bar = !self.bar;
             self.approach(None);
         }
+    }
+
+    #[cfg(target_os = "macos")]
+    pub const fn has_bar(&self) -> bool {
+        self.bar
     }
 
     /// Whether its user has changed that.
@@ -863,13 +864,12 @@ impl Chrome {
                     marks.extend(address::marks(address, inside, *at_top, row.scale, look));
                 }
             }
-            marks.extend(header); // below the border, whose corners are round
+            let mut borders = vec![];
             for (_, area, lit) in self.layout.clone().lit_blocks(self.lit) {
-                marks.extend(self.block_look().border(area, block::edge(lit)));
+                borders.extend(self.block_look().border(area, block::edge(lit)));
             }
-            marks.extend(self.dots_of_terminals());
-            marks.extend(self.line_marks());
-            marks.extend(self.carried_marks());
+            let (dots, lines, carried) = (self.dots_of_terminals(), self.line_marks(), self.carried_marks());
+            marks.extend(among(header, borders, dots, lines, carried));
             // It takes a moment to make, and a plain terminal doesn't need it before the first Control B.
             if (self.has_strip() || self.waits) && self.font_size > 0.0 {
                 let look = self.strip_look.take();
@@ -908,8 +908,8 @@ impl Chrome {
         let (scale, headed) = (self.scale(), self.headed().filter(|_| self.carried().is_none()));
         let look = self.dots_look.take().filter(|look| look.scale.total_cmp(&scale).is_eq());
         let look = self.dots_look.insert(look.unwrap_or_else(|| dots::Look::new(scale)));
-        let dots = self.dots.iter().filter(|(pane, _)| Some(*pane) != headed); // the header is in their place
-        let said = |its: u32| dots.clone().find(|(pane, _)| *pane == its).map(|(_, said)| *said);
+        // Also over a header, where they say that it can be held.
+        let said = |its: u32| said_of(&self.dots, headed, its);
         let blocks = self.layout.lit_blocks(self.lit).filter_map(|(pane, area, lit)| Some((area, said(pane)?, lit)));
         blocks.flat_map(|(area, said, lit)| look.marks(area, said, lit)).collect()
     }
@@ -947,8 +947,9 @@ impl Chrome {
             among.unwrap_or(Under::Terminal)
         };
         let ours = under != Under::Terminal;
-        if cursor(under) != cursor(self.under) {
-            self.window.set_cursor(cursor(under));
+        let several = self.has_several();
+        if cursor(under, several) != cursor(self.under, several) {
+            self.window.set_cursor(cursor(under, several));
         }
         if under != self.under {
             if [under, self.under].iter().any(|one| matches!(one, Under::Header(..) | Under::Line(_))) {
@@ -1010,7 +1011,8 @@ impl Chrome {
         };
         let mut marks = vec![];
         if let Some(Landing::In(zone, _)) = self.landing {
-            marks.extend(self.block_look().border(zone, block::edge(true)));
+            let tabs = self.carried_row().depth();
+            marks.extend(lands(self.block_look(), zone, tabs, &settings::now().theme.colors));
         }
         marks.extend(self.tabs_marks());
         let room = [self.width(), self.window.inner_size().height];
@@ -1104,24 +1106,42 @@ impl Chrome {
     }
 }
 
-const fn cursor(under: Under) -> CursorIcon {
+/// How the mouse looks over this. A header is what a terminal is carried by, so a hand says that it can be held: not
+/// over its buttons, which are clicked, and not where the terminal has `several` no more and nowhere to go.
+const fn cursor(under: Under, several: bool) -> CursorIcon {
     match under {
         Under::Terminal => CursorIcon::Text,
         Under::Line(Line { down: false, .. }) => CursorIcon::ColResize,
         Under::Line(_) => CursorIcon::RowResize,
+        Under::Header(_, None) if several => CursorIcon::Grab,
         _ => CursorIcon::Default,
     }
 }
 
-/// What two areas share.
-fn common(one: [i32; 4], other: [i32; 4]) -> Option<[i32; 4]> {
-    let along = |axis: usize| {
-        let from = one[axis].max(other[axis]);
-        let to = (one[axis] + one[2 + axis]).min(other[axis] + other[2 + axis]);
-        (from < to).then_some([from, to - from])
-    };
-    let ([left, width], [top, height]) = (along(0)?, along(1)?);
-    Some([left, top, width, height])
+/// What is among several terminals, the later over the earlier. A header is under the border, whose corners are round,
+/// and under the dots, which say that it can be held. Where a carried one would land is over them all.
+fn among(header: Vec<Mark>, borders: Vec<Mark>, dots: Vec<Mark>, lines: Vec<Mark>, carried: Vec<Mark>) -> Vec<Mark> {
+    [header, borders, dots, lines, carried].concat()
+}
+
+/// What the dots of this terminal say, if it has them. Over its header they say nothing of those that it hides.
+fn said_of(dots: &[(u32, Said)], headed: Option<u32>, pane: u32) -> Option<Said> {
+    let (_, said) = dots.iter().find(|(its, _)| *its == pane)?;
+    Some(if headed == Some(pane) { said.over_header() } else { *said })
+}
+
+/// What shows where a terminal that is carried would land, with the tabs this deep over the top of the window. It's
+/// over everything: under the letters, a program that paints its own cells covered it, and it was there over some
+/// terminals and not over others.
+fn lands(look: &block::Look, zone: [i32; 4], tabs: i32, colors: &Colors) -> Vec<Mark> {
+    look.lands(below(zone, tabs), block::lands(colors))
+}
+
+/// What of this area is below the tabs, which are over the top of the window while something is carried: the border
+/// of where that lands has its top there, and isn't cut by them.
+fn below([left, top, width, height]: [i32; 4], tabs: i32) -> [i32; 4] {
+    let under = (tabs - top).clamp(0, height);
+    [left, top + under, width, height - under]
 }
 
 /// Whether somebody calls where no row says so: a tab, with this many in the row of tabs, or another window of the session
@@ -1231,6 +1251,68 @@ mod tests {
     use crate::window::origin;
 
     #[test]
+    fn where_a_terminal_would_land_has_a_border_that_is_seen_and_a_little_of_its_color_inside() {
+        let colors = settings::now().theme.colors.clone();
+        let marks = lands(&block::Look::new(2.0), [16, 16, 900, 600], 60, &colors);
+        let edge = |axis: usize, far: bool| {
+            let ends =
+                marks.iter().map(|mark| i32::from(mark.at[axis]) + if far { i32::from(mark.size[axis]) } else { 0 });
+            if far { ends.max() } else { ends.min() }
+        };
+        let around = [edge(0, false), edge(1, false), edge(0, true), edge(1, true)].map(Option::unwrap);
+        assert_eq!(around, [16, 60, 916, 616], "all of it, from below the tabs");
+        let color = block::lands(&colors);
+        assert!(marks.iter().all(|mark| mark.color == color) && color != block::edge(true), "not a border at rest");
+        let sides = marks.iter().filter(|mark| mark.image.is_none() && mark.at == [16, 76]);
+        assert_eq!(sides.map(|mark| mark.size[0]).collect::<Vec<_>>(), [4], "two points wide, on this screen");
+        let faint = |mark: &&Mark| mark.image.as_ref().is_some_and(|part| !part.image.pixels.contains(&255));
+        let over = |mark: &Mark, [x, y]: [i16; 2]| {
+            let [left, top] = mark.at;
+            let [right, bottom] = [0, 1].map(|axis| mark.at[axis].saturating_add_unsigned(mark.size[axis]));
+            (left..right).contains(&x) && (top..bottom).contains(&y)
+        };
+        for point in [[466, 338], [22, 80], [910, 590], [466, 66]] {
+            let covers = marks.iter().filter(faint).filter(|mark| over(mark, point)).count();
+            assert_eq!(covers, 1, "a little of that color is over {point:?}, once");
+        }
+    }
+
+    #[test]
+    fn the_dots_are_over_the_header_and_where_a_terminal_would_land_is_over_everything() {
+        let one = |shade: u8| vec![Mark { at: [0, 0], size: [1, 1], color: [shade; 3], image: None }];
+        let order: Vec<_> = among(one(1), one(2), one(3), one(4), one(5)).iter().map(|mark| mark.color[0]).collect();
+        assert_eq!(order, [1, 2, 3, 4, 5], "header, borders, dots, lines, and what is carried");
+    }
+
+    #[test]
+    fn the_dots_over_a_header_keep_their_call_and_lose_the_count_of_those_that_are_hidden() {
+        let said = Said { calls: true, hides: 2, hidden_call: true };
+        let dots = [(4, said), (7, said)];
+        assert_eq!(said_of(&dots, Some(7), 4), Some(said), "another has the header");
+        assert_eq!(said_of(&dots, None, 7), Some(said));
+        assert_eq!(said_of(&dots, Some(7), 7), Some(Said { calls: true, hides: 0, hidden_call: false }));
+        assert_eq!(said_of(&dots, Some(9), 9), None, "it has none");
+    }
+
+    #[test]
+    fn where_a_terminal_would_land_begins_below_the_tabs_that_are_over_it() {
+        assert_eq!(below([16, 16, 900, 600], 60), [16, 60, 900, 556], "at the top of the window");
+        assert_eq!(below([16, 640, 900, 600], 60), [16, 640, 900, 600], "lower, it's whole");
+        assert_eq!(below([16, 16, 900, 30], 60), [16, 46, 900, 0], "never more than itself");
+    }
+
+    #[test]
+    fn a_hand_over_a_header_says_that_it_can_be_held_and_an_arrow_that_a_button_is_clicked() {
+        assert_eq!(cursor(Under::Header(2, None), true), CursorIcon::Grab);
+        for button in [Button::Split(sofya_panes::Side::Right), Button::Zoom, Button::Close] {
+            assert_eq!(cursor(Under::Header(2, Some(button)), true), CursorIcon::Default, "{button:?}");
+        }
+        assert_eq!(cursor(Under::Header(2, None), false), CursorIcon::Default, "one with all the room goes nowhere");
+        assert_eq!(cursor(Under::Terminal, true), CursorIcon::Text);
+        assert_eq!(cursor(Under::Tabs, true), CursorIcon::Default);
+    }
+
+    #[test]
     fn a_long_notice_has_lines_and_loses_no_word() {
         let of = |text: &str| lines(text, |line| line.len() <= 10);
         assert_eq!(of("not here"), ["not here"]);
@@ -1271,7 +1353,7 @@ mod tests {
             };
             [edge(0), edge(1)]
         };
-        let [across, down] = size("there's no room here for another shell", [850, 580, 100, 50]);
+        let [across, down] = size("there's no room here for another split", [850, 580, 100, 50]);
         assert!(across[0] >= 660 && across[1] <= 960 && across[1] - across[0] > 100, "{across:?}");
         assert!(down[1] - down[0] == 30 && down[1] <= 640, "in one line: {down:?}");
         let long = "a notice with many words, which takes several lines also there ".repeat(4);

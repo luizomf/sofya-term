@@ -242,7 +242,7 @@ pub fn open_beside(list: &List, Look { beside, has_room, path, line }: Look) -> 
     Ok(new)
 }
 
-pub const NO_ROOM: &str = "there's no room here for another shell";
+pub const NO_ROOM: &str = "there's no room here for another split";
 
 /// Whether it was opened by a click and still is this program. Once it has become a shell or an editor it's that.
 fn is_viewer(list: &List, pane: &Pane) -> bool {

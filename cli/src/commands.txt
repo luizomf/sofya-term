@@ -144,8 +144,8 @@ in the words of wait-window:
   notes:4 %19 asleep - ~/notes
   notes:5 %20 awake vim ~/notes [2 panes]: %20 working, %21 ended 1
 
-A window of several shells is one line, with how many it has and how each one
-is. In list-panes each has a line of its own.
+A window with splits is one line, with how many it has and how each one is. In
+list-panes each has a line of its own.
 
 A program that runs in a shell is working, and so is a vim. One that sleeps has
 nothing there, nor has one where nobody says how it is, such as a shell that
@@ -177,11 +177,11 @@ also splitw
   -h                    at its right, and not below it
   -v                    below it, as without any of these
   -b                    at its left, or above it
-  -f                    beside all the shells of the window, and not only one
+  -f                    beside all the splits of the window, and not only one
   -l SIZE               the columns or the rows of the new one, or as in 30%;
                         without it, a half
-  -t WINDOW             which shell it goes beside; without it, the one where
-                        you type this. Of a window with several, the last used
+  -t WINDOW             which one it goes beside; without it, the one where you
+                        type this. Of a window with splits, the last used
   -d                    open it without going there
   -P                    print which one it is, as %17
   -F FORMAT             what -P prints instead, such as '#{pane_tty}'
@@ -202,7 +202,7 @@ The keyboard goes there only if a person types this. To work in one beside you:
 sofya join-pane [OPTIONS]
 also joinp, move-pane, movep
 
-  -s WINDOW             which shell; without it, the one where you type this
+  -s WINDOW             which split; without it, the one where you type this
   -t WINDOW             beside which one, also of another session
   -h -v -b -f -l SIZE   at which side and how large, as in split-window
   -d                    without going there
@@ -210,7 +210,7 @@ also joinp, move-pane, movep
 sofya break-pane [OPTIONS]
 also breakp
 
-  -s WINDOW             which shell; without it, the one where you type this
+  -s WINDOW             which split; without it, the one where you type this
   -n NAME               a name for its window, which comes last in the session
   -d                    without going there
   -P                    print which one it is, as notes:4
@@ -219,7 +219,7 @@ also breakp
 sofya resize-pane [-t WINDOW] [OPTIONS] [NUMBER]
 also resizep
 
-  -t WINDOW             which shell; without it, the one where you type this
+  -t WINDOW             which split; without it, the one where you type this
   -L -R -U -D           move the line beside it left, right, up or down, by this
                         NUMBER of columns or rows, or by one
   -x SIZE               make it this many columns wide, or as in 30%
@@ -228,7 +228,7 @@ also resizep
 sofya select-pane [-t WINDOW] [-L | -R | -U | -D]
 also selectp
 
-  -t WINDOW             which shell; without it, the one where you type this
+  -t WINDOW             which split; without it, the one where you type this
   -L -R -U -D           not that one, but the next at its left, at its right,
                         above it or below it
 
@@ -309,8 +309,8 @@ also killw, kill-pane, killp
 
   -t WINDOW             which one
 
-What runs there ends, and it doesn't ask first. Of a window with several shells
-it ends one, by its %17 or as notes:2.1, and the others stay.
+What runs there ends, and it doesn't ask first. Of a window with splits it ends
+one, by its %17 or as notes:2.1, and the others stay.
 ---
 sofya list-sessions [-F FORMAT]
 also ls

@@ -46,7 +46,7 @@ fn program(home: &Home, pane: &str) -> String {
 fn what_is_done_to_one_shell_refuses_a_window_of_several_and_names_them() {
     let (home, [one, two, three]) = three("split-refused");
     let all = [&one, &two, &three].map(|pane| format!("{pane} {}", program(&home, pane))).join(", ");
-    let wanted = format!("sofya: notes:2 is 3 shells, say which one: {all}");
+    let wanted = format!("sofya: notes:2 has 3 splits, say which one: {all}");
     for line in [
         &["type", "-t", "notes:2", "x"][..],
         &["type", "-t", "notes:2", "--enter", "--no-wait", "x"],
@@ -336,7 +336,7 @@ fn resize_pane_moves_the_line_that_tmux_would() {
         (&["-t", &one, "-Z"], "only a person"),
         (&["-t", &one], "wants a side"),
         (&["-t", &one, "-L", "far"], "and not far"),
-        (&["-t", "notes:2", "-L"], "is 3 shells"),
+        (&["-t", "notes:2", "-L"], "has 3 splits"),
     ] {
         let (_, said) = resize(line).unwrap_err();
         assert!(said.contains(why), "{line:?}: {said}");

@@ -1,10 +1,13 @@
-//! The three buttons at the right end of a Mac's title bar: a new tab, a shell beside this one, and the panel beside
+//! The three buttons at the right end of a Mac's title bar: a new tab, a split at the right, and the panel beside
 //! the terminal. Here are their drawings and what each says. `system.rs` puts them in the bar, so they are there only
 //! while the bar is, and the terminal gives them no room.
 
 use sofya_panes::Side;
 
-use crate::{keys::Shortcut, menu};
+use crate::{
+    keys::Shortcut,
+    menu::{self, Panel},
+};
 
 /// What a click on each does, from the left: its key does the same.
 pub const DOES: [Shortcut; 3] = [Shortcut::OpenTab, Shortcut::Split(Side::Right), Shortcut::Pin];
@@ -14,14 +17,10 @@ pub const SIDE: f64 = 14.0;
 pub const THICK: f64 = 1.1;
 
 /// What one says to a mouse that stays: what a click does now, and the key that does the same, as the menus have
-/// both. The one of the panel says whether it shows it or hides it.
+/// both. The one of the panel says whether it pins it or hides it, as its item does.
 pub fn says(does: Shortcut, is_open: bool) -> String {
-    let name = match does {
-        Shortcut::Pin if is_open => "Hide the panel",
-        Shortcut::Pin => "Show the panel",
-        _ => menu::name(does).unwrap_or_default(),
-    };
-    format!("{name}  {}", menu::hint(does))
+    let panel = if is_open { Panel::Beside { typing: false } } else { Panel::Closed };
+    format!("{}  {}", menu::name(does, panel).unwrap_or_default(), menu::hint(does))
 }
 
 /// A frame with round corners, wider than it's high: a window.
@@ -41,7 +40,7 @@ const FRAME: [[f64; 2]; 13] = [
     [3.0, 2.5],
 ];
 
-/// The lines of a drawing. A new tab is a plus, and a shell beside this one is a window cut in two. The panel is a
+/// The lines of a drawing. A new tab is a plus, and a split at the right is a window cut in two. The panel is a
 /// window with its right side marked, which is full while the panel is open. Most go through the middle of a pixel,
 /// so that they are sharp on a screen with few.
 pub fn lines(does: Shortcut, is_open: bool) -> Vec<[[f64; 2]; 2]> {
@@ -67,8 +66,8 @@ mod tests {
     #[test]
     fn each_says_what_a_click_does_now_and_the_key_of_the_menus() {
         let says = |is_open| DOES.map(|does| says(does, is_open));
-        assert_eq!(says(false), ["New Tab  ⌘T", "Split Right  ⌘D", "Show the panel  ⇧⌘S"]);
-        assert_eq!(says(true), ["New Tab  ⌘T", "Split Right  ⌘D", "Hide the panel  ⇧⌘S"]);
+        assert_eq!(says(false), ["New Tab  ⌘T", "Split Right  ⌘D", "Pin Panel  ⇧⌘S"]);
+        assert_eq!(says(true), ["New Tab  ⌘T", "Split Right  ⌘D", "Hide Panel  ⇧⌘S"]);
     }
 
     #[test]
@@ -88,10 +87,7 @@ mod tests {
         let drawn = DOES.map(|does| lines(does, false));
         assert!(drawn[0] != drawn[1] && drawn[1] != drawn[2] && drawn[0] != drawn[2]);
         assert_eq!(drawn[0].len(), 2, "a plus");
-        assert!(
-            drawn[1].starts_with(&drawn[2][..FRAME.len() - 1]),
-            "a shell beside and the panel are both in a window"
-        );
+        assert!(drawn[1].starts_with(&drawn[2][..FRAME.len() - 1]), "a split and the panel are both in a window");
         let half = THICK / 2.0;
         let fits = |at: f64| at - half >= 0.0 && at + half <= SIDE;
         let open = lines(Shortcut::Pin, true);

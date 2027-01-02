@@ -1,4 +1,4 @@
-//! The buttons at the right end of the title bar: a new tab, a shell beside this one, and the panel beside the
+//! The buttons at the right end of the title bar: a new tab, a split at the right, and the panel beside the
 //! terminal. They are there only while the bar is, which the first window of somebody has.
 
 use std::{cell::RefCell, fs, thread, time::Duration};
@@ -7,8 +7,8 @@ use super::{App, far::until};
 
 const TAB: &str = "New Tab  ⌘T";
 const BESIDE: &str = "Split Right  ⌘D";
-const SHOWS: &str = "Show the panel  ⇧⌘S";
-const HIDES: &str = "Hide the panel  ⇧⌘S";
+const SHOWS: &str = "Pin Panel  ⇧⌘S";
+const HIDES: &str = "Hide Panel  ⇧⌘S";
 
 impl App {
     /// What each button says, from the left, or `none` alone while there's none to see.
@@ -205,7 +205,7 @@ fn the_first_window_of_somebody_has_its_title_bar_with_three_buttons_until_they_
 }
 
 #[test]
-fn a_click_on_the_plus_opens_a_tab_and_one_on_the_window_cut_in_two_a_shell_beside_as_their_keys_do() {
+fn a_click_on_the_plus_opens_a_tab_and_one_on_the_window_cut_in_two_a_split_beside_as_their_keys_do() {
     let mut app = App::open_first("button-opens-two", |_| ());
     let first = sofya_panes::name_after(Some(&app.folder));
     app.until("it opens", &[&first], 1);
@@ -213,7 +213,7 @@ fn a_click_on_the_plus_opens_a_tab_and_one_on_the_window_cut_in_two_a_shell_besi
     let wide = app.columns();
 
     app.say("click-bar-button 2");
-    app.until_list("a shell beside the first", &[1, 2]);
+    app.until_list("a split beside the first", &[1, 2]);
     app.until("in the same tab, with the keyboard", &[&first], 2);
     app.until_the_shell_answers();
     let narrow = app.columns();
