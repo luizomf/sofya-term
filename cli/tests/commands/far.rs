@@ -374,6 +374,8 @@ fn whoever_follows_a_machine_hears_what_changes_in_it() {
             let left = end.saturating_duration_since(Instant::now());
             let news = told.recv_timeout(left).unwrap_or_else(|_| panic!("it never told of {what}"));
             assert_eq!(news.machine, first.machine);
+            let is_timed = news.windows.iter().any(|window| window.since.is_some());
+            assert_eq!(news.clock.is_some(), is_timed, "a line says what its clock shows when it says since when");
             if done(&news) {
                 return news;
             }
