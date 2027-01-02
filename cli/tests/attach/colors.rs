@@ -73,13 +73,14 @@ fn a_list_has_what_matters_less_dim_and_how_an_agent_is_in_the_color_of_the_pane
     let says = |state: &str| format!(r"printf '\033]7501;state={state}:app=agent\a'; sleep 60");
     let asks = home.open("asks", &["/bin/sh", "-c", &says("blocked:kind=permission:msg=cm0gLXJmIGJ1aWxk")]);
     let done = home.open("done", &["/bin/sh", "-c", &says("done")]);
-    let works = home.open("works", &["/bin/sh", "-c", "sleep 60"]);
+    let works = home.open("works", &["/bin/sh", "-c", &says("working")]);
+    let runs = home.open("runs", &["/bin/sh", "-c", "sleep 60"]);
     let all = ["list-windows", "-a"];
     home.wait_until("each says how it is", || {
         let (said, _) = home.piped(&all);
         said.contains(": blocked permission rm -rf build\n")
             && said.contains(": done\n")
-            && said.contains(": working\n")
+            && said.matches(": working\n").count() == 2
     });
     // A program has another name for a moment after it starts, so the two are read while the list stands still.
     let read = || {
@@ -100,6 +101,9 @@ fn a_list_has_what_matters_less_dim_and_how_an_agent_is_in_the_color_of_the_pane
             "{line:?}"
         );
     }
+    // A command that runs is working too, and only an agent has a color for it, as in the panel.
+    let line = seen.lines().find(|line| line.contains(&format!("%{runs} "))).expect(&seen);
+    assert!(line.ends_with(": working"), "{line:?}");
     assert_eq!(home.seen(&all, &[("NO_COLOR", "1")]).0, plain);
 
     let sessions = home.seen(&["ls"], &[]).0;

@@ -839,8 +839,11 @@ fn head(list: &List, pane: &Pane, (address, is_awake): (&str, bool)) -> io::Resu
 
 /// How a shell is, in the words of `wait-window`, unless nobody knows. `says` is whether its server answers.
 fn does(list: &List, pane: &Pane, says: bool) -> io::Result<Option<Line>> {
-    let details = if says { answered(list.details(pane.number))? } else { None };
-    let said = details.map(|details| (look(&details.activity), activity(&details.activity)));
+    let details = if says { answered(list.reported(pane.number))? } else { None };
+    // As in the panel, only an agent has a color: a command that runs is also working, and nobody waits to hear of it.
+    let said = details.map(|(details, is_agent)| {
+        (if is_agent { look(&details.activity) } else { Look::Plain }, activity(&details.activity))
+    });
     // The color is for the word that says how it is. What a program added may be long, and is read as it is.
     Ok(said.filter(|(_, does)| !does.is_empty()).map(|(look, does)| {
         let (first, rest) = does.split_at(does.find(' ').unwrap_or(does.len()));

@@ -329,7 +329,7 @@ pub fn activity(activity: &Activity) -> String {
     }
 }
 
-/// How a list shows it to a person: as the panel does, only an agent that works, has answered or waits for somebody.
+/// How a list shows an agent to a person, in the colors of the panel: one that works, has answered or waits for somebody.
 pub const fn look(activity: &Activity) -> Look {
     match activity {
         Activity::Working => Look::Works,
