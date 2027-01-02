@@ -1,12 +1,15 @@
 //! Tests of what is done to windows from the panel: the keys that end and mark them, the menu and the way back.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use winit::keyboard::{Key, ModifiersState, NamedKey};
 
 use super::{
     Wish, look,
-    menu::Choice::{self, End, EndSession, Go, GoInNewTab, Mark},
+    menu::{
+        Choice::{self, End, EndSession, Go, GoInNewTab, Mark},
+        Menu,
+    },
     rows::{Entry, Item, Session},
     tests::Stage,
 };
@@ -144,6 +147,51 @@ fn the_menu_does_what_its_line_says_to_the_window_under_the_mouse() {
     assert_eq!(choose(5), Wish::End(Ending::new("garden-01".into(), Whole::Session(3), vec![4, 5, 6], Fate::End)));
 }
 
+fn menu(stage: &Stage) -> &Menu {
+    stage.panel.open.as_ref().unwrap().menu.as_ref().unwrap()
+}
+
+/// Moves the mouse to this line of the menu.
+fn point_to_line(stage: &mut Stage, line: usize) {
+    point(stage, |stage| {
+        let (open, look) = (stage.panel.open.as_ref().unwrap(), stage.panel.look.as_ref().unwrap());
+        look::menu::find(menu(stage), super::whole(stage.panel.mouse), &open.frame, look) == Some(line)
+    });
+}
+
+/// A session has one tab, and whoever goes to a window of it goes to that tab, whatever the key. So the line would do
+/// what the one above it does, and on the window in front nothing at all.
+#[test]
+fn the_line_of_a_new_tab_is_dim_and_does_nothing_where_a_tab_shows_the_session_already() {
+    let mut stage = Stage::new("dim-line", 2);
+    stage.panel.unfolded = true;
+    stage.open([true, false]);
+    let dim = |stage: &Stage| -> Vec<Choice> {
+        menu(stage).lines.iter().filter(|line| line.is_dim).map(|line| line.choice).collect()
+    };
+    point_to_menu_of(&mut stage, 2);
+    assert_eq!(choices(&stage), [Go, GoInNewTab, Mark, End, EndSession], "it keeps its place");
+    assert_eq!(dim(&stage), [GoInNewTab], "the tab of this window shows another window of its session");
+    let lit_after = |stage: &mut Stage, key| (named(stage, key), menu(stage).lit).1;
+    assert_eq!(lit_after(&mut stage, NamedKey::ArrowDown), Some(0));
+    assert_eq!(lit_after(&mut stage, NamedKey::ArrowDown), Some(2), "the arrows pass it");
+    assert_eq!(lit_after(&mut stage, NamedKey::ArrowUp), Some(0), "both ways");
+    point_to_line(&mut stage, 1);
+    assert_eq!(menu(&stage).lit, None, "the mouse doesn't light it");
+    assert_eq!(stage.panel.click(false), Wish::Nothing);
+    assert_eq!(choices(&stage).len(), 5, "and a click there leaves the menu open");
+    stage.panel.open.as_mut().unwrap().menu.as_mut().unwrap().lit = Some(1);
+    assert_eq!(named(&mut stage, NamedKey::Enter), Wish::Nothing, "nor would Enter do it");
+    point_to_menu_of(&mut stage, 5);
+    assert_eq!(dim(&stage), [], "no tab shows this session");
+    point_to_line(&mut stage, 1);
+    assert_eq!(menu(&stage).lit, Some(1));
+    assert_eq!(stage.panel.click(false), Wish::Go { pane: 5, new_tab: true });
+    stage.panel.note_tabs(&HashSet::from([4, 5, 6]));
+    point_to_menu_of(&mut stage, 5);
+    assert_eq!(dim(&stage), [GoInNewTab], "a tab of another window of the app shows it");
+}
+
 fn point_to_menu_of(stage: &mut Stage, pane: u32) {
     if stage.panel.open.as_ref().unwrap().menu.is_some() {
         named(stage, NamedKey::Escape);
@@ -217,6 +265,17 @@ fn the_wheel_leaves_an_open_menu_alone() {
         stage.panel.scroll(down);
         assert_ne!(choices(&stage), [], "{down}");
     }
+}
+
+/// The button of a title bar pins it with no key, and so with no word from the panel, which closes its menu at a key.
+#[test]
+fn a_panel_that_goes_beside_the_terminal_leaves_its_menu_behind() {
+    let mut stage = Stage::new("pinned-menu", 2);
+    stage.open([false, true]);
+    point_to_menu_of(&mut stage, 5);
+    assert_ne!(choices(&stage), []);
+    stage.panel.pin(true);
+    assert_eq!(choices(&stage), [], "it was beside a row that is elsewhere now");
 }
 
 #[test]

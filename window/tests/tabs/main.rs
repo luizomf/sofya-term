@@ -30,6 +30,7 @@ mod menus;
 mod output;
 mod pages;
 mod passing;
+mod pin;
 mod recent;
 mod refused;
 mod respawn;

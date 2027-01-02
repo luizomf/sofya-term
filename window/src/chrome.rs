@@ -157,6 +157,8 @@ pub struct Chrome {
     window: Arc<Window>,
     grip: Grip,
     bar: bool,
+    /// Whether the button of the title bar is drawn for a panel that is beside the terminal.
+    pinned: bool,
     rows: Still,
     /// What is under the mouse may have changed since it last moved, so a click does nothing.
     unsure: bool,
@@ -214,10 +216,15 @@ impl Chrome {
     }
 
     /// `take_drop` gets what is dropped into the window, and where: in points, from the corner at the top left.
-    pub fn new(window: Arc<Window>, take_drop: impl Fn(Vec<Piece>, [f64; 2]) + Send + 'static) -> Self {
-        system::dress_new(&window, take_drop);
+    pub fn new(
+        window: Arc<Window>,
+        take_drop: impl Fn(Vec<Piece>, [f64; 2]) + Send + 'static,
+        pin: impl Fn() + 'static,
+    ) -> Self {
+        system::dress_new(&window, take_drop, pin);
         Self {
             window,
+            pinned: false,
             grip: Grip::default(),
             bar: system::BAR,
             rows: Still::default(),
@@ -612,6 +619,14 @@ impl Chrome {
     /// Where the search bar goes: its corner and size, in pixels.
     pub fn search_area(&self) -> [i32; 4] {
         search::area(self.layout.front().inside, self.scale())
+    }
+
+    /// Tells the button of the title bar whether a click would hide the panel beside the terminal, or show it.
+    pub fn show_pin(&mut self, is_open: bool) {
+        if self.pinned != is_open {
+            self.pinned = is_open;
+            system::show_pin(&self.window, is_open);
+        }
     }
 
     /// Shows or hides the title bar. The size of the window stays, so the terminal's changes.

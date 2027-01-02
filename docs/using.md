@@ -214,6 +214,8 @@ It also finds:
 
 When it finds nothing, `Cmd+Enter` begins a session with the name you typed.
 
+A session has one tab, so `Cmd+Enter` goes to that tab when it's there already.
+
 What's awake is on top, in a search too, and below the line is what sleeps, which stays asleep until you go there. Enter goes to what
 matches best, even if that sleeps: the start of a word counts more than its middle, and of two that match as well, the one that is
 awake wins. You can skip letters, `gdn` for `garden`, but not mix two names in one word: put a space between them. What you typed has a line under it. The sessions are by name, and
@@ -240,6 +242,11 @@ first on its machine. At the left is [the sign](#the-signs) of how each window i
 long, or what a turn that is over left running. What sleeps is folded into one line at the bottom, blue while you're in one of them. A click opens it, and it stays open, the
 next time too, until another click there. While the mouse or the keyboard is in the panel, every window keeps its place. Enter,
 `Esc` or a click on the terminal gives the keyboard back, and `Cmd+P` searches again.
+
+On a Mac, a window with its title bar (`Option+Cmd+T`) has a button for this at the right end of the bar: a window with its right
+side marked. A click shows the panel beside the terminal and another hides it, as `Shift+Cmd+S` does, and the side is full while the
+panel is there. With no title bar there's no button, and on Linux the bar has none either, since the desktop draws it, and the one
+that Sofya has under GNOME takes no button: there the key does it.
 
 ### Back and forth
 
@@ -351,7 +358,15 @@ paste there.
 [the file goes there first](#in-a-tab-of-another-machine).
 
 **Links** open with `Cmd`+click, and show where they go while you hold `Cmd`. Sites open with or without `https://`: `example.com/page`
-does, and `docs.rs/x` doesn't, since it looks like a file. A file is only shown in its folder.
+does, and `docs.rs/x` doesn't, since it looks like a file.
+
+**The path of a file** is a link too, if the file is there: `/tmp/plot.png`, `~/notes.md`, `src/main.rs:12`. One without a folder in front is
+looked for where the program in front is, and then where the shell is. A name with spaces works in quotes, or after a `/`, `~/` or `./`. The file
+is only shown in its folder, since opening it might run it. In a tab of another machine the file isn't here, so it can't be shown.
+
+At the end of an `ssh` that you typed, paths are no links, since the files are on the other machine. Sofya can't tell that in a tmux, in a
+`docker exec`, or with an `ssh` that runs a command or is in a script. There a path of the other side is a link if this machine has it too, and
+it leads to the file of this one.
 
 **A program can write to your clipboard** (OSC 52), and never read it.
 

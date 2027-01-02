@@ -1,7 +1,7 @@
 //! The panel in its window: opening, pinning and closing it, who has the keyboard, how much room is left for the
 //! terminal, and doing what its user asks for. `../panel.rs` has the panel itself.
 
-use std::time::Instant;
+use std::{collections::HashSet, time::Instant};
 
 use winit::{
     dpi::PhysicalPosition,
@@ -11,7 +11,8 @@ use winit::{
 use super::{LINES_PER_NOTCH, TerminalWindow, scale, teller, whole_notches};
 use crate::{
     app::Wish,
-    keys, layout,
+    keys::{self, Shortcut},
+    layout,
     panel::{self, Found},
     row,
     shells::Listed,
@@ -99,12 +100,22 @@ impl TerminalWindow {
         }
     }
 
+    /// A click on the button of the title bar that shows and hides the panel: what its key does, wherever the keyboard
+    /// is. The panel isn't asked first, as it is for a key: all it would do is close its menu, and `pin` does.
+    pub fn click_pin(&mut self) -> Option<Wish> {
+        self.end_remark(true);
+        self.glide.stop();
+        self.wait_for_key(false);
+        self.obey(Shortcut::Pin)
+    }
+
     /// Fits the panel in the window, and has it painted if something is new.
     pub(super) fn show_panel(&mut self) {
         let scale = scale(&self.window);
         let top = row::height(self.chrome.in_row(), scale);
         let foot = layout::foot(self.layout.cell[1], scale);
         let aside = self.panel.fit(panel::Place { size: self.size, top, scale, foot });
+        self.chrome.show_pin(self.panel.shows_pinned());
         self.light_up();
         let card = self.card.area().map(|area| (area, true));
         self.chrome.show_panel(card.or_else(|| Some((self.panel.area()?, self.panel.floats()))), aside);
@@ -225,6 +236,11 @@ impl TerminalWindow {
                 Some(Wish::BeginAs(name))
             }
         }
+    }
+
+    /// Takes the panes that a tab shows, in this window of the app or in another: see `Panel::note_tabs`.
+    pub fn note_tabs(&mut self, with_tab: &HashSet<u32>) {
+        self.panel.note_tabs(with_tab);
     }
 
     pub(super) fn list_in_panel(&mut self, listed: &Listed) {

@@ -131,6 +131,13 @@ fn what_version_12_added_keeps_its_bytes() {
     assert_eq!(bytes, include_bytes!("version12.bin"));
 }
 
+#[test]
+fn what_version_13_added_keeps_its_bytes() {
+    let mut bytes = vec![];
+    pack(&Request::FindAny([300, 2]), &mut bytes).unwrap();
+    assert_eq!(bytes, include_bytes!("version13.bin"));
+}
+
 fn requests_of_commands() -> Vec<Request> {
     let enter = Key {
         code: "Enter".into(),

@@ -33,7 +33,7 @@ pub use turn::{Activity, Capture, Details, Doing, How, Part, Past, Step, Stop, T
 ///
 /// So we don't change the bytes of a message. A new message goes after the others, in a new version.
 /// `docs/releasing.md` says what it takes to stop speaking the oldest ones.
-pub const VERSIONS: RangeInclusive<u32> = 1..=12;
+pub const VERSIONS: RangeInclusive<u32> = 1..=13;
 
 /// The most bytes of images on one screen, with four for each pixel. As much as in Ghostty, and some nine times a large
 /// display. A server drops the oldest ones above this.
@@ -78,6 +78,9 @@ pub const TOUCHED: u32 = 11;
 
 /// The first version with `Request::Ahead`.
 pub const AHEAD: u32 = 12;
+
+/// The first version with `Request::FindAny`.
+pub const PATHS: u32 = 13;
 
 #[must_use]
 pub fn shared(theirs: &RangeInclusive<u32>) -> Option<u32> {
@@ -158,6 +161,10 @@ pub enum Request {
     /// Asks for a `Stands` before each screen where it changed, and for `Rows` while nothing else goes on. The window
     /// says `Seen` for each `Rows` too, and only then gets the next.
     Ahead,
+    /// As `Find`, and also for the path of something on the machine of the server, which looks for it on the disk. That
+    /// comes as the address of a file, with the number of a line after a `#` if there was one. Only for a window that can
+    /// show a file of that machine, or say that it can't.
+    FindAny([u16; 2]),
 }
 
 /// How many screens may be on their way to a window. An ssh in between holds megabytes, and those would be old when

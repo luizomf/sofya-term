@@ -2,6 +2,7 @@
 //! delegate doesn't answer these, and winit accepts no other, so this adds the methods to that one.
 #![cfg(target_os = "macos")]
 
+mod button;
 mod keyboard;
 mod menu;
 mod question;
@@ -32,6 +33,7 @@ use objc2_app_kit::{
 use objc2_core_graphics::{CGEventSource, CGEventSourceStateID, CGEventType};
 use objc2_foundation::{NSAppleEventManager, NSNotification, NSRunLoop, NSString};
 
+pub use button::{Face, add_button, draw_button, show_button};
 pub use keyboard::key_above_tab;
 pub use menu::{
     HELP, Keys, Line, Needs, Own, Titled, WINDOW, close_aside, keep_one_full_screen, name_item, show_menus,

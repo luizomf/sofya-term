@@ -294,10 +294,14 @@ impl App {
         self.windows.iter().flat_map(TerminalWindow::tabs)
     }
 
-    /// The same, with the names that they have in this list.
+    /// The panes that a tab shows, in any window. `show_here` goes to that tab, and opens no other.
+    fn shown(&self) -> HashSet<u32> {
+        self.tabs().flat_map(Tab::views).map(|view| view.pane.number).collect()
+    }
+
+    /// Their sessions, with the names that they have in this list.
     fn taken(&self, panes: &[Pane]) -> HashSet<String> {
-        let shown = self.tabs().flat_map(Tab::views).map(|view| view.pane.number).collect();
-        back::sessions_of(panes, &shown)
+        back::sessions_of(panes, &self.shown())
     }
 
     /// Reads the list. Tells the user about panes that can't be read, once for each, since no tab shows them.
@@ -1031,6 +1035,7 @@ impl ApplicationHandler<AppEvent> for App {
                 let _ = pane.parse().map(|pane| self.show(events, pane, from.map(|from| self.tab_for(pane, from))));
                 self.settle(events, Ok(()));
             }
+            AppEvent::Pin(id) => self.click_pin(events, id),
             AppEvent::Dropped(id, pieces, at) => {
                 if let Some(window) = self.windows.iter_mut().find(|window| window.id() == id) {
                     window.go_to_drop(at);
@@ -1104,6 +1109,8 @@ impl ApplicationHandler<AppEvent> for App {
             self.end_walk();
         }
         self.look_after_agents();
+        let shown = self.shown();
+        self.windows.iter_mut().for_each(|window| window.note_tabs(&shown)); // a tab of one is a tab for all
         self.save();
         #[cfg(target_os = "macos")]
         self.name_menus();
@@ -1171,6 +1178,16 @@ impl ApplicationHandler<AppEvent> for App {
 }
 
 impl App {
+    /// A click on the button in the title bar of this window that shows and hides its panel. It's the window's own,
+    /// whichever is in front.
+    fn click_pin(&mut self, events: &ActiveEventLoop, id: WindowId) {
+        self.calls.use_it();
+        self.note_hands();
+        self.end_walk();
+        let wish = self.windows.iter_mut().find(|window| window.id() == id).and_then(TerminalWindow::click_pin);
+        self.grant(events, id, wish);
+    }
+
     /// Does what this window asks for.
     fn grant(&mut self, events: &ActiveEventLoop, id: WindowId, wish: Option<Wish>) {
         self.note_hands();

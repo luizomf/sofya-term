@@ -244,7 +244,9 @@ impl TerminalWindow {
         window.set_ime_allowed(true);
         window.set_cursor(CursorIcon::Text);
         let (tell, id) = (teller(proxy), window.id());
-        let mut chrome = Chrome::new(Arc::clone(&window), move |pieces, at| tell(AppEvent::Dropped(id, pieces, at)));
+        let pin = tell.clone();
+        let take_drop = move |pieces, at| tell(AppEvent::Dropped(id, pieces, at));
+        let mut chrome = Chrome::new(Arc::clone(&window), take_drop, move || pin(AppEvent::Pin(id)));
         if saved.other_bar {
             chrome.toggle_bar(); // before anything depends on the size of the inside
         }
@@ -1592,12 +1594,11 @@ impl TerminalWindow {
 
     /// While Command is down, asks the server whether the mouse is over an address.
     fn seek_address(&mut self) {
-        if !keys::points(self.modifiers) {
-            return self.point_out(None);
-        }
-        let at = [0, 1].map(|axis| u16::try_from(self.pointer[axis] / i32::from(self.layout.cell[axis])));
-        if let [Ok(col), Ok(row)] = at {
-            self.send_under(&Request::Find([col, row]));
+        match asks(self.modifiers, self.pointer, self.layout.cell) {
+            Some(request) => {
+                self.send_under(&request);
+            }
+            None => self.point_out(None),
         }
     }
 
@@ -1905,9 +1906,27 @@ pub fn grid_size([width, height]: [u32; 2], origin: [i16; 2], cell: [u16; 2]) ->
     Size { cols: fit(width, left, cell[0]), rows: fit(height, top, cell[1]), cell }
 }
 
+/// What to ask for the mouse here. Nothing without Command, since the server looks at the disk for this.
+fn asks(modifiers: ModifiersState, pointer: [i32; 2], cell: [u16; 2]) -> Option<Request> {
+    let [Ok(col), Ok(row)] = [0, 1].map(|axis| u16::try_from(pointer[axis] / i32::from(cell[axis]))) else {
+        return None;
+    };
+    keys::points(modifiers).then_some(Request::FindAny([col, row]))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn nobody_looks_for_a_path_unless_command_is_held() {
+        let asked = |modifiers| asks(modifiers, [25, 45], [10, 20]);
+        assert_eq!(asked(ModifiersState::SUPER | ModifiersState::CONTROL), Some(Request::FindAny([2, 2])));
+        for others in [ModifiersState::empty(), ModifiersState::SHIFT, ModifiersState::ALT] {
+            assert_eq!(asked(others), None, "{others:?}");
+        }
+        assert_eq!(asks(ModifiersState::SUPER | ModifiersState::CONTROL, [-25, 45], [10, 20]), None);
+    }
 
     #[test]
     fn a_wheel_that_turns_slowly_turns_all_the_same() {

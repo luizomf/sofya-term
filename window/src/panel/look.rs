@@ -985,6 +985,19 @@ pub fn called(group: &Group, row: &Row) -> String {
     }
 }
 
+/// The keys that the foot names, from left to right, with what each does and how bright it is. The key that goes
+/// there in a new tab isn't one of them: it opens a tab only for a session that has none, so on the other rows it
+/// would promise what it doesn't do. The last one is there on every row, so it stays where it is.
+fn foot_keys(shown: &Shown<'_>) -> Vec<(&'static str, &'static str, f32)> {
+    let pins = (HINTS[2], if shown.is_pinned { "close" } else { "pin" }, DIM);
+    match (shown.rows.is_lost(), shown.field.typing) {
+        (true, _) => vec![("esc", "clear", DIM), pins],
+        (_, true) if shown.ends => vec![(ENDS, "end", 1.0), pins],
+        (_, true) => vec![pins],
+        _ => vec![(HINTS[1], "search", DIM), pins],
+    }
+}
+
 fn foot_marks(shown: &Shown<'_>, frame: &Frame, look: &mut Look, marks: &mut Vec<Mark>) {
     let [left, _, width, _] = frame.area;
     let [top, bottom] = frame.foot;
@@ -992,18 +1005,8 @@ fn foot_marks(shown: &Shown<'_>, frame: &Frame, look: &mut Look, marks: &mut Vec
     if let Some(farewell) = shown.rows.farewell() {
         return marks.extend(undo_marks(shown, &farewell, frame, look));
     }
-    let pins = (HINTS[2], if shown.is_pinned { "close" } else { "pin" }, DIM);
-    let [new_tab, search] = [(HINTS[0], "new tab", DIM), (HINTS[1], "search", DIM)];
-    let keys = match (shown.rows.is_lost(), shown.field.typing) {
-        (true, _) => vec![("esc", "clear", DIM), pins],
-        // Beside the terminal there's only room for two.
-        (_, true) if shown.ends && shown.rows.is_beside() => vec![(ENDS, "end", 1.0), new_tab],
-        (_, true) if shown.ends => vec![(ENDS, "end", 1.0), new_tab, pins],
-        (_, true) => vec![new_tab, pins],
-        _ => vec![search, pins],
-    };
     let mut right = f64::from(left + width) - look.far(EDGE);
-    for (at, (key, what, share)) in keys.into_iter().rev().enumerate() {
+    for (at, (key, what, share)) in foot_keys(shown).into_iter().rev().enumerate() {
         let wide = look.small.width(what) + look.small.width(key) + look.far(KEY);
         let least = if at > 0 && shown.ends { LEAST_PLACE } else { 0.0 };
         if right - wide < f64::from(left) + look.far(EDGE + least) {
@@ -1684,6 +1687,55 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// The key that goes there in a new tab opens one only for a session with no tab, so the foot would say it on some
+    /// rows and not on others. It isn't there at all, and the key at the right is the same on every row.
+    #[test]
+    fn the_foot_names_no_key_for_a_new_tab_and_its_last_key_stays_where_it_is() {
+        let mut look = Look::new(1.0);
+        let rows = rows(&[(2, true)]);
+        let frame = Frame::new([1100, 900], 0, 0, None, false, &look);
+        let mut painted = vec![];
+        for (typing, ends, is_pinned) in
+            [(true, false, false), (true, true, false), (true, true, true), (false, false, true)]
+        {
+            let field = Field { typing, ..Field::default() };
+            let shown = Shown { is_pinned, ends, ..at_rest(&rows, &field) };
+            let keys = foot_keys(&shown);
+            assert!(keys.iter().all(|(key, ..)| *key != HINTS[0]), "{keys:?}");
+            assert_eq!(keys.last().map(|(key, ..)| *key), Some(HINTS[2]), "typing {typing}, ends {ends}");
+            let mut marks = vec![];
+            foot_marks(&shown, &frame, &mut look, &mut marks);
+            painted.push(marks);
+        }
+        // A row that the panel can end has one key more, at the left of the others.
+        let [on_a_folder, on_a_window] = [&painted[0], &painted[1]];
+        assert!(on_a_folder.len() < on_a_window.len());
+        assert!(on_a_folder.iter().all(|mark| on_a_window.contains(mark)), "something moved");
+    }
+
+    /// As in a menu of the system: it's there, dimmer than the others with its key, and nothing makes it blue.
+    #[test]
+    fn a_line_of_the_menu_that_does_nothing_is_dim_and_never_lit() {
+        let mut look = Look::new(1.0);
+        let rows = rows(&[(2, true)]);
+        let frame = Frame::new([516, 600], 0, 300, None, false, &look);
+        let entry = Entry { pane: 1, ..Entry::default() };
+        let menu = |has_tab, lit| Menu { lit, ..Menu::new(&rows, &entry, Item::Window(1), [true, has_tab], [40, 60]) };
+        let mut colors = |menu: &Menu| -> Vec<Rgb> {
+            let mut colors: Vec<_> = menu::marks(menu, &frame, &mut look).into_iter().map(|mark| mark.color).collect();
+            colors.sort_unstable();
+            colors.dedup();
+            colors
+        };
+        let blue = settings::now().theme.colors.palette[4];
+        let [live, dim] = [colors(&menu(false, None)), colors(&menu(true, None))];
+        let only_dim = dim.iter().filter(|color| !live.contains(color)).count();
+        assert_eq!(only_dim, 1, "one color for its words and its key");
+        assert!(live.iter().all(|color| dim.contains(color)), "the other lines are as they were");
+        assert!(colors(&menu(false, Some(1))).contains(&blue));
+        assert!(!colors(&menu(true, Some(1))).contains(&blue));
     }
 
     /// In the middle between the line above and the border below, whatever the height of the row of tabs beside it.
