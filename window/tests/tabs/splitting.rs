@@ -751,6 +751,25 @@ fn the_only_shell_of_a_window_goes_by_the_row_below_to_a_place_beside_others() {
     app.until_at("with the keyboard", 4);
 }
 
+/// What shows behind a shell that the mouse carries is the window used before, and showing a window wakes its shells.
+#[test]
+fn a_window_where_a_shell_sleeps_shows_behind_no_shell_that_the_mouse_carries() {
+    let mut app = App::with_two("pulled-asleep");
+    app.say("prefix 8 c");
+    app.until("another window", &["garden"], 4);
+    app.until_the_shell_answers();
+    app.put_to_sleep(3);
+    app.say("grab 130 628");
+    app.say("drag 130 400");
+    app.say("drag 480 590");
+    app.say("release 480 590");
+    // Whatever that did is done when the next thing is.
+    app.say("prefix 8 c");
+    app.until("one more window, after all of that", &["garden"], 5);
+    until_drawn(&app.list, "it went nowhere", &["(2 | 3)", "4", "5", "1"]);
+    assert_eq!(app.list.process(3).unwrap(), None, "and the one that sleeps does so still");
+}
+
 /// Only a command can take the last one of a session.
 #[test]
 fn a_tab_whose_session_was_emptied_goes_back_to_its_terminal_or_goes() {
