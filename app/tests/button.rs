@@ -58,6 +58,10 @@ fn main() {
     let empty = button.image().expect("a drawing");
     assert!(empty.isTemplate(), "the system gives it the color of the bar");
     assert_eq!(empty.size(), NSSize::new(14.0, 14.0));
+    // Real clicks on a Mac: none arrives 10 points from the right edge of a window and 8 from its top, and all do
+    // from 15 points on. The drawing is in the middle of the button, which ends where the window does.
+    let after = (button.frame().size.width - empty.size().width) / 2.0;
+    assert!(after >= 14.0, "its drawing is in the corner that macOS keeps: {after} from the edge");
     assert_eq!(button.toolTip().map(|says| says.to_string()).as_deref(), Some("Show"));
     let [all, right] = ink(&empty);
     assert!(all > 30 && right * 2 > all / 2 && right < all, "a frame: {all} dots, {right} at the right");

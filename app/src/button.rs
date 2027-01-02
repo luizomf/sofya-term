@@ -14,8 +14,10 @@ use objc2_app_kit::{
 };
 use objc2_foundation::{NSObject, NSPoint, NSRect, NSSize, NSString};
 
-/// How wide it is, in points: a drawing of 14 with as much before it as the bar has after its last round button.
-const WIDTH: f64 = 34.0;
+/// How wide it is, in points: a drawing of 14 in its middle, which is then 14 from the edge of the window. macOS keeps
+/// the corner of a window for whoever resizes it, and a click there never arrives: real clicks stopped 10 points from
+/// the right edge and 8 from the top, and arrived 15 from the edge.
+const WIDTH: f64 = 42.0;
 /// As high as a title bar, which stretches it anyway.
 const HEIGHT: f64 = 28.0;
 
