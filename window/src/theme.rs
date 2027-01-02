@@ -100,7 +100,7 @@ pub fn readable(color: Rgb, text: Rgb, surface: Rgb, least: f32) -> Rgb {
     mixed.into_iter().find(|mixed| contrast(*mixed, surface) >= least).unwrap_or(text)
 }
 
-fn contrast(one: Rgb, other: Rgb) -> f32 {
+pub fn contrast(one: Rgb, other: Rgb) -> f32 {
     let light = |color: Rgb| {
         let [r, g, b] = color.map(|level| {
             let level = f32::from(level) / 255.0;

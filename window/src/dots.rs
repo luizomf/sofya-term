@@ -45,6 +45,11 @@ impl Said {
         let calls = |state: &Option<State>| state.is_some_and(State::calls);
         Self { calls: calls(&state), hides: hidden.len(), hidden_call: hidden.iter().any(calls) }
     }
+
+    /// With the header of their terminal under them: the number has no room beside what is written there.
+    pub const fn over_header(self) -> Self {
+        Self { hides: 0, hidden_call: false, ..self }
+    }
 }
 
 pub struct Look {
