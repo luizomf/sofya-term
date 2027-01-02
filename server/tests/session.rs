@@ -2283,6 +2283,31 @@ fn a_path_is_a_link_from_the_folder_of_the_shell_or_of_the_program_in_front() {
     while window.hear().expect("the server is there") != Reply::Link(None) {}
 }
 
+/// `ls --hyperlink` writes those, and at the end of an ssh with the name of that machine.
+#[test]
+fn a_file_that_a_program_links_to_has_to_be_there_and_on_this_machine() {
+    let link = |address: &str, text: &str| format!("\\033]8;;file://{address}\\033\\\\{text}\\033]8;;\\033\\\\ ");
+    let links = [
+        link("$PWD/a%20b#4", "l1"),
+        link("$(uname -n)$PWD/a%20b", "l2"),
+        link("other-machine$PWD/a%20b", "l3"),
+        link("$PWD/gone", "l4"),
+        link("/net/host/x", "l5"),
+    ];
+    let script = format!("touch 'a b'; printf \"{}\"; exec sleep 60", links.concat().replace("%20", "%%20"));
+    let server = Server::start_as("own-links", &sh(&script), at_home);
+    let mut window = server.window();
+    window.see("l5");
+    let file = format!("file://{}/a%20b", server.home.canonicalize().unwrap().display());
+    assert_eq!(link_at(&mut window, [0, 0]).address, format!("{file}#4"));
+    let second = link_at(&mut window, [4, 0]);
+    assert_eq!((second.address, second.start, second.cells), (file, [3, 0], 2));
+    for col in [6, 9, 12] {
+        window.ask(&Request::FindAny([col, 0]));
+        while window.hear().expect("the server is there") != Reply::Link(None) {}
+    }
+}
+
 /// tmux only passes them on to a terminal that it knows by name.
 #[test]
 #[ignore = "it needs tmux"]

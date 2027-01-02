@@ -10,7 +10,7 @@
 mod candle;
 mod draw;
 mod input;
-mod terminal;
+pub mod terminal;
 
 use std::{
     collections::VecDeque,
@@ -1085,7 +1085,7 @@ fn blank(size: Size, painter: &Painter) -> Frame {
     Frame { cols: size.cols, cells, background, foreground, ..Frame::default() }
 }
 
-fn in_base64(bytes: &[u8]) -> String {
+pub fn in_base64(bytes: &[u8]) -> String {
     const LETTERS: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut text = String::with_capacity(bytes.len().div_ceil(3) * 4);
     for some in bytes.chunks(3) {

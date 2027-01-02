@@ -23,7 +23,7 @@ use sofya_panes::readable;
 use sofya_wire::{AHEAD, IMAGES, Inbox, OUTPUTS, PATHS, Reply, Request, pack, shared};
 
 use super::{Pace, There};
-use crate::link::OLDER;
+use crate::link::{OLDER, trusted};
 
 /// Room for a whole screen, in bytes, as in the server.
 const ROOM: usize = 1 << 18;
@@ -93,6 +93,7 @@ const KINDS: [Kind; 27] = [
 const SCREEN: u8 = 1;
 const PIXELS: u8 = 2;
 const ROWS: u8 = 26;
+const LINK: u8 = 7;
 /// The exit code of a shell that found no such command.
 pub const NOT_FOUND: i32 = 127;
 
@@ -149,7 +150,7 @@ fn carry(mut ssh: Command, app: &UnixStream, id: &str, host: &str) -> io::Result
             let _ = send(app, [&to, &out], &guard, version); // an error means that the other side is gone, and the other direction notices too
             let _ = near.shutdown(Shutdown::Write);
         });
-        let _ = receive(&near, [&to, &out], &guard); // the same, or the app has closed it
+        let _ = receive(&near, [&to, &out], &guard, version); // the same, or the app has closed it
         let _ = app.shutdown(Shutdown::Both);
     });
     drop((near, to, out));
@@ -250,8 +251,13 @@ fn send(
     }
 }
 
-/// Until the server hangs up, or the connection is lost. The messages pass unchanged.
-fn receive(mut near: &UnixStream, [to, out]: [&Mutex<UnixStream>; 2], guard: &Mutex<Guard>) -> io::Result<()> {
+/// Until the server hangs up, or the connection is lost. The messages pass unchanged, but for a link of an old server.
+fn receive(
+    mut near: &UnixStream,
+    [to, out]: [&Mutex<UnixStream>; 2],
+    guard: &Mutex<Guard>,
+    version: u32,
+) -> io::Result<()> {
     let mut message = vec![];
     let mut pace = Pace::new(MOST_MESSAGES);
     loop {
@@ -267,7 +273,14 @@ fn receive(mut near: &UnixStream, [to, out]: [&Mutex<UnixStream>; 2], guard: &Mu
         near.read_exact(&mut message[header.len()..])?;
         let body = &message[header.len()..];
         if guard.lock().unwrap_or_else(PoisonError::into_inner).takes(body)? {
-            out.lock().unwrap_or_else(PoisonError::into_inner).write_all(&message)?;
+            if version < PATHS && body.first() == Some(&LINK) {
+                let mut inbox = Inbox::default();
+                inbox.fill(&mut message.as_slice())?;
+                let Some(Reply::Link(link)) = inbox.take()? else { return Err(io::ErrorKind::InvalidData.into()) };
+                write(out, &[Reply::Link(trusted(link, version))])?;
+            } else {
+                out.lock().unwrap_or_else(PoisonError::into_inner).write_all(&message)?;
+            }
         }
         if matches!(body.first(), Some(&(SCREEN | ROWS))) {
             write(to, &[Request::Seen])?;
@@ -374,6 +387,25 @@ mod tests {
         // A machine that knows sites and no paths is asked for a site.
         assert_eq!(asked, [Request::Hello(OUTPUTS - 1), Request::Seen, Request::Find([1, 2])]);
         assert_eq!(heard.take().unwrap(), Some(Reply::Failed(OLDER.into())));
+    }
+
+    /// The app takes this for an answer of its own version.
+    #[test]
+    fn a_file_counts_only_from_a_machine_that_looked_for_it() {
+        let link = |address: &str| Some(sofya_wire::Link { address: address.into(), start: [0, 0], cells: 1 });
+        let (file, site) = (Reply::Link(link("file://other/a")), Reply::Link(link("https://a.b")));
+        for (version, first) in [(PATHS - 1, Reply::Link(None)), (PATHS, file.clone())] {
+            let ((mut app, out), (far, near)) = (sofya_kernel::pair().unwrap(), sofya_kernel::pair().unwrap());
+            write(&Mutex::new(far.try_clone().unwrap()), &[file.clone(), site.clone()]).unwrap();
+            far.shutdown(Shutdown::Write).unwrap();
+            let (to, out) = (Mutex::new(near.try_clone().unwrap()), Mutex::new(out));
+            receive(&near, [&to, &out], &Mutex::default(), version).unwrap_err(); // it hung up
+            drop(out);
+            let mut heard = Inbox::default();
+            while heard.fill(&mut app).unwrap() {}
+            let heard: Vec<Reply> = std::iter::from_fn(|| heard.take().unwrap()).collect();
+            assert_eq!(heard, [first, site.clone()], "version {version}");
+        }
     }
 
     #[test]

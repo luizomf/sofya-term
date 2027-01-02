@@ -147,6 +147,11 @@ and neither is an option that [Pi](agents.md#pi-where-you-left-it) or [Kimi Code
   `sofya attach`, no disk is looked at. If a path is on a network disk, or in a folder that the system fills from a network when somebody
   looks, as `/home` may be on a Mac, its name goes to that server, as with `ls`. Only `/net`, by that name, is left alone: there some systems
   go to any machine that a path names.
+- **A file that you click on** is read by your own programs, and Sofya never runs it. Its name goes to your editor as one argument. If you have a
+  program there that opens anything, as `open`, that one may run it. Vim and Neovim start without modelines, with which a file could set options.
+  Your plugins still read it, as they do any file that you open. A path with a backtick, which both have run as a command, or with a control
+  character isn't given to an editor at all. Pictures are decoded in Rust, in a process that does only that. A link to a file that a program makes
+  itself, as `ls --hyperlink` does, works only for a file that is there and on that machine.
 - **What you run.** An agent, a `git push` or a prompt that looks for updates does here what it does in any terminal, and Sofya doesn't limit it.
 
 Building Sofya is another matter: that downloads its libraries, and the source of the emulator. The code that does it isn't in what you install.

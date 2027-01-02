@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sofya_panes::{Closings, Former, List, Pane, Spot, free_session, name_after, text};
 
-use crate::come::receive;
+use crate::{come::receive, look::open_beside};
 
 /// Windows go by their number, whatever their session is called by then.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -42,6 +42,8 @@ pub enum Order {
     CloseWindow(u32, bool),
     /// A new shell beside another, in this folder or else in that of the other. The answer has its number.
     Split(Spot, #[serde(with = "text::path")] Option<PathBuf>),
+    /// Opens a file beside a shell. The answer has the number of what shows it.
+    Look(Look),
     /// Takes a window, or a shell of one, to a place beside another, also of another session. The answer has its number.
     Join(u32, Spot),
     /// Makes a shell of a split window a window of its own, the last of its session. The answer has its number.
@@ -72,6 +74,16 @@ pub enum Order {
     Cover(u32, bool),
     /// The same after a cut connection. A window that somebody used meanwhile stays in sight: see `List::cover_again`.
     CoverAgain(u32),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Look {
+    pub beside: u32,
+    /// There's room for one more there. Without it, only what shows another file can make some.
+    pub has_room: bool,
+    #[serde(with = "text::path")]
+    pub path: Option<PathBuf>,
+    pub line: Option<u32>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -179,6 +191,7 @@ fn follow(list: &List, order: Order) -> io::Result<Option<u32>> {
         Order::CloseSplit(number, app) => drop(list.close_split(number, &app, || false)?),
         Order::CloseWindow(number, asleep_too) => drop(list.close_window(number, asleep_too, || false)?),
         Order::Split(spot, folder) => return split(list, spot, folder).map(Some),
+        Order::Look(look) => return open_beside(list, look).map(Some),
         Order::Join(number, spot) => {
             list.set_splits_aside()?;
             list.join(number, spot)?.map_err(io::Error::other)?;
@@ -332,6 +345,10 @@ mod tests {
                 r#"{"Regrow":[3,1,{"shape":{"down":0.5,"first":1,"second":2},"folders":{"1":"/a"}}]}"#,
             ),
             (Order::Have { app: "a1".into(), windows: [2, 1].into() }, r#"{"Have":{"app":"a1","windows":[1,2]}}"#),
+            (
+                Order::Look(Look { beside: 1, has_room: true, path: Some("/a b".into()), line: Some(7) }),
+                r#"{"Look":{"beside":1,"has_room":true,"path":"/a b","line":7}}"#,
+            ),
             (
                 Order::Begin(Beginning { folder: None, like: Some(1), beside: true, name: None }),
                 r#"{"Begin":{"folder":null,"like":1,"beside":true}}"#,

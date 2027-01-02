@@ -33,7 +33,6 @@ pub use sofya_notify::{notify, when_clicked};
 use crate::{
     Outcome,
     menu::{Choice, menus},
-    open::Target,
     painter::{Gpu, Mark, Part},
     pin, reserve, settings, signs,
     tab::AppEvent,
@@ -280,17 +279,9 @@ pub fn keep(numbers: [(&str, f32); 2]) {
     }
 }
 
-/// Opens this with the default program for it, and waits for that. A file is only shown in its folder, since opening it
-/// may run it.
-pub fn open(target: Target) -> std::io::Result<ExitStatus> {
-    sofya_kernel::start(Command::new("/usr/bin/open").args(arguments(target)))?.wait()
-}
-
-fn arguments(target: Target) -> Vec<OsString> {
-    match target {
-        Target::Address(address) => vec![address.into()],
-        Target::File(file) => vec!["-R".into(), file],
-    }
+/// Opens a site or an email address with the default program for it, and waits for that.
+pub fn open(address: &str) -> std::io::Result<ExitStatus> {
+    sofya_kernel::start(Command::new("/usr/bin/open").arg(address))?.wait()
 }
 
 /// Opens a file with text in the editor that the user chose for those.
@@ -348,12 +339,6 @@ mod tests {
         // On a screen of 1000 by 800, with a menu bar of 30 and a Dock of 70, there are 130 between the menu bar and
         // the top of the window.
         assert_eq!(from_top_left(area(20.0, 140.0, 500.0, 500.0), area(0.0, 70.0, 1000.0, 700.0)), [-20.0, -130.0]);
-    }
-
-    #[test]
-    fn a_file_is_shown_and_not_opened() {
-        assert_eq!(arguments(Target::File("/-a/x".into())), ["-R", "/-a/x"]);
-        assert_eq!(arguments(Target::Address("https://a.b".into())), ["https://a.b"]);
     }
 
     #[test]

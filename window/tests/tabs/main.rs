@@ -174,6 +174,8 @@ impl App {
             env::join_paths(std::iter::once(far.join("bin")).chain(env::split_paths(&env::var_os("PATH").unwrap())));
         sofya.env("FAR", far).env("PATH", path.unwrap()).env("SOFYA_KITS", folder.join("kits"));
         sofya.env_remove("TMUX").env_remove("SOFYA_PANE").env_remove("SOFYA_LIST").env_remove("SSH_CONNECTION");
+        // Whoever runs this may have a real editor, and a test gives it files with hostile names.
+        sofya.env_remove("VISUAL").env_remove("EDITOR");
         sofya.env("DYLD_INSERT_LIBRARIES", hide()).stdin(Stdio::piped());
         sofya
     }

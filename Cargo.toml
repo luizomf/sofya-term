@@ -13,6 +13,8 @@ publish = false
 [workspace.dependencies]
 block2 = "0.6.2"
 compact_str = { version = "0.10.0", features = ["serde"] }
+# Only for the formats that `sofya look` shows.
+image = { version = "0.25.10", default-features = false, features = ["gif", "jpeg", "png", "webp"] }
 libc = "0.2.192"
 # Not on crates.io yet: the first revision that builds the released libghostty-vt 1.1.0.
 # A newer one may link other code, whose notices have to go in licenses: see its deps/libghostty-vt-third-party.json.
