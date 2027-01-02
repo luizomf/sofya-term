@@ -46,7 +46,8 @@ pub fn add_button(window: &NSWindow, tell: impl Fn() + 'static) -> bool {
     unsafe { button.setAction(Some(sel!(clicked:))) };
     holder.setView(&button);
     holder.setLayoutAttribute(NSLayoutAttribute::Trailing);
-    // The button hides, and not what holds it: hidden before a window had it, that one showed its button anyway.
+    // The button hides, and not what holds it: with that one hidden, the button was still seen in a window with no
+    // bar, over the terminal, and took its clicks.
     button.setHidden(true);
     window.addTitlebarAccessoryViewController(&holder);
     true

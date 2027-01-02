@@ -118,6 +118,8 @@ impl TerminalWindow {
         let scale = scale(&self.window);
         let top = row::height(self.chrome.in_row(), scale);
         let foot = layout::foot(self.layout.cell[1], scale);
+        // The icon that hides the panel is in it, unless the title bar has it.
+        self.panel.wear_pin(!self.chrome.has_pin_in_bar());
         let aside = self.panel.fit(panel::Place { size: self.size, top, scale, foot });
         self.chrome.show_pin(self.panel.shows_pinned());
         self.light_up();

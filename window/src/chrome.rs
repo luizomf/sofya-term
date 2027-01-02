@@ -157,8 +157,8 @@ pub struct Chrome {
     window: Arc<Window>,
     grip: Grip,
     bar: bool,
-    /// Whether the button of the title bar is drawn for a panel that is beside the terminal.
-    pinned: bool,
+    /// Whether the button of the title bar shows, and whether it's drawn for a panel that is beside the terminal.
+    pin: (bool, bool),
     rows: Still,
     /// What is under the mouse may have changed since it last moved, so a click does nothing.
     unsure: bool,
@@ -224,7 +224,7 @@ impl Chrome {
         system::dress_new(&window, take_drop, pin);
         Self {
             window,
-            pinned: false,
+            pin: (false, false),
             grip: Grip::default(),
             bar: system::BAR,
             rows: Still::default(),
@@ -495,8 +495,12 @@ impl Chrome {
         if panel != self.panel {
             self.panel = panel;
             self.window.request_redraw();
-            // Something else may be under the mouse now.
+            // Something else may be under the mouse now. If the panel left it, as after a click on what hides it, the
+            // next click of a mouse that stays was meant for the panel: the second one of a double click, which would
+            // go to the program in the terminal, or choose a word there.
+            let was_on_panel = self.under == Under::Panel;
             self.approach(self.inside.then_some(self.mouse));
+            self.unsure |= was_on_panel && self.under != Under::Panel;
         }
     }
 
@@ -615,11 +619,19 @@ impl Chrome {
         search::area(self.layout.front().inside, self.scale())
     }
 
-    /// Tells the button of the title bar whether a click would hide the panel beside the terminal, or show it.
+    /// Whether the icon that shows and hides the panel is in the title bar: the system can put it there, and the bar
+    /// shows. In full screen the bar comes only with the menus, so the panel has the icon there.
+    pub fn has_pin_in_bar(&self) -> bool {
+        system::PIN_IN_BAR && self.bar && !self.is_full_screen()
+    }
+
+    /// Tells the button of the title bar whether a click would hide the panel beside the terminal, or show it, and
+    /// hides it while the bar doesn't show.
     pub fn show_pin(&mut self, is_open: bool) {
-        if self.pinned != is_open {
-            self.pinned = is_open;
-            system::show_pin(&self.window, is_open);
+        let pin = (self.has_pin_in_bar(), is_open);
+        if self.pin != pin {
+            self.pin = pin;
+            system::show_pin(&self.window, pin.0, is_open);
         }
     }
 
@@ -628,6 +640,7 @@ impl Chrome {
         // In full screen there's no bar, and its user would only see the change much later.
         if !self.is_full_screen() && system::set_bar(&self.window, !self.bar) {
             self.bar = !self.bar;
+            self.show_pin(self.pin.1);
             self.approach(None);
         }
     }

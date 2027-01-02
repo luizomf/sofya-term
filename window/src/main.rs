@@ -45,7 +45,6 @@ mod open;
 mod painter;
 mod panel;
 mod pictures;
-#[cfg(target_os = "macos")]
 mod pin;
 mod prefix;
 mod question;

@@ -21,6 +21,7 @@ use crate::{
     keys::{ENDS, HINTS, UNDOES},
     label::{Cut, Labels},
     painter::{Mark, Part},
+    pin,
     row::{disc, rounded, tint, whole},
     settings,
     signs::{Signs, State},
@@ -40,6 +41,15 @@ const SEARCH_START: f32 = 44.0;
 const EDGE: f32 = 16.0;
 const GLASS: f32 = 21.0;
 const CARET: [f32; 2] = [1.5, 20.0];
+/// The icon that hides a panel beside the terminal, at the end of the search: how much around its drawing counts for a
+/// click and lights under the mouse, and the space between that and what is typed or counted.
+const AROUND_PIN: f32 = 6.0;
+const BEFORE_PIN: f32 = 4.0;
+/// What it says under a mouse that stays: the height, the space around the words, and how much of the text's color is
+/// behind them.
+const TIP: f32 = 22.0;
+const TIP_PADDING: f32 = 8.0;
+const TIP_GROUND: f32 = 0.3;
 
 /// The space above the first card.
 const OVER_CARDS: f32 = 8.0;
@@ -143,6 +153,8 @@ pub struct Look {
     discs: [Arc<Image>; 2],
     block: block::Look,
     glass: Arc<Image>,
+    /// The icon that hides the panel, as it is while the panel is there.
+    pin: Arc<Image>,
 }
 
 impl Look {
@@ -163,6 +175,7 @@ impl Look {
             discs: [disc(RADIUS), disc(RADIUS_OF_ROW)],
             block: block::Look::new(scale),
             glass: Arc::new(glass(scale)),
+            pin: Arc::new(pin::drawn(true, scale)),
         }
     }
 
@@ -227,6 +240,8 @@ pub struct Shown<'a> {
     pub rows: &'a Rows,
     pub field: &'a Field,
     pub hover: Option<&'a Item>,
+    /// What the icon that hides the panel says, once the mouse has stayed on it.
+    pub says: Option<&'a str>,
     /// The panel has the keyboard, in a window that has it.
     pub is_lit: bool,
     pub is_pinned: bool,
@@ -273,6 +288,9 @@ pub struct Frame {
     /// The line that says how many panes sleep, if there's one.
     pub fold: [i32; 2],
     foot: [i32; 2],
+    /// Whether the icon that hides the panel is at the end of the search: the title bar hasn't it, and the panel is
+    /// beside the terminal.
+    pub pin: bool,
 }
 
 impl Frame {
@@ -294,6 +312,7 @@ impl Frame {
             list: [search_end, fold_start],
             fold: [fold_start, foot_start],
             foot: [foot_start, top + high],
+            pin: false,
         }
     }
 
@@ -310,10 +329,30 @@ impl Frame {
     }
 
     fn field(&self, count: f64, look: &Look) -> [f64; 2] {
-        let [left, _, width, _] = self.area;
         let gap = if count > 0.0 { look.far(EDGE) } else { 0.0 };
-        let right = f64::from(left + width) - look.far(EDGE) - count - gap;
-        [f64::from(left) + look.far(SEARCH_START), right]
+        [f64::from(self.area[0]) + look.far(SEARCH_START), self.end(look) - count - gap]
+    }
+
+    /// Where what is typed and counted in the search ends: before the icon, if it's there.
+    fn end(&self, look: &Look) -> f64 {
+        let [left, _, width, _] = self.area;
+        let before = |[pin, ..]: [i32; 4]| f64::from(pin) - look.far(BEFORE_PIN);
+        self.pin_area(look).map_or_else(|| f64::from(left + width) - look.far(EDGE), before)
+    }
+
+    /// The corner and the size of the drawing of that icon: at the end of the search, and in the middle of its height.
+    fn pin(&self, look: &Look) -> Option<[i32; 4]> {
+        let [left, _, width, _] = self.area;
+        let [top, bottom] = self.search;
+        let side = i32::from(look.pin.size[0]);
+        let at = [left + width - look.px(EDGE) - side, i32::midpoint(top, bottom) - side / 2];
+        (self.pin && bottom - top >= side).then_some([at[0], at[1], side, side])
+    }
+
+    /// What a click on it counts for, which is also what lights under the mouse.
+    pub fn pin_area(&self, look: &Look) -> Option<[i32; 4]> {
+        let around = look.px(AROUND_PIN);
+        self.pin(look).map(|[left, top, side, _]| [left - around, top - around, side + 2 * around, side + 2 * around])
     }
 
     /// The corner and the size of the words that undo, at the end of the foot.
@@ -637,13 +676,14 @@ pub fn marks(shown: &Shown<'_>, plan: &Plan, frame: &Frame, look: &mut Look) -> 
     for (at, shows) in [(frame.search[1] - line, true), (frame.foot[0], frame.foot[1] > frame.foot[0])] {
         marks.extend(shows.then(|| solid([left + line, at], [width - 2 * line, line], shown.lines())));
     }
+    marks.extend(shown.says.map_or_default(|says| tip_marks(says, frame, look)));
     marks.extend(shown.menu.map_or_default(|menu| menu::marks(menu, frame, look)));
     marks.extend(look.block.border(frame.area, block::edge(shown.is_lit)));
     marks.into_iter().filter_map(|mark| clip(mark, top..top + height)).collect()
 }
 
 fn search_marks(shown: &Shown<'_>, frame: &Frame, look: &mut Look, marks: &mut Vec<Mark>) {
-    let [left, _, width, _] = frame.area;
+    let left = frame.area[0];
     let [top, bottom] = frame.search;
     let side = i32::from(look.glass.size[0]);
     let at = [left + look.px(GLASS) - side / 2, i32::midpoint(top, bottom) - side / 2];
@@ -656,7 +696,7 @@ fn search_marks(shown: &Shown<'_>, frame: &Frame, look: &mut Look, marks: &mut V
     let count = if shown.rows.is_searching() { shown.rows.count().to_string() } else { String::new() };
     let long = look.small.width(&count);
     let room = frame.field(long, look);
-    let right = f64::from(left + width) - look.far(EDGE);
+    let right = frame.end(look);
     let baseline = look.small.baseline(top, bottom - top);
     marks.extend(look.small.start(&count, [right - long, right + 1.0], baseline, tint(DIM)));
 
@@ -679,6 +719,33 @@ fn search_marks(shown: &Shown<'_>, frame: &Frame, look: &mut Look, marks: &mut V
         let [x, y, width, height] = frame.caret(end, look);
         marks.push(solid([x, y], [width, height], settings::now().theme.colors.cursor));
     }
+    if let (Some([x, y, side, _]), Some([left, top, wide, high])) = (frame.pin(look), frame.pin_area(look)) {
+        let is_under = shown.hover == Some(&Item::Pin);
+        if is_under {
+            marks.extend(rounded([left, top], [wide, high], &look.discs[1], shown.lines()));
+        }
+        marks.push(Mark {
+            image: Some(Part { image: Arc::clone(&look.pin), from: [0, 0] }),
+            ..solid([x, y], [side, side], tint(if is_under { 1.0 } else { DIM }))
+        });
+    }
+}
+
+/// What the icon says under a mouse that stays, at its left, over the search, and no further than the panel goes.
+fn tip_marks(text: &str, frame: &Frame, look: &mut Look) -> Vec<Mark> {
+    let Some([pin, ..]) = frame.pin_area(look) else { return vec![] };
+    let padding = look.far(TIP_PADDING);
+    let right = f64::from(pin) - look.far(BEFORE_PIN);
+    let least = f64::from(frame.area[0]) + look.far(BEFORE_PIN);
+    let left = 2.0f64.mul_add(-padding, right - look.small.width(text).ceil()).max(least);
+    let high = look.px(TIP);
+    let top = i32::midpoint(frame.search[0], frame.search[1]) - high / 2;
+    #[expect(clippy::cast_possible_truncation, reason = "a window has a few thousand pixels")]
+    let [from, wide] = [left.floor() as i32, (right - left).ceil() as i32];
+    let mut marks = rounded([from, top], [wide, high], &look.discs[1], tint(TIP_GROUND));
+    let baseline = look.small.baseline(top, high);
+    marks.extend(look.small.start(text, [left + padding, right - padding], baseline, tint(1.0)));
+    marks
 }
 
 fn list_marks(shown: &Shown<'_>, plan: &Plan, frame: &Frame, look: &mut Look, marks: &mut Vec<Mark>) {
@@ -1375,6 +1442,7 @@ mod tests {
             rows,
             field,
             hover: None,
+            says: None,
             is_lit: false,
             is_pinned: false,
             scroll: 0,
@@ -1658,6 +1726,60 @@ mod tests {
         assert_eq!(follow(19, scroll), scroll, "one more that shows");
         assert_eq!((plan.limit(-9, view, &look), plan.limit(9999, view, &look)), (0, end));
         assert_eq!(plan.limit(50, 5000, &look), 0, "there's room for all");
+    }
+
+    /// The icon that hides the panel is at the end of the search, where the count was, and what is typed and counted
+    /// ends before it. Without it nothing moves.
+    #[test]
+    fn the_search_ends_before_the_icon_that_hides_the_panel() {
+        let mut look = Look::new(2.0);
+        let mut rows = rows(&[(30, true), (12, false)]);
+        rows.set_beside(true);
+        rows.look_for("window");
+        let plan = Plan::new(&rows, 720, &look);
+        let field =
+            Field { text: "window, and much more than its field can show of it".into(), all: false, typing: true };
+        let mut frame = Frame::new([3000, 2000], 0, plan.height, Some(66), true, &look);
+        assert_eq!(frame.pin_area(&look), None, "the title bar has it, or the panel is over the terminal");
+        let bare = marks(&at_rest(&rows, &field), &plan, &frame, &mut look);
+        frame.pin = true;
+        let [left, top, wide, high] = frame.pin_area(&look).unwrap();
+        let right = frame.area[0] + frame.area[2];
+        assert_eq!([right - left - wide, wide, high], [20, 52, 52], "its drawing ends where the count did");
+        assert_eq!(top + high / 2, i32::midpoint(frame.search[0], frame.search[1]), "in the middle of the search");
+
+        let icon = Arc::clone(&look.pin);
+        let is_icon = |mark: &Mark| mark.image.as_ref().is_some_and(|part| Arc::ptr_eq(&part.image, &icon));
+        // The letters of the search, and how far they go.
+        let end = |marks: &[Mark], look: &Look| {
+            let is_letter = |mark: &&Mark| {
+                let is_in_search = (frame.search[0]..frame.search[1] - 2).contains(&i32::from(mark.at[1]));
+                let is_drawn = mark.image.as_ref().is_some_and(|part| !look.is_corner(&part.image));
+                is_in_search && is_drawn && !is_icon(mark)
+            };
+            marks.iter().filter(is_letter).map(|mark| i32::from(mark.at[0]) + i32::from(mark.size[0])).max().unwrap()
+        };
+        assert!(!bare.iter().any(is_icon));
+        assert!(end(&bare, &look) > left, "the count was where the icon is now");
+
+        let worn = marks(&at_rest(&rows, &field), &plan, &frame, &mut look);
+        let drawn: Vec<_> = worn.iter().filter(|mark| is_icon(mark)).collect();
+        assert_eq!(drawn.len(), 1);
+        assert_eq!(drawn[0].at.map(i32::from), [left + 12, top + 12], "with some room around it for a click");
+        assert_eq!((drawn[0].size, drawn[0].color), ([28; 2], tint(DIM)));
+        assert!(end(&worn, &look) <= left, "what is typed and counted ends before it: {}", end(&worn, &look));
+
+        let lit = marks(&Shown { hover: Some(&Item::Pin), ..at_rest(&rows, &field) }, &plan, &frame, &mut look);
+        assert!(lit.len() > worn.len(), "something lights behind it under the mouse");
+        assert_eq!(lit.iter().find(|mark| is_icon(mark)).unwrap().color, tint(1.0));
+
+        let said = marks(&Shown { says: Some("Hide the panel"), ..at_rest(&rows, &field) }, &plan, &frame, &mut look);
+        assert!(said.len() > worn.len() + 10, "what a click does, and its key");
+        assert!(end(&said, &look) <= left, "at its left");
+        for mark in &said {
+            let (from, to) = (i32::from(mark.at[0]), i32::from(mark.at[0]) + i32::from(mark.size[0]));
+            assert!(from >= frame.area[0] - 2 && to <= right + 2, "inside of the panel: {mark:?}");
+        }
     }
 
     #[test]

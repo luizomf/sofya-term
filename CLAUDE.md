@@ -82,8 +82,8 @@ where each thing is and its marks, with `look/card.rs` for what only a panel bes
 `look/recent.rs` have the card that lists the windows by their last use while Control stays down. Nothing in it waits: what may take long, such as a disk, answers later, as an event of the app.
 What it does to the window around it, such as taking the keyboard and some of the width, is in `window/panel.rs`.
 
-`pin.rs` has the button that a Mac's title bar has for the panel beside the terminal: the bar is the system's, so the button is
-too, and no terminal gives it room. `menu.rs` has the menus of a Mac. What gets a key or a letter after Control B gets a line there too, or a reason not to, and a test asks for it.
+`pin.rs` has the icon that shows and hides the panel beside the terminal: a button of the system in a Mac's title bar while that
+shows, and else the panel's own, at the end of its search. No terminal gives it room. `menu.rs` has the menus of a Mac. What gets a key or a letter after Control B gets a line there too, or a reason not to, and a test asks for it.
 
 What the window asks of the system goes by `system.rs`, and letters by `typeface.rs`: these are a Mac's, and `linux/` has files with the
 same names in them. Something new that only a system can do gets a function in both, even if one of them does nothing.
