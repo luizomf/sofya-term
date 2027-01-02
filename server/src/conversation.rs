@@ -4,7 +4,10 @@
 //! It's over when the agent leaves because it was told to, and not when it's killed. A Mac that is turned off kills it
 //! a moment before the shell or the server, and its user wasn't done with it.
 
-use std::time::{Duration, Instant};
+use std::{
+    mem,
+    time::{Duration, Instant},
+};
 
 use rustix::process::{Pid, test_kill_process};
 use sofya_panes::{Conversation, Running};
@@ -39,6 +42,8 @@ pub struct Talk {
     gone: Option<Instant>,
     /// Since when the line waits for an agent that still has the conversation.
     held: Option<Instant>,
+    /// An Enter sent the line as it came, and what it runs hasn't ended yet.
+    went_on: bool,
 }
 
 impl Talk {
@@ -96,13 +101,23 @@ impl Talk {
     }
 
     pub fn end(&mut self, code: Option<i32>) {
+        let left_unseen = mem::take(&mut self.went_on) && self.agent.is_none();
         // A command that is only stopped is still there. And one that reports may end well when it's killed.
         if self.is_gone() && !self.reports() {
             (self.agent, self.gone) = (None, None);
             if code == Some(0) {
                 self.conversation = None;
             }
+        } else if left_unseen && code == Some(0) {
+            // Whoever quits an agent before it was seen here is as done with it as after.
+            self.conversation = None;
         }
+    }
+
+    /// Somebody sent the line as it came, so the conversation stays until what that runs tells more: an agent that is
+    /// seen, or an end.
+    pub const fn go_on(&mut self) {
+        self.went_on = true;
     }
 
     /// Somebody sent another line to the shell, or dropped this one. If they never saw it, the next shell still offers
@@ -152,6 +167,27 @@ mod tests {
         assert!(!talk.is_too_soon(last + TO_READ));
         let mut none = Talk { shown: Some(shown), ..Talk::default() };
         assert!(!none.is_too_soon(shown), "there's no line");
+    }
+
+    #[test]
+    fn what_the_line_ran_is_over_if_it_ends_well_and_nothing_else_that_ends_is() {
+        let mut talk = Talk { conversation: Some(Conversation::default()), ..Talk::default() };
+        talk.end(Some(0));
+        assert!(talk.conversation.is_some(), "the line never went on");
+        talk.go_on();
+        talk.end(Some(127));
+        assert!(talk.conversation.is_some(), "it failed");
+        talk.end(Some(0));
+        assert!(talk.conversation.is_some(), "that was another command");
+        talk.go_on();
+        talk.report(rustix::process::getpid(), Some(Conversation::default()));
+        talk.end(Some(0));
+        assert!(talk.conversation.is_some(), "an agent that reports says so when it's over");
+        talk.end(Some(0));
+        assert!(talk.conversation.is_some(), "that was another command too");
+        (talk.agent, talk.went_on) = (None, true);
+        talk.end(Some(0));
+        assert!(talk.conversation.is_none());
     }
 
     #[test]
