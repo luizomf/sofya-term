@@ -524,6 +524,12 @@ fn a_shell_goes_to_another_tab_or_to_one_of_its_own() {
 /// A later version may write which are split in a way that this one doesn't know.
 const LATER: &str = r#"{"windows":[{"shape":{"tabs":[2,3]}}]}"#;
 
+/// For a while after the mouse moved, the rows at the edges keep their places, so that nobody clicks on one that just
+/// came there: see `still.rs`. A press goes to what they show, and a fast run pressed before they changed.
+fn rest_the_mouse() {
+    thread::sleep(Duration::from_millis(400)); // that while is 300, for a mouse that isn't on one of them
+}
+
 pub fn spoil(list: &List) {
     let file = list.folder().join("splits");
     let _ = fs::remove_file(file.with_extension("unread"));
@@ -569,8 +575,9 @@ fn whoever_splits_or_carries_a_shell_begins_again_a_file_that_makes_no_sense() {
     until_drawn(&app.list, "and again", &["2", "4", "3", "1"]);
     until_alone(&mut app);
     app.until_the_shell_answers();
+    rest_the_mouse();
     app.say("grab 40 628");
-    app.until_at("what was pressed", 2);
+    app.until_at("what was pressed, which is first once the mouse has rested", 2);
     for to in ["40 400", "800 15"] {
         app.say(&format!("drag {to}"));
     }
@@ -619,8 +626,9 @@ fn whoever_splits_on_another_machine_begins_its_file_again_too() {
 
     spoil(&there.list);
     until_alone(&mut app);
+    rest_the_mouse();
     app.say("grab 40 628");
-    app.until_at("what was pressed", far(1, 2));
+    app.until_at("what was pressed, which is first once the mouse has rested", far(1, 2));
     for to in ["40 400", "955 15"] {
         app.say(&format!("drag {to}"));
     }
