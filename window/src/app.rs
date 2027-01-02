@@ -271,9 +271,7 @@ impl App {
         let used = self.windows.iter().find(|window| Some(window.id()) == self.used).or_else(|| self.windows.last());
         if saved.born == 0 {
             // The panel, the title bar and the status line are as in that window.
-            let like = used.map(TerminalWindow::saved).or_else(|| self.last.clone());
-            let like = like.or_else(|| self.saved.closed.last().map(|closed| closed.window.clone()));
-            let like = like.unwrap_or_else(SavedWindow::first);
+            let like = used.map_or_else(|| self.remembered(), TerminalWindow::saved);
             (saved.unfolded, saved.other_bar, saved.no_status) = (like.unfolded, like.other_bar, like.no_status);
         }
         let font_size = used.map_or_else(|| self.options.font_size(), TerminalWindow::font_size);
@@ -1175,6 +1173,13 @@ impl ApplicationHandler<AppEvent> for App {
 }
 
 impl App {
+    /// How a window is that opens while there's none: as the last one, or the last that was closed, and as the first of
+    /// somebody if there was never any.
+    fn remembered(&self) -> SavedWindow {
+        let closed = || self.saved.closed.last().map(|closed| closed.window.clone());
+        self.last.clone().or_else(closed).unwrap_or_else(SavedWindow::first)
+    }
+
     /// A click on a button in the title bar of this window, which does there what this key does. It's the window's
     /// own, whichever is in front.
     fn click_bar(&mut self, events: &ActiveEventLoop, id: WindowId, does: Shortcut) {
