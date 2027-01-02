@@ -305,7 +305,7 @@ fn parse(mut arguments: impl Iterator<Item = OsString>) -> Result<Options, Strin
                 let program = options.command.first_mut().ok_or("-e needs a command")?;
                 *program = find(program, &env::var_os("PATH").unwrap_or_default()).into();
             }
-            _ => return Err(format!("unknown argument {}; sofya help app lists them all", argument.display())),
+            _ => return Err(format!("unknown argument {}; sofya --help lists them all", argument.display())),
         }
     }
     Ok(options)

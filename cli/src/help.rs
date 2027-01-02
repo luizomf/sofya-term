@@ -139,6 +139,8 @@ mod tests {
             assert!(crate::commands(word).is_empty(), "{word} is no command, nor the beginning of one");
         }
         assert_eq!(topic("type"), None);
+        let end = "\n\nsofya help commands has the others, and sofya help window what a -t takes.\n";
+        assert!(about("type").ends_with(end) && !about("type").contains("sofya --help"), "where its page sends to");
         // An agent reads one page, and has there how to open a window, type in it, wait and read, and what a -t takes.
         for needed in
             ["$ sofya new-window -dP", "$ sofya type -t %17 --enter", "$ sofya wait-window", "\n  %17  ", "\n  124  "]

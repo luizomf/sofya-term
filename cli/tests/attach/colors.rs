@@ -132,4 +132,21 @@ fn an_error_is_painted_where_it_is_read_and_says_the_same_to_a_script() {
     assert_eq!(alone.end(), Some(2));
     alone.settle();
     assert_eq!(String::from_utf8(alone.log.clone()).unwrap().replace("\r\n", "\n"), seen);
+    // So does the help that a `sofya` with nothing after it prints there.
+    let (_, help) = home.piped(&[]);
+    let mut alone = home.type_with(&[], SIZE, |command| command.env("SOFYA_PANE", "1").stdout(Stdio::null()));
+    assert_eq!(alone.end(), Some(2));
+    alone.settle();
+    let seen = String::from_utf8(alone.log.clone()).unwrap().replace("\r\n", "\n");
+    assert!(seen.contains("\x1b[1m") && bare(&seen) == help && help.starts_with("Sofya Term: "), "{seen:?}");
+}
+
+#[test]
+fn a_session_that_somebody_looks_at_says_so_in_plain_letters() {
+    let home = Home::new("attached-colors");
+    home.open("a", &["/bin/sh", "-c", "echo there; sleep 60"]);
+    let mut outer = home.attach("a", SIZE);
+    outer.see("there");
+    assert_eq!(home.piped(&["ls"]).0, "a: 1 window, 1 awake (attached)\n");
+    assert_eq!(home.seen(&["ls"], &[]).0, "a\x1b[2m: 1 window, 1 awake\x1b[m (attached)\n");
 }

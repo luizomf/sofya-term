@@ -61,19 +61,32 @@ fn bare(painted: &str) -> String {
 fn the_app_paints_its_keys_and_its_help_in_a_terminal_and_nowhere_else() {
     let home = PathBuf::from("/tmp").join(format!("sofya-keys-seen-{}", process::id()));
     fs::DirBuilder::new().mode(0o700).create(&home).unwrap();
-    let piped = |arguments: &[&str]| {
+    let told = |arguments: &[&str]| {
         let mut command = Command::new(env!("CARGO_BIN_EXE_sofya"));
         command.args(arguments).env("SOFYA_STATE_DIR", &home).env("HOME", &home).env_remove("SSH_CONNECTION");
         command.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
-        String::from_utf8(sofya_kernel::output(&mut command).unwrap().stdout).unwrap()
+        let output = sofya_kernel::output(&mut command).unwrap();
+        [output.stdout, output.stderr].map(|said| String::from_utf8(said).unwrap())
     };
+    let piped = |arguments: &[&str]| told(arguments)[0].clone();
     let all = [&["list-keys", "split"][..], &["--help"], &["help", "app"]].map(|arguments| {
         let plain = piped(arguments);
         (arguments, seen(&home, arguments, false), seen(&home, arguments, true), plain)
     });
     let version = (seen(&home, &["--version"], false), piped(&["--version"]));
+    // The app is the only `sofya` that a Mac has, so the pages behind a word are its own too.
+    let pages = [("agents", "To use another window"), ("window", "WINDOW, for -t"), ("commands", "Every command")]
+        .map(|(word, begins)| (word, begins, piped(&["help", word])));
+    let [_, wrong] = told(&["lss"]);
     fs::remove_dir_all(&home).unwrap();
     assert!(version.0 == version.1 && version.1.starts_with("sofya "), "one line, with nothing to paint: {version:?}");
+    for (word, begins, page) in &pages {
+        assert!(page.starts_with(begins), "sofya help {word}: {page}");
+    }
+    assert!(
+        wrong.ends_with("sofya --help lists them all\n"),
+        "where the commands are, and not only its own options: {wrong}"
+    );
     for (arguments, painted, refused, plain) in &all {
         assert!(!plain.contains('\x1b') && plain.lines().count() > 4, "{arguments:?}: {plain}");
         assert_eq!((&bare(painted), refused), (plain, plain), "{arguments:?}: {painted:?}");

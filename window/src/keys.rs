@@ -329,6 +329,8 @@ fn find_elsewhere(key: &Logical, modifiers: ModifiersState) -> Option<Shortcut> 
         (Logical::Character("," | "<"), BOTH) => Shortcut::Reload,
         (Logical::Character("q"), BOTH) => Shortcut::Quit,
         (Logical::Character("/" | "?"), BOTH) => Shortcut::Status,
+        // A Mac has Option for this, which `with_command` gives to no key here.
+        (Logical::Character("b"), modifiers) if modifiers == BOTH | ALT => Shortcut::Row,
         (Logical::Character(digit), ALT) if matches!(digit.as_bytes(), [b'1'..=b'9']) => {
             return find_shortcut(key, ModifiersState::SUPER);
         }
@@ -570,6 +572,9 @@ mod tests {
         assert_eq!(find("/", command | ModifiersState::ALT), Some(Shortcut::Status));
         assert_eq!(find("b", command | ModifiersState::ALT), Some(Shortcut::Row), "the three that show or hide a part");
         assert_eq!(find("b", command | ModifiersState::SHIFT), None, "where it was before, which is free again");
+        for more in [ModifiersState::SHIFT, ModifiersState::CONTROL] {
+            assert_eq!(find("b", command | ModifiersState::ALT | more), None, "only these two: {more:?}");
+        }
         assert_eq!(find("/", command), None, "a program may want it");
         assert_eq!(find(",", command), Some(Shortcut::Settings));
         assert!(!may_repeat(Shortcut::Settings), "a key that is held opens them once");
@@ -622,6 +627,7 @@ mod tests {
         ] {
             assert_eq!(find(key, BOTH), Some(shortcut), "{key}");
         }
+        assert_eq!(find("b", BOTH | ALT), Some(Shortcut::Row), "whatever key a Mac has for it");
         assert_eq!(
             find("[", CONTROL | ModifiersState::SUPER),
             Some(Shortcut::PreviousShell),
