@@ -1504,31 +1504,48 @@ mod tests {
         }
     }
 
+    /// Each of the first with each of the others.
+    fn each_with_both<T>(first: &[T], second: [bool; 2], third: [bool; 2]) -> impl Iterator<Item = (&T, bool, bool)> {
+        first.iter().flat_map(move |one| second.into_iter().flat_map(move |two| third.map(|three| (one, two, three))))
+    }
+
     /// Old news is taken as it happened: all is as if it had been heard before the Enter.
     #[test]
     fn a_stop_from_before_an_enter_ends_as_if_it_had_been_heard_first() {
-        for stop in [done(), asks(), Stop::Error("no".into()), Stop::Idle] {
-            for is_theirs in [false, true] {
-                let run = |is_late: bool| {
-                    let mut stage = Stage::new();
-                    stage.stops(Some(Stop::Idle), 5, 0);
-                    if is_theirs {
-                        stage.touch().enters().leave().stops(None, 10, 0).wait(30).stops(Some(done()), 40, 0);
+        let stops = [done(), asks(), Stop::Error("no".into()), Stop::Idle];
+        // With an agent that speaks and only rang at that end, it began by itself: nobody waits for it.
+        for (stop, is_theirs, rings) in each_with_both(&stops, [false, true], [false, true]) {
+            let run = |is_late: bool| {
+                let mut stage = Stage::new();
+                stage.stops(Some(Stop::Idle), 5, 0);
+                if is_theirs {
+                    stage.touch().enters().leave().stops(None, 10, 0).wait(30).stops(Some(done()), 40, 0);
+                }
+                if rings {
+                    stage.speaks("It is there");
+                }
+                stage.wait(400).heard();
+                let ends = |stage: &mut Stage| {
+                    if rings {
+                        stage.speaks("");
                     }
-                    stage.wait(400).heard();
-                    if is_late {
-                        stage.touch().enters().leave().wait(1).stops(Some(stop.clone()), 900, 300);
-                    } else {
-                        stage.touch().stops(Some(stop.clone()), 900, 300).enters().leave().wait(1);
-                    }
-                    let first = (stage.wait(30).heard(), stage.sign());
-                    stage.stops(None, 950, 0);
-                    let second = (stage.wait(30).heard(), stage.sign());
-                    stage.stops(Some(done()), 990, 0);
-                    (first, second, (stage.wait(300).heard(), stage.sign()))
+                    stage.stops(Some(stop.clone()), 900, 300);
                 };
-                assert_eq!(run(true), run(false), "{stop:?}, of their own agent: {is_theirs}");
-            }
+                if is_late {
+                    stage.touch().enters().leave().wait(1);
+                    ends(&mut stage);
+                } else {
+                    stage.touch();
+                    ends(&mut stage);
+                    stage.enters().leave().wait(1);
+                }
+                let first = (stage.wait(30).heard(), stage.sign());
+                stage.stops(None, 950, 0);
+                let second = (stage.wait(30).heard(), stage.sign());
+                stage.stops(Some(done()), 990, 0);
+                (first, second, (stage.wait(300).heard(), stage.sign()))
+            };
+            assert_eq!(run(true), run(false), "{stop:?}, of their own agent: {is_theirs}, it rings: {rings}");
         }
     }
 
