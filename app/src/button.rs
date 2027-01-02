@@ -67,9 +67,10 @@ pub fn add_button(window: &NSWindow, tell: impl Fn() + 'static) -> bool {
     true
 }
 
-/// Puts the button of this window in its title bar, or takes it out of there. Hiding isn't enough: a window with no
-/// bar has its terminal where the bar was, and for a click in that corner it found what holds a hidden button, and
-/// not the terminal.
+/// Puts the button of this window in its title bar, or takes it out of there.
+///
+/// Hiding isn't enough: a window with no bar has its terminal where the bar was, and for a click in that corner it
+/// found what holds a hidden button, and not the terminal.
 pub fn show_button(window: &NSWindow, shows: bool) {
     let Some(holder) = holder(window) else { return };
     let at = window.titlebarAccessoryViewControllers().iter().position(|one| one.downcast::<Holder>().is_ok());
