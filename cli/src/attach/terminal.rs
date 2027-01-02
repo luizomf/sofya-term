@@ -377,7 +377,7 @@ impl Drop for Terminal {
 }
 
 /// The terminal, opened again: what this one does with it, as never to wait, the shell's own wouldn't notice.
-fn own_file(terminal: BorrowedFd<'_>, more: OFlags) -> io::Result<File> {
+pub fn own_file(terminal: BorrowedFd<'_>, more: OFlags) -> io::Result<File> {
     let flags = OFlags::RDWR | OFlags::NOCTTY | OFlags::CLOEXEC | more;
     let own = ttyname(terminal, vec![]).and_then(|name| open(name.as_c_str(), flags, Mode::empty()));
     // In a container it may have a name that isn't there. Then a slow link holds this program now and then.

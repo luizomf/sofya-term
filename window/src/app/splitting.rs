@@ -1,6 +1,8 @@
 //! Opening a shell beside another in the same window, and making one a window of its own.
 
-use sofya_cli::Order;
+use std::path::PathBuf;
+
+use sofya_cli::{Look, NO_ROOM, Order};
 use sofya_panes::{Side, Spot as Place};
 use winit::{event_loop::ActiveEventLoop, window::WindowId};
 
@@ -9,8 +11,6 @@ use crate::{
     carry::HALF,
     far::{machine_of, number},
 };
-
-const NO_ROOM: &str = "there's no room here for another shell";
 
 impl App {
     /// Opens a shell at this side of the one with the keyboard, in its folder, and goes there.
@@ -27,6 +27,27 @@ impl App {
         } else {
             let new = sofya_cli::split(self.list.here(), spot, self.list.folder_in_sight(&beside));
             new.map_err(Into::into).and_then(|new| self.show(events, new, Some(beside.number)))
+        };
+        self.settle(events, done);
+    }
+
+    /// Says over this pane why something that was asked for in it failed.
+    pub(super) fn complain(&mut self, pane: u32, why: &str) {
+        self.windows.iter_mut().for_each(|window| window.complain(pane, why));
+    }
+
+    /// Opens a file at the right of this shell, on its machine, and goes there.
+    pub(super) fn look(&mut self, events: &ActiveEventLoop, pane: u32, path: PathBuf, line: Option<u32>) {
+        let Some(window) = self.windows.iter().find(|window| window.tab().group().shows(pane)) else { return };
+        let spot = Place { of: pane, whole: false, with: None, side: Side::Right, share: HALF };
+        let look = Look { beside: pane, has_room: window.has_room(spot), path: Some(path), line };
+        let done = if machine_of(pane).is_some() {
+            self.ask_there(pane, |beside| Order::Look(Look { beside, ..look }), Then::Look(pane))
+        } else {
+            match sofya_cli::open_beside(self.list.here(), look) {
+                Ok(new) => self.show(events, new, Some(pane)),
+                Err(why) => return self.complain(pane, &why.to_string()),
+            }
         };
         self.settle(events, done);
     }

@@ -118,6 +118,15 @@ also display
 
 <formats>
 ---
+sofya look [-l LINE] FILE
+
+  -l LINE               the line to go to, in a text
+  FILE                  a picture is drawn: PNG, JPEG, GIF or WebP. A text opens
+                        in your editor, the one in VISUAL or EDITOR, or else in
+                        less. Of anything else it says what it is, and where
+
+q closes a picture. Nothing here runs the file.
+---
 sofya list-windows [-a] [-t SESSION] [-F FORMAT]
 also lsw
 

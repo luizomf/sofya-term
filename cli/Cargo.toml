@@ -10,6 +10,7 @@ publish.workspace = true
 
 [dependencies]
 compact_str.workspace = true
+image.workspace = true
 rustix.workspace = true
 serde.workspace = true
 serde_json.workspace = true

@@ -3,7 +3,6 @@
 use std::fmt::Write;
 
 use crate::{
-    open::decoded,
     painter::Mark,
     row::{Look, rounded, tint, whole},
 };
@@ -53,7 +52,7 @@ pub fn readable(address: &str) -> Shown {
 fn named(address: &str) -> String {
     let is_line = |line: &str| !line.is_empty() && line.bytes().all(|byte| byte.is_ascii_digit());
     let (path, line) = address.rsplit_once('#').filter(|(_, line)| is_line(line)).unzip();
-    let path = decoded(path.unwrap_or(address));
+    let path = sofya_panes::address::decoded(path.unwrap_or(address));
     let mut named = String::new();
     for part in path.utf8_chunks() {
         for character in part.valid().chars() {

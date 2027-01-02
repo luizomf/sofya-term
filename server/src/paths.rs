@@ -79,6 +79,19 @@ impl Looker {
         Ok(cells.map(|(first, end)| found(address(path, *number), first, end - first, terminal.cols().unwrap_or(1))))
     }
 
+    /// The address of a file that a program gave to its text, if what it names is there and on this machine, as for a
+    /// path in the text.
+    pub fn vetted(&mut self, link: &Link) -> Option<Link> {
+        let host = link.address.strip_prefix("file://")?.split('/').next()?;
+        let own = rustix::system::uname();
+        let is_own =
+            ["", "localhost"].contains(&host) || own.nodename().to_bytes().eq_ignore_ascii_case(host.as_bytes());
+        let (path, number) = sofya_panes::address::place(&link.address).filter(|_| is_own)?;
+        let paths = [Some(path).filter(|path| !goes_elsewhere(path))?];
+        self.first(&paths)?;
+        Some(Link { address: address(&paths[0], number), ..*link })
+    }
+
     /// The first of these that exists. None too if that can't be known soon.
     fn first(&mut self, paths: &[PathBuf]) -> Option<usize> {
         if paths.is_empty() {

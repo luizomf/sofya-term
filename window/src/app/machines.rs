@@ -34,6 +34,8 @@ pub(super) enum Then {
         beside: Option<WindowId>,
         from: u32,
     },
+    /// Shows what opened a file beside this pane. If it didn't, that pane says why.
+    Look(u32),
     /// This pane went to sleep, and its user goes on to that one.
     Leave(u32),
     /// Brings back this, now that it's known what is still there.
@@ -273,6 +275,10 @@ impl App {
                         give_up(&why);
                         Ok(())
                     }
+                    Some(why) if let Then::Look(pane) = wait.then => {
+                        self.complain(pane, &why);
+                        Ok(())
+                    }
                     // That machine can't be reached, so the tab comes back as it was last known.
                     Some(_) if matches!(wait.then, Then::Reopen(_)) => self.go_on(events, None, wait, arrival),
                     Some(wrong) => {
@@ -422,6 +428,9 @@ impl App {
             (Then::Leave(slept), _) => self.leave(events, slept),
             (Then::Reopen(closed), _) => self.reopen(events, closed, since).map(drop),
             (Then::Show(spot), Some(pane)) => self.bring(events, pane, spot, arrival),
+            (Then::Look(from), Some(pane)) => {
+                self.bring(events, pane, Spot { from: Some(from), new_tab: false }, arrival)
+            }
             (Then::ShowAfter(..), Some(pane)) if arrival == Arrival::Aside => {
                 self.bring(events, pane, Spot { from: None, new_tab: true }, arrival)
             }

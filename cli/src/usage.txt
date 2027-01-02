@@ -35,6 +35,7 @@ Work in another window
   wait-window           wait until a window is done, or the first of several
   capture-pane          print a window's screen, or its last command's output
   display-message       print one thing about a window, such as how it is
+  look                  show a picture or a text, as a click on a path does
 
 Windows
   list-windows          list a session's windows and how each is; -a for all
