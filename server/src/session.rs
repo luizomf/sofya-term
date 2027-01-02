@@ -524,7 +524,8 @@ impl OnTitleChanged for Effects {
         }
         // In either screen. One that says nothing counts too: it may be of an agent that said something before. Not an
         // empty one, which a program leaves as it ends, and so does one that starts itself again: what comes next says
-        // more.
+        // more, and that an agent was here has to be known once it left. The price is one that empties its title and
+        // never sets another, as when it's hidden in its settings: its last sign stays until it ends.
         if !title.is_empty() {
             self.told.push(Told::Title(str::from_utf8(title).ok().and_then(Titled::of)));
         }

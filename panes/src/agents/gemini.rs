@@ -1,8 +1,8 @@
 //! Gemini CLI. It reports nothing, and says how it is in the title that it gives its window: a sign, two spaces, some
 //! words and the folder, as in `✦  Working… (sofya)`. Only the sign counts, since with `ui.showStatusInTitle` the words
 //! are what it thinks about. With `ui.dynamicWindowTitle` off the title has no sign: what it said before is taken back
-//! then, and it's a program that doesn't say how it is. None of that is promised, and so it is with a later version
-//! that says it in another way: silent here, and not wrong.
+//! then, and it's a program that doesn't say how it is. With `ui.hideWindowTitle` it sets none at all. None of that is
+//! promised, and so it is with a later version that says it in another way: silent here, and not wrong.
 //!
 //! "Action Required" is also what it says 30 seconds after a command of it last printed something, whoever that waits
 //! for.

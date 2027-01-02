@@ -212,7 +212,8 @@ of other agents are as with the others, and there's nothing to set up.
 - It says that it's ready after a request that failed, as after an answer, so that reads as done. And in a folder that's new to it, while it asks
   whether you trust that: answer it yourself before another agent gives it work.
 - **With its title turned off it says nothing more,** and another agent has to [wait until it's quiet](#a-program-that-doesnt-say-how-it-is): that's
-  `ui.dynamicWindowTitle` or `ui.hideWindowTitle` in `~/.gemini/settings.json`. It can still notify you then, with `general.enableNotifications`.
+  `ui.dynamicWindowTitle` or `ui.hideWindowTitle` in `~/.gemini/settings.json`. If you hide it in `/settings`, quit Gemini and start it again, or
+  its last sign stays. It can still notify you then, with `general.enableNotifications`.
 - Sofya takes such a title only from a program named `gemini`, while it's the one in front. Started by `npx` or by a script that stays in
   front of it, or at the other end of an `ssh`, it's a program that doesn't say how it is.
 

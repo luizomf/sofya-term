@@ -11,7 +11,6 @@ some seconds. Prints one line of JSON.
 from __future__ import annotations
 
 import json
-import subprocess
 import sys
 import time
 from pathlib import Path
@@ -34,7 +33,7 @@ AGAIN = 8
 WORD = "pineapple"
 # A command that outlives the turn that began it, and shows that it still runs. Some agents run a command in a shell of
 # their own, which is no process.
-LASTS = "while true; do touch alive; sleep 1; done"
+LASTS = "while [ ! -e enough ]; do touch alive; sleep 1; done"
 
 
 class Round:
@@ -151,7 +150,7 @@ class Round:
         return until(lambda: alive.exists() and alive.stat().st_mtime_ns != before, 3)
 
     def end_command(self) -> None:
-        subprocess.run(["pkill", "-f", "touch alive"], check=False)
+        (self.folder / "enough").touch()
 
     def command_left(self) -> None:
         """A turn that ends while a command that it began goes on."""
@@ -180,39 +179,48 @@ class Round:
         asked.start(f"Say {OTHER}", self.agent.helper)
         if asked.is_done() is None:
             return self.note("leaves an agent", "has no tool for one", "-")
-        own, other = self.after_start()
-        if other is None:
+        own, others = self.after_start()
+        if not others:
             cant("the agent that it started asked the model nothing")
         if own is None:
             self.note("leaves an agent", "waits for the other", self.window.shown())
         else:
             self.window.shown()
+            own.say("It is at it.")
             for _ in range(AGAIN):
-                own.say("It is at it.")
-                own = self.model.next(STAYS)
-                if own is None:
+                asked = self.model.next(STAYS)
+                if asked is None:
                     break
+                if WORD in asked.said:
+                    asked.say("It is at it.")
+                else:
+                    others.append(asked)
             self.note("leaves an agent", "answered, another works", self.window.shown(after="working"))
-        other.say("Seen.")
+        for other in others:
+            other.say("Seen.")
         return self.settle()
 
-    def after_start(self) -> tuple[Asked | None, Asked | None]:
-        """What the agent itself asks next, and what the one that it started asks. The first has all that was said."""
-        own = other = None
+    def after_start(self) -> tuple[Asked | None, list[Asked]]:
+        """What the agent itself asks next, which has all that was said, and what is asked for the one that it started.
+
+        That can be more than one request, such as one for a title, and all are held: an answer to the wrong one would
+        end the other agent's work.
+        """
+        own, others = None, []
         has_allowed = False
         end = time.monotonic() + ASKS_MODEL
-        while time.monotonic() < end and not (own and other):
+        while time.monotonic() < end and not (own and others):
             asked = self.model.next(WAITS_FOR_ITS_USER)
             if asked is not None and WORD in asked.said:
                 own = asked
             elif asked is not None:
-                other = asked
-            elif own or other:
+                others.append(asked)
+            elif own or others:
                 break
             elif not has_allowed:
                 self.window.person.press(self.agent.yes)
                 has_allowed = True
-        return own, other
+        return own, others
 
     def way_back(self) -> None:
         self.window.lose_its_shell()

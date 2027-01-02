@@ -35,7 +35,13 @@
     }
   },
   "grok": {
-    "version": "1.0.120"
+    "version": "1.0.120",
+    "accepted": {
+      "leaves an agent": {
+        "shown": "working",
+        "why": "it says that it works for as long as what it left goes on, though its turn is over"
+      }
+    }
   },
   "crush": {
     "version": "1.2.1",
