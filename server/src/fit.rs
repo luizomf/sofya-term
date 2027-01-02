@@ -8,7 +8,8 @@
 //! first, and on a busy machine anything does. It draws nothing again then, and what would be erased is the line itself.
 //! So the size waits much longer for that word, but only of a shell that has one: the last that it said of a command is
 //! that one ended. A shell whose marks tell of prompts alone never says so, nor does one inside a command of another,
-//! and for those the size would be late for nothing, and erase what the command printed meanwhile.
+//! and for those the size would be late for nothing, and erase what the command printed meanwhile. Nor is there a word
+//! to wait for once the shell draws on in that row: it's back in its line editor, which took the Enter for itself.
 
 use std::time::{Duration, Instant};
 
@@ -91,6 +92,15 @@ impl Fit {
             && !self.silent
         {
             self.owes = Owes::Word(since);
+        }
+    }
+
+    /// The cursor is elsewhere in a row, with the shell still at its prompt. If it had ended the row of its line, it
+    /// drew on without a word: its line editor took the Enter for itself, as a key that asks something does, and shows
+    /// its prompt again. It runs no line, and draws once more for a size, which waits no longer than for any line.
+    pub const fn draw_on(&mut self) {
+        if let Owes::Word(since) = self.owes {
+            self.owes = Owes::Line(since);
         }
     }
 
@@ -203,6 +213,13 @@ mod tests {
         with_a_line(&mut fit, 110, now);
         fit.end_row();
         assert_eq!(fit.take(false, late + SETTLING), Some(size(110)), "a program waits for nothing");
+
+        with_a_line(&mut fit, 120, now);
+        fit.draw_on(); // the line as it was typed
+        fit.end_row();
+        assert_eq!(fit.take(true, late), None);
+        fit.draw_on();
+        assert_eq!(fit.take(true, late), Some(size(120)), "its line editor took the Enter, and shows its prompt again");
     }
 
     #[test]

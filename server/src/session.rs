@@ -1706,6 +1706,8 @@ impl<'a> Session<'a> {
         let (at_prompt, now) = (self.terminal.is_cursor_at_prompt()?, Instant::now());
         if at_prompt && self.terminal.cursor_x()? == 0 {
             self.fit.end_row();
+        } else if at_prompt {
+            self.fit.draw_on();
         }
         let Some(size) = self.fit.take(at_prompt, now) else { return Ok(()) };
         if at_prompt && [size.cols, size.rows] != [self.size.cols, self.size.rows] {

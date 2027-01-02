@@ -885,6 +885,33 @@ fn a_size_waits_no_longer_for_a_shell_that_has_not_read_its_line() {
     assert!(screen.contains("30 60\nover\n"), "the size was there before the shell went on: {screen}");
 }
 
+/// A key of the line editor may ask something, under the line, and take the Enter that answers it: the row ended,
+/// and the shell runs nothing. It shows its prompt again, so the size waits no longer for a word, and the next command
+/// has it.
+#[test]
+fn a_size_waits_no_longer_once_the_line_editor_took_the_enter_for_itself() {
+    let home = Home::new("asks");
+    let pane = home.open(&[]);
+    let mut window = home.talk(pane);
+    let size = |cols| Size { cols, rows: 30, ..SIZE };
+    window.attach(size(100));
+    let mut talk = home.talk(pane);
+    // Slow to draw again, so that the row is seen as it ended.
+    let asks = "asks() { print; read -k 1; sleep 0.2; zle reset-prompt }; zle -N asks; bindkey '^X' asks";
+    assert_eq!(talk.give(asks), Stop::Ended(0));
+    window.ask(&Request::Key(Key { ctrl: true, code: "KeyX".into(), plain: Some('x'), text: None, ..enter() }));
+    thread::sleep(Duration::from_millis(300));
+    window.ask(&Request::Key(enter()));
+    thread::sleep(Duration::from_millis(30));
+    window.ask(&Request::Resize(size(60)));
+    thread::sleep(Duration::from_millis(1200));
+    window.ask(&Request::Text("stty size; echo over".into()));
+    window.ask(&Request::Key(enter()));
+    home.wait_to_see(pane, "\nover\n");
+    let screen = talk.capture(Part::Rows([None, None]));
+    assert!(screen.contains("30 60\nover\n"), "{screen}");
+}
+
 #[test]
 fn a_command_runs_with_the_size_that_came_before_it() {
     let home = Home::new("before");
