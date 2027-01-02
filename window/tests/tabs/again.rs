@@ -85,6 +85,9 @@ fn an_app_that_starts_again_knows_whose_the_work_is() {
         let log = app.folder.join(session);
         app.run(&["new", "-d", "-s", session, "/bin/sh", agent.to_str().unwrap(), log.to_str().unwrap()]);
         until("it's there", || log.exists(), String::new);
+        // On a Mac each `/bin/sh` is `sh` for a moment and then `bash`. A call has the name that its server told last.
+        let name = || app.list.status(pane).unwrap()?.programs.into_iter().next();
+        until("its server knows its name", || name().as_deref() == Some("bash"), || format!("{:?}", name()));
         app.call_panel();
         app.say(&format!("text {session}"));
         app.until("they have been in both", &[session], pane);
