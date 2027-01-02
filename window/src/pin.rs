@@ -62,7 +62,7 @@ pub fn band(row: i16, scale: f32) -> i16 {
 }
 
 /// How much of a window this wide the tabs have, with this much for a panel beside the terminal: up to that panel, or
-/// up to the icon, which ends where the last tab did.
+/// up to the icon and the space before it.
 pub fn before(width: u32, aside: u32, scale: f32) -> u32 {
     width.saturating_sub(aside.max(whole((DRAWING + BEFORE + CORNER) * scale).unsigned_abs().into()))
 }
