@@ -15,7 +15,7 @@ use serde_json::Value;
 use sofya_panes::{Former, List, Pane, Spot as Place, Window, Windows, replace};
 use winit::dpi::{PhysicalPosition, PhysicalSize};
 
-use crate::Outcome;
+use crate::{Outcome, system};
 
 /// How long an app that quits may take to release the file.
 const PATIENCE: Duration = Duration::from_millis(500);
@@ -207,6 +207,13 @@ pub struct SavedWindow {
     /// The index of the tab in front.
     pub front: usize,
     pub tabs: Vec<SavedTab>,
+}
+
+impl SavedWindow {
+    /// How a window is that has no other to be like: the first one of somebody who never had any.
+    pub fn first() -> Self {
+        Self { other_bar: system::FIRST_BAR != system::BAR, ..Self::default() }
+    }
 }
 
 /// Tabs that were closed together: one of a window, or all of them.

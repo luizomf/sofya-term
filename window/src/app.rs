@@ -272,8 +272,8 @@ impl App {
         if saved.born == 0 {
             // The panel, the title bar and the status line are as in that window.
             let like = used.map(TerminalWindow::saved).or_else(|| self.last.clone());
-            let like =
-                like.or_else(|| self.saved.closed.last().map(|closed| closed.window.clone())).unwrap_or_default();
+            let like = like.or_else(|| self.saved.closed.last().map(|closed| closed.window.clone()));
+            let like = like.unwrap_or_else(SavedWindow::first);
             (saved.unfolded, saved.other_bar, saved.no_status) = (like.unfolded, like.other_bar, like.no_status);
         }
         let font_size = used.map_or_else(|| self.options.font_size(), TerminalWindow::font_size);
@@ -1035,7 +1035,7 @@ impl ApplicationHandler<AppEvent> for App {
                 let _ = pane.parse().map(|pane| self.show(events, pane, from.map(|from| self.tab_for(pane, from))));
                 self.settle(events, Ok(()));
             }
-            AppEvent::Pin(id) => self.click_pin(events, id),
+            AppEvent::Clicked(id, does) => self.click_bar(events, id, does),
             AppEvent::Dropped(id, pieces, at) => {
                 if let Some(window) = self.windows.iter_mut().find(|window| window.id() == id) {
                     window.go_to_drop(at);
@@ -1176,13 +1176,14 @@ impl ApplicationHandler<AppEvent> for App {
 }
 
 impl App {
-    /// A click on the button in the title bar of this window that shows and hides its panel. It's the window's own,
-    /// whichever is in front.
-    fn click_pin(&mut self, events: &ActiveEventLoop, id: WindowId) {
+    /// A click on a button in the title bar of this window, which does there what this key does. It's the window's
+    /// own, whichever is in front.
+    fn click_bar(&mut self, events: &ActiveEventLoop, id: WindowId, does: Shortcut) {
         self.calls.use_it();
         self.note_hands();
         self.end_walk();
-        let wish = self.windows.iter_mut().find(|window| window.id() == id).and_then(TerminalWindow::click_pin);
+        let window = self.windows.iter_mut().find(|window| window.id() == id);
+        let wish = window.and_then(|window| window.click_bar(does));
         self.grant(events, id, wish);
     }
 

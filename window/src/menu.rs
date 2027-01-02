@@ -255,6 +255,25 @@ const NAMED: [(NamedKey, char); 9] = [
     (NamedKey::PageDown, '\u{f72d}'),
 ];
 
+/// What a menu calls this, for something else that does the same.
+pub fn name(shortcut: Shortcut) -> Option<&'static str> {
+    fn among(rows: &'static [Row], shortcut: Shortcut) -> Option<&'static str> {
+        rows.iter().find_map(|row| match row {
+            Press(name, its) if *its == shortcut => Some(*name),
+            Menu(_, rows) => among(rows, shortcut),
+            _ => None,
+        })
+    }
+    MENUS.iter().find_map(|(_, rows)| among(rows, shortcut))
+}
+
+/// Its key as a menu shows it, such as `⇧⌘S`. Empty if it has none with Command.
+pub fn hint(shortcut: Shortcut) -> String {
+    let Keys::Command { key, shift, option, control } = key(shortcut) else { return String::new() };
+    let held = [(control, '⌃'), (option, '⌥'), (shift, '⇧'), (true, '⌘')];
+    held.into_iter().filter(|(is_held, _)| *is_held).map(|(_, sign)| sign).chain([key.to_ascii_uppercase()]).collect()
+}
+
 /// The key with Command that does this. Of two, the one with fewer modifiers, and of two letters the later one: S for
 /// the panel at the side, and not P.
 fn key(shortcut: Shortcut) -> Keys {

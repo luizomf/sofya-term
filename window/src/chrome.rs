@@ -18,6 +18,7 @@ use crate::{
     address, block,
     dots::{self, Said},
     header::{self, Button},
+    keys::Shortcut,
     layout::{Floor, Layout, Line, Place},
     line,
     painter::Mark,
@@ -219,9 +220,9 @@ impl Chrome {
     pub fn new(
         window: Arc<Window>,
         take_drop: impl Fn(Vec<Piece>, [f64; 2]) + Send + 'static,
-        pin: impl Fn() + 'static,
+        click: impl Fn(Shortcut) + 'static,
     ) -> Self {
-        system::dress_new(&window, take_drop, pin);
+        system::dress_new(&window, take_drop, click);
         Self {
             window,
             pinned: false,

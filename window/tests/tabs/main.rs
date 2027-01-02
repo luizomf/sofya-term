@@ -20,6 +20,7 @@ mod far;
 mod fence;
 mod files;
 mod going;
+mod kit;
 mod late;
 mod leaves;
 mod leaving;
@@ -30,7 +31,6 @@ mod menus;
 mod output;
 mod pages;
 mod passing;
-mod pin;
 mod recent;
 mod refused;
 mod respawn;
@@ -141,7 +141,13 @@ impl App {
         Self::open_with(name, |_| ())
     }
 
-    /// `prepare` may put something in its folder before it begins.
+    /// As somebody who never had a window of it: the first one has its title bar on a Mac.
+    fn open_first(name: &str) -> Self {
+        Self::open_with(name, |folder| fs::remove_file(folder.join("windows.json")).unwrap())
+    }
+
+    /// `prepare` may put something in its folder before it begins. These tests count the rows of a window with no
+    /// title bar, and click in them, so the app begins as for somebody whose last window had none.
     fn open_with(name: &str, prepare: impl FnOnce(&Path)) -> Self {
         assert!(PathBuf::from(SOFYA).with_file_name("sofya-server").exists(), "cargo build -p sofya-server first");
         // Short, since the path of a socket has at most 104 bytes.
@@ -150,6 +156,7 @@ impl App {
         DirBuilder::new().mode(0o700).create(&folder).unwrap();
         let folder = folder.canonicalize().unwrap();
         fs::create_dir(folder.join("home")).unwrap();
+        fs::write(folder.join("windows.json"), r#"{"last":{}}"#).unwrap();
         prepare(&folder);
         let process = Self::start(&folder);
         let list = List::at(&folder).unwrap();
