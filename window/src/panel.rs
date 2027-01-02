@@ -242,6 +242,7 @@ impl Panel {
     pub fn pin(&mut self, pinned: bool) {
         if let Some(open) = &mut self.open {
             open.pinned = pinned;
+            open.menu = None; // it was beside a row that is elsewhere now
         }
         self.settle();
     }
