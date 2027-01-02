@@ -20,7 +20,7 @@ const ENDINGS: [&str; 39] = [
     "us", "uy", "xyz",
 ];
 /// Characters that are never part of an address. The first is an empty cell.
-const EDGES: [char; 14] = ['\0', ' ', '\t', '"', '\'', '`', '<', '>', '{', '}', '|', '│', '┃', '║'];
+pub const EDGES: [char; 14] = ['\0', ' ', '\t', '"', '\'', '`', '<', '>', '{', '}', '|', '│', '┃', '║'];
 
 pub fn selected(terminal: &Terminal<'_>) -> Result<Option<String>> {
     let Some(selection) = terminal.selection()? else { return Ok(None) };
@@ -306,7 +306,7 @@ fn after(terminal: &Terminal<'_>, mut index: u32, text: &str, cols: u16) -> Resu
 }
 
 /// Drops the punctuation of the sentence around it.
-fn without_punctuation(mut address: &str) -> &str {
+pub fn without_punctuation(mut address: &str) -> &str {
     let mut left = address.chars();
     while let Some(last) = left.next_back() {
         let opened = |open: char| address.matches(open).count() >= address.matches(last).count();
@@ -327,7 +327,7 @@ fn place(index: u32, cols: u16) -> [u16; 2] {
     [index % u32::from(cols), index / u32::from(cols)].map(|at| u16::try_from(at).unwrap_or(u16::MAX))
 }
 
-fn found(address: String, first: u32, cells: u32, cols: u16) -> Link {
+pub fn found(address: String, first: u32, cells: u32, cols: u16) -> Link {
     Link { address, start: place(first, cols), cells: u16::try_from(cells).unwrap_or(u16::MAX) }
 }
 

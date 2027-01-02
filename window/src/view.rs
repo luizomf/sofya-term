@@ -218,7 +218,7 @@ impl View {
     /// Whether the frame already shows what this leads to.
     pub fn send(&self, request: &Request) -> bool {
         self.link.as_ref().is_some_and(|link| {
-            self.finds.update(|finds| finds + usize::from(matches!(request, Request::Find(_))));
+            self.finds.update(|finds| finds + usize::from(matches!(request, Request::Find(_) | Request::FindAny(_))));
             self.pasted
                 .update(|pasted| if matches!(request, Request::Paste(_)) { Some(Instant::now()) } else { pasted });
             link.send(request)
@@ -1103,9 +1103,9 @@ mod tests {
     #[test]
     fn what_was_selected_is_owed_until_the_answer_after_it() {
         let (mut view, _server, _told) = open();
-        view.send(&Request::Find([1, 1])); // the mouse is over something
+        view.send(&Request::FindAny([1, 1])); // the mouse is over something
         view.ask_selected();
-        view.send(&Request::Find([2, 1]));
+        view.send(&Request::FindAny([2, 1]));
         assert!(view.hears_of_link() && view.owes_selected.is_some(), "that was asked before");
         assert!(!view.hears_of_link() && view.owes_selected.is_none(), "nothing was selected");
         assert!(view.hears_of_link());

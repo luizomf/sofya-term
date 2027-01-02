@@ -83,6 +83,7 @@ use crate::{
     marks,
     mouse::{self, Mouse},
     outgoing::{Given, Outgoing},
+    paths::Looker,
     resume,
     screen::{GridChanges, GridReader},
     search::Search,
@@ -719,6 +720,7 @@ struct Session<'a> {
     shut_until: Option<Instant>,
     /// What clients that don't show the screen are told.
     watched: Watched,
+    looker: Looker,
     talk: Talk,
     /// What the programs that were started here sign the way back with, new for each start, and the time of the last
     /// one that was signed with it. None once too many of those were about `strangers`: see `resume::STRANGERS`.
@@ -837,6 +839,7 @@ impl<'a> Session<'a> {
             too_many: false,
             shut_until: None,
             watched: Watched::default(),
+            looker: Looker::default(),
             typed_at: now,
             is_busy: false,
             talk: Talk::default(),
@@ -1300,6 +1303,7 @@ impl<'a> Session<'a> {
                 }
             }
             Request::Find(at) => client.tell(&Reply::Link(words::link(&self.terminal, at)?))?,
+            Request::FindAny(at) => client.tell(&Reply::Link(self.link_at(at)?))?,
             Request::Focus(focused) => self.focus(focused)?,
             Request::Resize(size) => self.resize(size)?,
             Request::Clear => self.clear()?,
