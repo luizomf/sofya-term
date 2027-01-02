@@ -483,7 +483,8 @@ impl App {
         // Another machine takes a moment to report that a window woke there, and the tab that has it knows already.
         let views = self.tabs().flat_map(|tab| &tab.views).filter(|view| view.is_awake());
         let shown: HashSet<_> = views.map(|view| view.pane.number).collect();
-        let next = back::before(&panes, &here.session, |pane| shown.contains(&pane) || self.list.is_awake(pane));
+        let is_awake = |pane| self.list.is_awake_for_a_visit(pane, shown.contains(&pane).then_some(true));
+        let next = back::before(&panes, &here.session, is_awake);
         let Some(next) = next else {
             if let Some(window) = self.windows.iter_mut().find(|window| window.view().pane.number == from) {
                 window.remark(back::NO_SESSION.into());
