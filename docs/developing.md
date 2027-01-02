@@ -69,6 +69,11 @@ Codex 0.180.0
 It takes Docker and some fifteen minutes, and costs nothing: a made-up model (`tools/agents/model.py`) answers, and only when the round says so,
 which is how the round knows how the agent truly is. Each agent runs in a container with no network, no key and none of your folders.
 
+What installs an agent is somebody else's program, and it runs as root in a container of its own. That one reaches the internet, but neither
+your machine nor its neighbours, in your network or in a VPN, and has no right to change that (`tools/agents/wall.py`). Names are resolved by
+1.1.1.1 and 8.8.8.8, since your own resolver is often your router, so a network that blocks those can't install. Each run first tries the wall
+itself, and `just test-agents --wall` does only that, in seconds.
+
 `tools/agents/tried.json` has the version of each that was tried last, and what is accepted though it isn't right, with the reason, such as an
 agent that says nothing of its failures. When anything else differs, the command names the agent, both versions and the step, and fails:
 

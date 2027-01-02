@@ -3,8 +3,8 @@
     python3 tools/agents/try.py [--as-tried] [--built] [--accept] [--quiet] [NAME ...]
 
 `just test-agents` runs this. It takes Docker and nothing else: each agent is installed in an image of its own, at its
-current version, and runs in a container with no network, no key and none of your folders. What it asks goes to
-`model.py`, and `round.py` says which steps are tried.
+current version, and runs in a container with no network, no key and none of your folders. What installs it reaches the
+internet and nothing of yours (`wall.py`). What it asks goes to `model.py`, and `round.py` says which steps are tried.
 
 `tried.json` has the version of each agent that was tried last, and what is accepted though it isn't right, with the
 reason. Whatever else isn't as it should be is said at the end, and then this ends with 1. A step that differs is tried
@@ -15,6 +15,7 @@ that has no version to take, as without Docker or a network. What each round fou
 --built      don't build Sofya for Linux again
 --accept     write the versions that were tried to `tried.json`, for the agents whose signs are as before
 --quiet      print only what changed
+--wall       only see that what installs an agent reaches the internet, and neither this machine nor its neighbours
 --docs       only see that `docs/agents.md` names the versions of `tried.json`, which `just check` asks
 """
 
@@ -32,14 +33,12 @@ from typing import Any
 
 from agents import AGENTS
 from sofya import UNTRIED
+from wall import BASE, LIMITS, TryError, docker, holds, wall
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 TRIED = HERE / "tried.json"
 KEPT = ROOT / "target/agents"
-BASE = "sofya-agents"
-# For each container: an agent and its tools fit, and one that runs away can't take the machine.
-LIMITS = ["--memory", "4g", "--pids-limit", "2000", "--cpus", "2"]
 # How many agents are tried at a time.
 AT_ONCE = int(os.environ.get("AT_ONCE", "3"))
 # How each agent truly is at each step, unless `tried.json` says otherwise, and what Sofya should show then.
@@ -79,17 +78,6 @@ Result = dict[str, Any]
 Tried = dict[str, dict[str, Any]]
 
 
-class TryError(Exception):
-    pass
-
-
-def docker(*arguments: str, given: bytes | None = None) -> str:
-    done = subprocess.run(["docker", *arguments], input=given, capture_output=True, check=False)
-    if done.returncode:
-        raise TryError(done.stderr.decode().strip()[-2000:])
-    return done.stdout.decode()
-
-
 def scripts() -> bytes:
     """What runs in a container, as an archive: Docker on a Mac keeps every file of a shared folder open."""
     archive = io.BytesIO()
@@ -110,22 +98,23 @@ def in_container(image: str, network: str, volume: str, *command: str) -> str:
         docker("rm", "-f", container)
 
 
-def versions(names: list[str], tried: Tried, *, as_tried: bool) -> dict[str, tuple[str, str]]:
+def versions(names: list[str], tried: Tried, walled: str, *, as_tried: bool) -> dict[str, tuple[str, str]]:
     """The version of each to try and the command that installs it, or why it waits."""
     words = [f"{name}={tried[name]['version']}" if as_tried and name in tried else name for name in names]
-    lines = in_container(BASE, "bridge", "/target", "python3", "/lab/versions.py", *words).splitlines()
+    lines = in_container(BASE, walled, "/target", "python3", "/lab/versions.py", *words).splitlines()
     return {name: (version, command) for name, version, command in map(json.loads, lines)}
 
 
-def image_of(name: str, version: str, install: str) -> str:
+def image_of(walled: str, name: str, version: str, install: str) -> str:
     """Makes the image with this version of the agent, unless it's there, and drops those of its other versions.
 
-    What installs it is somebody else's program too, so it runs within the same limits, and not in a build.
+    What installs it is somebody else's program too, so it runs within the same limits, behind the wall, and not in a
+    build.
     """
     image = f"sofya-agent-{name}:{version}"
     others = docker("images", "--format", "{{.Repository}}:{{.Tag}}", f"sofya-agent-{name}").split()
     if image not in others:
-        container = docker("create", *LIMITS, BASE, "sh", "-c", install).strip()
+        container = docker("create", "--network", walled, *LIMITS, BASE, "sh", "-c", install).strip()
         try:
             docker("start", "-a", container)
             docker("commit", container, image)
@@ -195,16 +184,15 @@ def table(name: str, version: str, result: Result, tried: Tried, found: dict[str
     return "\n".join(lines)
 
 
-def build(names: list[str], tried: Tried, flags: set[str]) -> tuple[str, dict[str, tuple[str, str]]]:
-    """Sofya for Linux and the image that all agents share. Gives the volume with the first, and what to try."""
+def build(flags: set[str]) -> str:
+    """Sofya for Linux, and gives the volume with it."""
     if "--built" not in flags:
         # What a build says is of interest only when it fails.
         built = subprocess.run([ROOT / "tools/linux.sh", "build"], capture_output=True, check=False)
         if built.returncode:
             raise TryError(built.stderr.decode()[-3000:])
     target = subprocess.run([ROOT / "tools/linux.sh", "target"], capture_output=True, text=True, check=True).stdout
-    docker("build", "-q", "-t", BASE, str(HERE))
-    return f"{target.strip()}:/target:ro", versions(names, tried, as_tried="--as-tried" in flags)
+    return f"{target.strip()}:/target:ro"
 
 
 def check_docs(tried: Tried) -> None:
@@ -222,9 +210,15 @@ def main() -> None:
     tried: Tried = json.loads(TRIED.read_text())
     if "--docs" in flags:
         return check_docs(tried)
-    volume, chosen = build(names, tried, flags)
-    waits = {name: command for name, (_, command) in chosen.items() if command.startswith("waits:")}
-    images = {name: image_of(name, *chosen[name]) for name in names if name not in waits}
+    docker("build", "-q", "-t", BASE, str(HERE))
+    holds()
+    if "--wall" in flags:
+        return None
+    volume = build(flags)
+    with wall() as walled:
+        chosen = versions(names, tried, walled, as_tried="--as-tried" in flags)
+        waits = {name: command for name, (_, command) in chosen.items() if command.startswith("waits:")}
+        images = {name: image_of(walled, name, *chosen[name]) for name in names if name not in waits}
     with ThreadPoolExecutor(AT_ONCE) as pool:
         rounds = pool.map(lambda name: tried_twice(name, images[name], volume, tried), images)
         results = dict(zip(images, rounds, strict=True))
