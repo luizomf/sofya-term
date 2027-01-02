@@ -4,7 +4,7 @@
 
 `just test-agents` runs this. It takes Docker and nothing else: each agent is installed in an image of its own, at its
 current version, and runs in a container with no network, no key and none of your folders. What installs it reaches the
-internet and nothing of yours (`wall.py`). What it asks goes to `model.py`, and `round.py` says which steps are tried.
+internet and no private address (`wall.py`). What it asks goes to `model.py`, and `round.py` says which steps are tried.
 
 `tried.json` has the version of each agent that was tried last, and what is accepted though it isn't right, with the
 reason. Whatever else isn't as it should be is said at the end, and then this ends with 1. A step that differs is tried
@@ -24,6 +24,7 @@ from __future__ import annotations
 import io
 import json
 import os
+import signal
 import subprocess
 import sys
 import tarfile
@@ -33,7 +34,7 @@ from typing import Any
 
 from agents import AGENTS
 from sofya import UNTRIED
-from wall import BASE, LIMITS, TryError, docker, holds, wall
+from wall import BASE, LIMITS, OWNER, TryError, behind_wall, docker, holds
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
@@ -87,25 +88,31 @@ def scripts() -> bytes:
     return archive.getvalue()
 
 
-def in_container(image: str, network: str, volume: str, *command: str) -> str:
-    """What this prints in a new container of that image, which is gone after it."""
-    made = docker("create", "--network", network, *LIMITS, "-u", "me", "-w", "/home/me", "-v", volume, image, *command)
-    container = made.strip()
+def said_by(container: str) -> str:
+    """What one prints that has our scripts and wasn't started yet."""
+    docker("cp", "-", f"{container}:/lab", given=scripts())
+    return docker("start", "-a", container)
+
+
+def in_container(image: str, volume: str, *command: str) -> str:
+    """What this prints in a new container of that image with no network, which is gone after it."""
+    alone = ["--network", "none", *LIMITS, "-u", "me", "-w", "/home/me"]
+    container = docker("create", *alone, "-v", volume, image, *command).strip()
     try:
-        docker("cp", "-", f"{container}:/lab", given=scripts())
-        return docker("start", "-a", container)
+        return said_by(container)
     finally:
         docker("rm", "-f", container)
 
 
-def versions(names: list[str], tried: Tried, walled: str, *, as_tried: bool) -> dict[str, tuple[str, str]]:
+def versions(names: list[str], tried: Tried, *, as_tried: bool) -> dict[str, tuple[str, str]]:
     """The version of each to try and the command that installs it, or why it waits."""
     words = [f"{name}={tried[name]['version']}" if as_tried and name in tried else name for name in names]
-    lines = in_container(BASE, walled, "/target", "python3", "/lab/versions.py", *words).splitlines()
+    with behind_wall("-u", "me", "-w", "/home/me", BASE, "python3", "/lab/versions.py", *words) as container:
+        lines = said_by(container).splitlines()
     return {name: (version, command) for name, version, command in map(json.loads, lines)}
 
 
-def image_of(walled: str, name: str, version: str, install: str) -> str:
+def image_of(name: str, version: str, install: str) -> str:
     """Makes the image with this version of the agent, unless it's there, and drops those of its other versions.
 
     What installs it is somebody else's program too, so it runs within the same limits, behind the wall, and not in a
@@ -114,12 +121,10 @@ def image_of(walled: str, name: str, version: str, install: str) -> str:
     image = f"sofya-agent-{name}:{version}"
     others = docker("images", "--format", "{{.Repository}}:{{.Tag}}", f"sofya-agent-{name}").split()
     if image not in others:
-        container = docker("create", "--network", walled, *LIMITS, BASE, "sh", "-c", install).strip()
-        try:
+        with behind_wall(BASE, "sh", "-c", install) as container:
             docker("start", "-a", container)
-            docker("commit", container, image)
-        finally:
-            docker("rm", "-f", container)
+            # An image keeps the labels, and what somebody starts from it isn't of this run.
+            docker("commit", "--change", f"LABEL {OWNER}=", container, image)
     for other in others:
         if other != image:
             docker("rmi", other)
@@ -128,7 +133,7 @@ def image_of(walled: str, name: str, version: str, install: str) -> str:
 
 def round_of(name: str, image: str, volume: str) -> Result:
     try:
-        return json.loads(in_container(image, "none", volume, "python3", "/lab/round.py", name))
+        return json.loads(in_container(image, volume, "python3", "/lab/round.py", name))
     except TryError as why:
         steps = [{"step": step, "true": UNTRIED, "shown": "-"} for step in USUAL]
         return {"steps": steps, "untried": [{"steps": list(USUAL), "why": f"the round broke:\n{why}"}]}
@@ -210,15 +215,17 @@ def main() -> None:
     tried: Tried = json.loads(TRIED.read_text())
     if "--docs" in flags:
         return check_docs(tried)
+    # Asked to end, it takes down its walls first, and later it would wait for the rounds.
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
     docker("build", "-q", "-t", BASE, str(HERE))
     holds()
     if "--wall" in flags:
         return None
     volume = build(flags)
-    with wall() as walled:
-        chosen = versions(names, tried, walled, as_tried="--as-tried" in flags)
-        waits = {name: command for name, (_, command) in chosen.items() if command.startswith("waits:")}
-        images = {name: image_of(walled, name, *chosen[name]) for name in names if name not in waits}
+    chosen = versions(names, tried, as_tried="--as-tried" in flags)
+    waits = {name: command for name, (_, command) in chosen.items() if command.startswith("waits:")}
+    images = {name: image_of(name, *chosen[name]) for name in names if name not in waits}
+    signal.signal(signal.SIGTERM, signal.SIG_DFL)
     with ThreadPoolExecutor(AT_ONCE) as pool:
         rounds = pool.map(lambda name: tried_twice(name, images[name], volume, tried), images)
         results = dict(zip(images, rounds, strict=True))
