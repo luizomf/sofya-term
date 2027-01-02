@@ -980,16 +980,18 @@ impl Panel {
         Some([x - open.frame.area[0], y])
     }
 
+    /// Nothing moves under an open menu, as on a Mac. It doesn't close either: a tap with two fingers, which opens it, may
+    /// scroll a little too.
     pub fn scroll(&mut self, down: f32) {
+        if self.open.as_ref().is_some_and(|open| open.menu.is_some()) {
+            return;
+        }
         self.wheel += down;
         let whole = self.wheel.trunc();
         self.wheel -= whole;
         #[expect(clippy::cast_possible_truncation, reason = "a few hundred pixels at a time")]
         let down = whole as i32;
         let (Some(open), Some(look)) = (&mut self.open, &self.look) else { return };
-        if open.menu.take().is_some() {
-            open.drawn = None;
-        }
         let scroll = open.plan.limit(open.scroll.saturating_add(down), open.frame.view(), look);
         if scroll != open.scroll {
             (open.scroll, open.hover, open.drawn) = (scroll, None, None);
