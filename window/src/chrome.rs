@@ -109,7 +109,9 @@ enum Under {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Dragged {
-    Tab,
+    /// The tab in front, and whether it's held yet. Not until the mouse moves, and only if it's still where it was
+    /// pressed: the tabs may change while the button is down, and then another one is there.
+    Tab(bool),
     /// A pane of the session, held this far from its left. None until the mouse moves: a press also shows an order that
     /// waited, which may have another one here.
     Window(u64, Option<f64>),
@@ -305,7 +307,7 @@ impl Chrome {
         let shown = self.rows.shown();
         self.dragged = self.dragged.filter(|dragged| match dragged {
             // A tab came or went, so the one that was dragged may not be in front.
-            Dragged::Tab => shown.tabs.len() == before.tabs.len(),
+            Dragged::Tab(_) => shown.tabs.len() == before.tabs.len(),
             Dragged::Window(id, _) => shown.windows.iter().any(|window| window.id == *id),
             Dragged::Line(..) | Dragged::Pane(_) => true, // the layout knows
         });
@@ -389,7 +391,7 @@ impl Chrome {
     pub fn pulled(&self) -> Option<Pulled> {
         let [_, y] = self.at();
         match self.dragged? {
-            Dragged::Tab => (y > f64::from(2 * self.row().depth())).then_some(Pulled::Tab),
+            Dragged::Tab(_) => (y > f64::from(2 * self.row().depth())).then_some(Pulled::Tab),
             Dragged::Window(..) => {
                 let Floor { at: [_, top], cell: [_, height], .. } = self.layout.floor;
                 (y < f64::from(top - height)).then_some(Pulled::Window)
@@ -726,12 +728,22 @@ impl Chrome {
         }
     }
 
-    /// A click becomes a drag, from where the mouse still is.
+    /// A click becomes a drag, from where the mouse still is. A tab that is no longer there is let go: the one in
+    /// front would jump to the mouse.
     fn take_hold(&mut self) {
-        let Some(Dragged::Window(id, None)) = self.dragged else { return };
-        let index = self.rows.shown().windows.iter().position(|window| window.id == id).unwrap_or(0);
-        let held = self.strip().hold(index, self.mouse.x * self.window.scale_factor());
-        self.dragged = Some(Dragged::Window(id, Some(held)));
+        let x = self.mouse.x * self.window.scale_factor();
+        let Rows { tabs, tab, windows, .. } = self.rows.shown();
+        match self.dragged {
+            Some(Dragged::Tab(false)) => {
+                let is_there = tabs.get(self.row().nearest(x)).is_some_and(|under| under.id == *tab);
+                self.dragged = is_there.then_some(Dragged::Tab(true));
+            }
+            Some(Dragged::Window(id, None)) => {
+                let index = windows.iter().position(|window| window.id == id).unwrap_or(0);
+                self.dragged = Some(Dragged::Window(id, Some(self.strip().hold(index, x))));
+            }
+            _ => {}
+        }
     }
 
     /// Where something that is dragged goes, with the mouse where it is now.
@@ -750,18 +762,20 @@ impl Chrome {
         let x = self.mouse.x * self.window.scale_factor();
         let Rows { tabs, tab, windows, .. } = self.rows.shown();
         let (targets, own, place) = match dragged {
-            Dragged::Tab => (tabs, *tab, self.row().nearest(x)),
+            Dragged::Tab(true) => (tabs, *tab, self.row().nearest(x)),
             Dragged::Window(id, Some(held)) => {
                 let index = windows.iter().position(|window| window.id == id).unwrap_or(0);
                 (windows, id, self.strip().place(index, x - held))
             }
-            Dragged::Window(_, None) | Dragged::Line(..) | Dragged::Pane(_) => return Touch::Taken,
+            Dragged::Tab(false) | Dragged::Window(_, None) | Dragged::Line(..) | Dragged::Pane(_) => {
+                return Touch::Taken;
+            }
         };
         if targets.get(place).is_none_or(|target| target.id == own) {
             return Touch::Taken; // it's there already
         }
         let left = targets.iter().map(|target| target.id).filter(|id| *id != own).take(place).collect();
-        if dragged == Dragged::Tab { Touch::Move(left) } else { Touch::MoveWindow { window: own, left } }
+        if matches!(dragged, Dragged::Tab(_)) { Touch::Move(left) } else { Touch::MoveWindow { window: own, left } }
     }
 
     fn press(&mut self, button: MouseButton) -> Touch {
@@ -781,7 +795,7 @@ impl Chrome {
                 return Touch::Through;
             }
             (Under::Tabs, Some(tab)) => {
-                self.dragged = Some(Dragged::Tab);
+                self.dragged = Some(Dragged::Tab(false));
                 return tab;
             }
             (Under::Windows, Some(Touch::Window(id))) => {

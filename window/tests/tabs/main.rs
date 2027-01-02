@@ -1894,3 +1894,78 @@ fn an_accent_begun_in_the_bar_ends_when_its_user_leaves_it() {
         app.until_written(&there, &wanted);
     }
 }
+
+impl App {
+    /// Three tabs, with the button down on the first of them since before the second ended and a closed one came
+    /// back. The row showed neither until then, as the mouse had just moved, and then both at once: as many tabs as
+    /// before, so nothing tells it that they changed. Returns their names, with the one that came back in front.
+    fn with_a_tab_held(name: &str) -> (Self, Vec<String>) {
+        let mut app = Self::open(name);
+        app.until("it opens", &[&sofya_panes::name_after(Some(&app.folder))], 1);
+        app.until_the_shell_answers();
+        for tabs in [2, 3, 4] {
+            app.open_tab();
+            far::until("another tab", || app.tabs().len() == tabs, || format!("{:?}", app.tabs()));
+            app.until_the_shell_answers();
+        }
+        app.close_tab();
+        far::until("the last is closed", || app.tabs().len() == 3, || format!("{:?}", app.tabs()));
+        let before = app.tabs();
+        app.say("point 159 15"); // for two seconds from now, the row keeps its places: see `still.rs`
+        app.say("grab 160 15");
+        far::until("the first, which was pressed", || app.shown() == Some(1), || format!("{:?}", app.shown()));
+        app.run(&["kill-window", "-t", "%2"]);
+        far::until("the second ended", || app.tabs() == [&*before[0], &before[2]], || format!("{:?}", app.tabs()));
+        app.reopen_tab();
+        far::until("the closed one is back", || app.shown() == Some(5), || format!("{:?}", app.shown()));
+        let tabs = app.tabs();
+        assert_eq!(tabs[..2], [&*before[0], &before[2]], "after the two that were there");
+        (app, tabs)
+    }
+
+    /// Waits for what must not come, and checks that it didn't.
+    fn keeps_its_tabs(&self, tabs: &[String], shown: u64) {
+        thread::sleep(Duration::from_millis(500));
+        assert_eq!((self.tabs(), self.shown()), (tabs.to_vec(), Some(shown)), "each tab stays where it was");
+    }
+}
+
+/// A press on a tab was the start of a drag, and winit tells the place of the mouse once more with the release. By
+/// then the tab in front may be another one, and it went to where the mouse was.
+#[test]
+fn a_click_on_a_tab_moves_none_though_the_tabs_changed_while_the_button_was_down() {
+    let (mut app, tabs) = App::with_a_tab_held("tab-held");
+    app.say("release 160 15");
+    app.keeps_its_tabs(&tabs, 5);
+}
+
+/// No hand is still, and the tab under it is not the one in front any more.
+#[test]
+fn a_hand_that_moves_a_little_on_a_tab_takes_no_other_along() {
+    let (mut app, tabs) = App::with_a_tab_held("tab-let-go");
+    app.say("drag 161 15");
+    app.keeps_its_tabs(&tabs, 5);
+    app.say("drag 700 15");
+    app.keeps_its_tabs(&tabs, 5);
+    app.say("release 700 15");
+    app.keeps_its_tabs(&tabs, 5);
+}
+
+/// The hold begins where the tab was pressed, and not where the mouse is by then.
+#[test]
+fn a_tab_goes_along_its_row_with_the_mouse_even_in_one_far_move() {
+    let mut app = App::open("tab-far");
+    let here = sofya_panes::name_after(Some(&app.folder));
+    app.until("it opens", &[&here], 1);
+    app.until_the_shell_answers();
+    app.open_tab();
+    far::until("another tab", || app.tabs().len() == 2, || format!("{:?}", app.tabs()));
+    app.until_the_shell_answers();
+    let other = app.tabs()[1].clone();
+    app.say("grab 240 15");
+    far::until("the first, which was pressed", || app.shown() == Some(1), || format!("{:?}", app.shown()));
+    app.say("drag 720 15");
+    app.until_tabs("it went there", &[&other, &here]);
+    app.say("release 720 15");
+    app.keeps_its_tabs(&[other, here], 1);
+}
