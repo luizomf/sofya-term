@@ -100,6 +100,9 @@ impl Ahead {
     pub fn next(&mut self, terminal: &mut Terminal<'static>, cell: [u16; 2]) -> Result<Option<Rows>> {
         let age = self.age;
         let Some(kept) = self.look(terminal)?.filter(|_| self.age == age) else { return Ok(None) };
+        // The oldest rows may have been dropped since. The terminal has none with those numbers any more.
+        self.held =
+            self.held.start.clamp(kept.away.start, kept.away.end)..self.held.end.clamp(kept.away.start, kept.away.end);
         let Some(wanted) = wanted(&kept, &self.held) else { return Ok(None) };
         let bar = terminal.scrollbar()?;
         let y = |number: u64| usize::try_from(number.saturating_sub(kept.away.start)).unwrap_or(usize::MAX);
@@ -114,7 +117,7 @@ impl Ahead {
         lines.truncate(usize::try_from(wanted.end - wanted.start).unwrap_or(usize::MAX));
         let mut prompts = vec![];
         for number in wanted.clone() {
-            let y = u32::try_from(number - kept.away.start).unwrap_or(u32::MAX);
+            let y = u32::try_from(y(number)).unwrap_or(u32::MAX);
             let row = terminal.grid_ref(Point::Screen(Coordinate { x: 0, y }))?.row()?;
             if row.semantic_prompt()? == RowSemanticPrompt::Prompt {
                 prompts.push(number);
@@ -354,6 +357,72 @@ mod tests {
             most = most.max(ahead.held.end - ahead.held.start);
         }
         assert!((2000..=most_rows(400) as u64).contains(&most), "{most}");
+    }
+
+    /// As after "scroll to the top" in a long log, while a program prints a line now and then. The terminal drops the
+    /// oldest rows some hundreds at a time, and the window had fewer than that. An error here ends the server.
+    #[test]
+    fn rows_that_were_dropped_are_not_asked_of_the_terminal() {
+        for (cols, rows) in [(200, 50), (120, 90), (200, 30), (80, 24)] {
+            let mut terminal = Terminal::new(cols, rows).unwrap();
+            terminal.set_scrollback_max_bytes(Some(usize::MAX)).unwrap();
+            terminal.set_scrollback_max_lines(crate::session::SCROLLBACK_LINES).unwrap();
+            print(&mut terminal, 0..45_000);
+            terminal.scroll_viewport(ScrollViewport::Top).unwrap();
+            terminal.scroll_viewport(ScrollViewport::Delta(100)).unwrap();
+            let mut ahead = Ahead::default();
+            stand_of(&mut ahead, &terminal, 0).unwrap();
+            all(&mut ahead, &mut terminal);
+            let before = ahead.look(&terminal).unwrap().unwrap().away.start;
+            for line in 0..600 {
+                print(&mut terminal, line..line + 1);
+                let stand = stand_of(&mut ahead, &terminal, 0).unwrap();
+                let first = ahead.look(&terminal).unwrap().unwrap().away.start;
+                for rows in all(&mut ahead, &mut terminal) {
+                    assert!(rows.first >= first && rows.age == stand.age, "{cols}x{rows:?}");
+                    let from = usize::try_from(rows.first - first).unwrap();
+                    terminal.scroll_viewport(ScrollViewport::Row(from)).unwrap();
+                    let there = read(&terminal, CELL).unwrap();
+                    terminal.scroll_viewport(ScrollViewport::Row(usize::try_from(stand.top - first).unwrap())).unwrap();
+                    assert_eq!(rows.lines[..], there[..rows.lines.len()], "what it gets is what is there");
+                }
+            }
+            assert_ne!(ahead.look(&terminal).unwrap().unwrap().away.start, before, "{cols}x{rows}: none was dropped");
+        }
+    }
+
+    /// Whatever the window has of what is there, and wherever the screen is.
+    #[test]
+    fn what_goes_next_is_there_and_ends() {
+        let mut seed = 0x9E37_79B9_7F4A_7C15_u64;
+        let mut some = |below: u64| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed % below
+        };
+        for _ in 0..200_000 {
+            let (start, rows) = (some(500), 1 + some(60));
+            let away = start..start + some(400);
+            let top = away.start + some(away.end - away.start + 1);
+            let kept = Kept { away: away.clone(), shown: top..top + rows, screens: some(KEPT + 1) };
+            // The window has rows that had scrolled away, and `next` leaves out those that were dropped since.
+            let from = away.start + some(away.end - away.start + 1);
+            let mut held = from..from + some(away.end - from + 1);
+            for turn in 0.. {
+                let Some(next) = wanted(&kept, &held) else { break };
+                assert!(turn < 40, "{kept:?} never ends");
+                assert!(!next.is_empty() && next.end - next.start <= rows, "{kept:?} {held:?}: {next:?}");
+                assert!(away.start <= next.start && next.end <= away.end, "{kept:?} {held:?}: {next:?} isn't there");
+                held = if held.end == next.start {
+                    held.start..next.end
+                } else if held.start == next.end {
+                    next.start..held.end
+                } else {
+                    next
+                };
+            }
+        }
     }
 
     #[test]

@@ -14,6 +14,7 @@ use std::{
 use serde::{Deserialize, Serialize};
 use sofya_panes::{
     chance, readable,
+    ssh::VALUED,
     text::{quote, words},
 };
 
@@ -97,8 +98,6 @@ fn prepare(hop: Hop, name: &OsString, arguments: &[OsString]) -> Result<Command,
     Ok(ssh)
 }
 
-/// The options of ssh that take a value, which may be the next word.
-const VALUED: &str = "BbcDEeFIiJLlmOoPpQRSWw";
 /// The options that say how to get there, and as whom. The others are for what is done there, or for the terminal.
 const OF_THE_WAY: &str = "46ABbCcFIiJKklmoPp";
 

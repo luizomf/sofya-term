@@ -21,7 +21,10 @@ use std::{
         },
     },
     path::{Path, PathBuf},
-    sync::mpsc::{self, Sender},
+    sync::{
+        Once,
+        mpsc::{self, Sender},
+    },
     thread::{self, JoinHandle},
     time::{Duration, Instant, SystemTime},
 };
@@ -1030,6 +1033,7 @@ impl<'a> Session<'a> {
                     let words = if is_still { self.give_back(Some(words))? } else { words.into() };
                     let words = self.put_at_the_left(words);
                     self.take_in(&words, arrived)?;
+                    self.keep_size()?;
                     self.bring_title_back()?;
                     last = Instant::now();
                     (self.printed, self.printed_at) = (last, SystemTime::now());
@@ -1256,7 +1260,9 @@ impl<'a> Session<'a> {
                 // A program that knows pastes shows them and waits, and the terminal takes out the codes that would end
                 // the paste early.
                 let sure = self.terminal.mode(Mode::BRACKETED_PASTE)?;
-                if !self.paste(&text, sure, Giver::Window)? {
+                // The code may be on for a program that left, and then the terminal would take each line for safe.
+                let is_left_on = sure && !self.knows_pastes()? && text.contains(['\n', '\r']);
+                if is_left_on || !self.paste(&text, sure, Giver::Window)? {
                     client.tell(&Reply::Risky(text))?;
                 }
             }
@@ -1642,6 +1648,16 @@ impl<'a> Session<'a> {
         Ok(reports && self.terminal.kitty_keyboard_flags()? != KittyKeyFlags::DISABLED)
     }
 
+    /// A program may ask the terminal for 80 or 132 columns. The window has the ones that it has, and whoever draws
+    /// the screen counts on them.
+    fn keep_size(&mut self) -> Outcome<()> {
+        let Size { cols, rows, cell } = self.size;
+        if self.terminal.cols()? != cols {
+            self.terminal.resize(cols, rows, cell[0].into(), cell[1].into())?;
+        }
+        Ok(())
+    }
+
     fn resize(&mut self, size: Size) -> Outcome<()> {
         if size.cols == 0 || size.rows == 0 {
             return Ok(());
@@ -1749,7 +1765,19 @@ impl Session<'_> {
         }
         let Some(window) = self.clients.iter_mut().find(|client| client.takes_rows()) else { return Ok(()) };
         let age = self.ahead.age;
-        match self.ahead.next(&mut self.terminal, self.size.cell)? {
+        let next = match self.ahead.next(&mut self.terminal, self.size.cell) {
+            Ok(next) => next,
+            // These rows only save a wait. Without them the window asks as it did before, and the shell goes on. Nothing
+            // is forgotten for it: that would begin a new age, with a screen for the window and the same error after it,
+            // for as long as it lasts. The next try comes after the next screen.
+            Err(error) => {
+                static SAID: Once = Once::new();
+                SAID.call_once(|| eprintln!("no rows ahead of time: {error}"));
+                self.goes_ahead = false;
+                return Ok(());
+            }
+        };
+        match next {
             _ if self.ahead.age != age => self.stale = true, // the window has to hear of it first, with a screen
             Some(rows) => drop(window.give_rows(rows)),      // if it's gone, the next `poll` says so
             None => self.goes_ahead = false,

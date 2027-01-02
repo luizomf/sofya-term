@@ -48,6 +48,7 @@ mod pictures;
 mod prefix;
 mod question;
 mod quit;
+mod recent;
 mod report;
 mod reserve;
 mod row;
@@ -72,6 +73,7 @@ mod typed;
 mod typeface;
 mod view;
 mod visits;
+mod walk;
 mod window;
 mod writer;
 

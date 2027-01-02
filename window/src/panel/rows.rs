@@ -315,6 +315,8 @@ pub struct Rows {
     ended: Vec<Ended>,
     /// Those of them that were seen asleep since. If one is awake after that, somebody woke it.
     slept: HashSet<u32>,
+    /// The cursor went to another row because its own left the list, and no key has come since.
+    strayed: bool,
 }
 
 impl Rows {
@@ -403,7 +405,7 @@ impl Rows {
         self.count_windows(pane) > 1
     }
 
-    fn is_ended(&self, pane: u32) -> bool {
+    pub fn is_ended(&self, pane: u32) -> bool {
         self.ended.iter().any(|ended| ended.panes.contains(&pane))
     }
 
@@ -528,6 +530,7 @@ impl Rows {
         self.query.clear();
         self.order();
         self.cursor = self.before_this();
+        self.strayed = false;
     }
 
     /// By machine, session and number. On each machine, the panes that are awake and need their user come first.
@@ -541,6 +544,36 @@ impl Rows {
             self.top.extend(needs.into_iter().chain(others).map(|entry| entry.pane));
         }
         self.arrange();
+    }
+
+    /// The windows that are awake, by their last use, each by the shell where one goes to it: see `stop`.
+    pub fn by_use(&self) -> Vec<u32> {
+        let entries = self.sessions.iter().flat_map(|session| &session.entries);
+        let stops = entries.filter_map(|entry| Some((entry, self.stop(entry).filter(|stop| stop.awake)?)));
+        let mut awake: Vec<_> = stops.collect();
+        awake.sort_by_key(|(entry, _)| entry.use_order());
+        awake.into_iter().map(|(_, stop)| stop.pane).collect()
+    }
+
+    /// Only the windows of these panes, in this order, as they look beside the terminal, with the cursor on that of
+    /// `lit`. The machine is in the row, since a heading goes over several.
+    pub fn only(&self, panes: &[u32], lit: u32) -> Self {
+        let mut top = vec![];
+        for window in panes.iter().filter_map(|pane| self.window(*pane)) {
+            if !top.contains(&window) {
+                top.push(window);
+            }
+        }
+        let mut only = Self { sessions: self.sessions.clone(), top, beside: true, ..Self::default() };
+        only.arrange();
+        only.groups.iter_mut().for_each(|group| group.is_headed = false);
+        only.light(lit);
+        only
+    }
+
+    /// Puts the cursor on the window of this pane, wherever it's listed.
+    pub fn light(&mut self, pane: u32) {
+        self.cursor = Some(Item::Window(self.window(pane).unwrap_or(pane)));
     }
 
     /// A search has no headings, since it's sorted by how well each one matches.
@@ -640,6 +673,28 @@ impl Rows {
         self.entries().filter_map(|row| row.entry.since)
     }
 
+    /// The windows on top, in order, each by the shell where one goes to it, without those that were ended here, and
+    /// the one of them where the user is.
+    pub fn top(&self) -> (Vec<u32>, Option<u32>) {
+        let stops = self.on_top().filter_map(|(_, entry)| Some((self.stop(entry)?.pane, entry.here)));
+        let stops: Vec<_> = stops.collect();
+        let here = stops.iter().find(|(_, here)| *here).map(|(stop, _)| *stop);
+        (stops.into_iter().map(|(stop, _)| stop).collect(), here)
+    }
+
+    /// The shell by which somebody goes to this window who only means the window: the one where its user is or was
+    /// last, of those that weren't ended here. But one that sleeps comes before all: going to a window wakes every
+    /// shell that it shows, so whoever leaves out what sleeps leaves out the whole window.
+    fn stop<'a>(&self, entry: &'a Entry) -> Option<&'a Entry> {
+        let shells = entry.shells().filter(|shell| !self.is_ended(shell.pane));
+        shells.min_by_key(|shell| (shell.awake, shell.use_order()))
+    }
+
+    /// The same for the window of this pane.
+    pub fn stop_of(&self, pane: u32) -> Option<u32> {
+        self.window_of(pane).and_then(|window| self.stop(window)).map(|stop| stop.pane)
+    }
+
     /// The shell where the user is.
     pub fn here(&self) -> Option<&Entry> {
         self.sessions.iter().flat_map(Session::shells).find(|entry| entry.here)
@@ -689,6 +744,7 @@ impl Rows {
         query.trim().clone_into(&mut self.query);
         self.arrange();
         self.cursor = if self.is_searching() { self.best() } else { self.before_this() };
+        self.strayed = false;
     }
 
     pub const fn is_searching(&self) -> bool {
@@ -697,6 +753,7 @@ impl Rows {
 
     pub fn point_to(&mut self, item: Item) {
         self.cursor = Some(item);
+        self.strayed = false;
     }
 
     /// Searches again. The cursor stays where it was, or near.
@@ -705,12 +762,19 @@ impl Rows {
         let place = self.lines().iter().position(|line| cursor.as_ref().is_some_and(|one| line.contains(&one)));
         self.arrange();
         let is_on_fold = self.cursor == Some(Item::Fold) && self.fold().is_some();
-        let is_ended = cursor.is_some_and(|cursor| self.is_over_item(&cursor));
+        let is_ended = cursor.as_ref().is_some_and(|cursor| self.is_over_item(cursor));
         if is_ended || self.chosen().is_none() && !is_on_fold {
             let lines = self.lines();
             let near = place.and_then(|place| lines.get(place.min(lines.len().saturating_sub(1))));
             self.cursor = near.and_then(|line| self.last_used(line)).or_else(|| self.best());
+            self.strayed |= cursor.is_some() && self.cursor.as_ref().map(Item::anchor) != cursor;
         }
+    }
+
+    /// Whether the cursor moved by itself since its user last put it somewhere, with a key, a click or a search. They
+    /// may not have seen that yet, so a key that does something to the row is for the one that left.
+    pub const fn take_strayed(&mut self) -> bool {
+        std::mem::replace(&mut self.strayed, false)
     }
 
     fn arrange(&mut self) {
@@ -1407,6 +1471,25 @@ mod tests {
             assert_eq!(rows.cursor(), Some(&Item::Window(wanted)), "{query}");
             assert_eq!(order(&rows), ["attic", "garden"], "and the one that is awake is over it all the same");
         }
+    }
+
+    #[test]
+    fn those_that_are_picked_out_keep_their_order_and_each_row_says_which_machine() {
+        let mut far = session(1, "notes · box12", &[("code", true, 8), ("term", true, 9)]);
+        far.host = Some("box12".into());
+        let mut rows = Rows::default();
+        rows.follow(vec![far, session(5, "garden", &[("code", true, 7), ("term", false, 0)])]);
+        rows.sort();
+        rows.set_beside(true);
+        assert!(rows.groups().iter().all(|group| group.is_headed && group.parts().1.is_empty()));
+        assert_eq!(rows.by_use(), [2, 1, 5]);
+        let only = rows.only(&[2, 5, 1], 5);
+        let said: Vec<_> = only.groups().iter().map(|group| (group.rows[0].entry.pane, group.parts())).collect();
+        assert_eq!(
+            said,
+            [(2, ("notes", " · box12".into())), (5, ("garden", String::new())), (1, ("notes", " · box12".into()))]
+        );
+        assert!(only.groups().iter().all(|group| group.is_card) && only.is_chosen(&Item::Window(5)));
     }
 
     #[test]

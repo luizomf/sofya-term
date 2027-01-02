@@ -48,6 +48,8 @@ const PATIENCE: Duration = Duration::from_secs(2);
 /// How long it may take to do what it was told, once nobody uses it any more.
 const LAST_WORDS: Duration = Duration::from_secs(5);
 const MOMENT: Duration = Duration::from_millis(50);
+/// A connection that ends sooner than this was of no use.
+const BRIEF: Duration = Duration::from_secs(10);
 /// The longest line, in bytes. `sofya relay` sends none that long, and one without an end would take all the memory.
 const LONGEST: usize = 1 << 23;
 /// The exit code of ssh when ssh itself failed.
@@ -527,7 +529,7 @@ impl Follower {
                 Some((session, news, visit)) => Ok(Some((session, news, Some(visit)))),
                 None => self.connect(None).map(|there| there.map(|(session, news)| (session, news, None))),
             };
-            let mut is_in = false;
+            let is_in;
             let said = match went {
                 Ok(None) => return,
                 Err(failed) => {
@@ -535,12 +537,20 @@ impl Follower {
                     failed.said
                 }
                 Ok(Some((mut session, news, visit))) => {
-                    (tries, refusals, asked, vain) = (0, 0, 0, 0);
+                    (refusals, asked) = (0, 0);
+                    let began = Instant::now();
                     self.begin(slot, &mut session, &news);
                     if let Some(visit) = visit {
                         (self.far.tell)(Told::Arrived(visit, Ok(Some(slot))));
                     }
                     let Some(said) = self.listen(slot, &mut session) else { return session.leave() };
+                    // One that says its first line and ends let the ssh in for nothing too, and would otherwise get a
+                    // login each second for as long as a tab has it. However it ended: the other machine chooses the
+                    // exit code of its ssh too.
+                    is_in = began.elapsed() < BRIEF;
+                    if !is_in {
+                        (tries, vain) = (0, 0);
+                    }
                     said
                 }
             };

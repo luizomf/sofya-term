@@ -65,6 +65,33 @@ impl Labels {
         self.write(line, left + (right - left - end) / 2.0, baseline, color)
     }
 
+    /// Writes `text` and right after it `known`, both in the middle between these two. What doesn't fit goes from the
+    /// end of `text`, and never from `known`: that is what Sofya knows of a tab, such as its machine, and `text` may be
+    /// anything that a program or another machine said. With no room even for `known` its end is written, since a
+    /// machine that was reached through another has the name that was typed here last.
+    pub fn center_with(
+        &mut self,
+        text: &str,
+        known: &str,
+        [left, right]: [f64; 2],
+        baseline: i16,
+        color: Rgb,
+    ) -> Vec<Mark> {
+        let whole = self.set(known).len();
+        let known = self.shorten_start(known, right - left);
+        let wide = known.last().map_or(0.0, |letter| letter.to);
+        // Nothing of the text where `known` is cut itself, or the dots of both would stand for one piece.
+        let mut line = if known.len() == whole { self.shorten(text, right - left - wide) } else { vec![] };
+        let from = line.last().map_or(0.0, |letter| letter.to);
+        line.extend(known.into_iter().map(|letter| Letter {
+            from: letter.from + from,
+            to: letter.to + from,
+            ..letter
+        }));
+        let start = left + (right - left - from - wide) / 2.0;
+        self.write(line, start, baseline, color)
+    }
+
     pub fn start(&mut self, text: &str, [left, right]: [f64; 2], baseline: i16, color: Rgb) -> Vec<Mark> {
         let line = self.shorten(text, right - left);
         self.write(line, left, baseline, color)
@@ -138,6 +165,25 @@ impl Labels {
         line
     }
 
+    /// As much of the end of `text` as fits, after an ellipsis if something is cut.
+    fn shorten_start(&self, text: &str, width: f64) -> Vec<Letter> {
+        let line = self.set(text);
+        let end = line.last().map_or(0.0, |letter| letter.to);
+        if end <= width {
+            return line;
+        }
+        let more = advance(MORE, &self.font);
+        if more > width {
+            return vec![];
+        }
+        let skipped = line.iter().take_while(|letter| more + end - letter.from > width).count();
+        let from = line.get(skipped).map_or(end, |letter| letter.from) - more;
+        let rest = line.into_iter().skip(skipped);
+        let rest = rest.map(|letter| Letter { from: letter.from - from, to: letter.to - from, ..letter });
+        let dots = self.set(MORE).into_iter().map(|letter| Letter { start: usize::MAX, ..letter });
+        dots.chain(rest).collect()
+    }
+
     fn write(&mut self, line: Vec<Letter>, start: f64, baseline: i16, color: Rgb) -> Vec<Mark> {
         line.into_iter().filter_map(|letter| self.draw(&letter, start + letter.from, baseline, color)).collect()
     }
@@ -165,6 +211,14 @@ impl Labels {
     #[cfg(test)]
     pub fn glyphs(&self) -> impl Iterator<Item = (&str, u16)> {
         self.drawn.keys().map(|(font, glyph, _)| (font.as_str(), *glyph))
+    }
+
+    /// The font and the glyph of a letter that this wrote.
+    #[cfg(test)]
+    pub fn glyph(&self, mark: &Mark) -> Option<(&str, u16)> {
+        let image = &mark.image.as_ref()?.image;
+        let found = self.drawn.iter().find(|(_, drawn)| Arc::ptr_eq(drawn, image));
+        found.map(|((font, glyph, _), _)| (font.as_str(), *glyph))
     }
 
     fn set(&self, text: &str) -> Vec<Letter> {
@@ -229,6 +283,74 @@ mod tests {
         assert_eq!(cut.last().unwrap().size[1], dots[0].size[1], "three dots, as tall as those");
         assert_eq!(center("a title", 5.0), [], "no room even for that");
         assert_eq!(center("", 100.0), []);
+    }
+
+    #[test]
+    fn what_is_known_of_a_name_is_written_whole_and_the_rest_is_cut_before_it() {
+        let mut labels = Labels::new(25.0);
+        let glyphs = |labels: &Labels, marks: &[Mark]| -> Vec<u16> {
+            marks.iter().map(|mark| labels.glyph(mark).unwrap().1).collect()
+        };
+        let mut alone = |text: &str| {
+            let marks = labels.center(text, [0.0, 5000.0], 40, WHITE);
+            glyphs(&labels, &marks)
+        };
+        let (known, dots, typed) = (alone("· cave"), alone("…"), alone("cave"));
+        let [wide, more] = [" · cave", "…"].map(|text| labels.width(text));
+        for room in [wide + 1.0, wide + more - 1.0, wide + more + 1.0, wide + 100.0, 2.0 * wide, 5000.0] {
+            for text in ["", "a title", &"a title of some length ".repeat(50), &"m".repeat(1000)] {
+                let marks = labels.center_with(text, " · cave", [1000.0, 1000.0 + room], 40, WHITE);
+                let (first, last) = (marks.first().unwrap(), marks.last().unwrap());
+                let left = f64::from(first.at[0]) - 1000.0;
+                let right = 1000.0 + room - f64::from(last.at[0]) - f64::from(last.size[0]);
+                assert!(left >= -2.0 && right >= -2.0, "{left} and {right} with {room}");
+                assert!(marks.windows(2).all(|two| two[0].at[0] < two[1].at[0]), "in the order they are read");
+                let all = glyphs(&labels, &marks);
+                assert!(all.ends_with(&known), "{room} for {} letters", text.len());
+                let is_cut = labels.width(text) + wide > room;
+                assert_eq!(all[..all.len() - known.len()].ends_with(&dots), is_cut && wide + more <= room, "{room}");
+                assert_eq!(all.len() > known.len(), !text.is_empty() && wide + more <= room, "{room}");
+            }
+        }
+        let whole = labels.center_with("a title", " · cave", [0.0, 5000.0], 40, WHITE);
+        let joined = labels.center("a title · cave", [0.0, 5000.0], 40, WHITE);
+        assert_eq!(glyphs(&labels, &whole), glyphs(&labels, &joined));
+        let [first, last] = [&whole, &joined].map(|marks| (marks[0].at[0] - marks.last().unwrap().at[0]).abs());
+        assert!((first - last).abs() <= 2, "as wide as in one piece, and so in the middle: {first} and {last}");
+        assert!((whole[0].at[0] - joined[0].at[0]).abs() <= 2);
+        assert_eq!(
+            labels.center_with("a title", "", [0.0, 60.0], 40, WHITE),
+            labels.center("a title", [0.0, 60.0], 40, WHITE)
+        );
+        assert_eq!(labels.center_with("", "", [0.0, 60.0], 40, WHITE), []);
+        // With no room for what is known, its end is there: the name that was typed here.
+        let led = " · a-name-from-there via cave";
+        for room in [labels.width("…cave") + 2.0, labels.width("… via cave"), labels.width(led) - 1.0] {
+            let marks = labels.center_with("a title", led, [0.0, room], 40, WHITE);
+            let all = glyphs(&labels, &marks);
+            assert!(all.starts_with(&dots) && !all[1..].starts_with(&dots) && all.ends_with(&typed), "{room}");
+            let with_less = labels.center_with("i", led, [0.0, room], 40, WHITE);
+            assert_eq!(glyphs(&labels, &with_less), all, "nothing of what was said, however short");
+            let last = marks.last().unwrap();
+            assert!(marks[0].at[0] >= -1 && f64::from(last.at[0]) + f64::from(last.size[0]) <= room + 2.0, "{room}");
+        }
+        for text in ["a title", "i", "."] {
+            assert_eq!(labels.center_with(text, " · cave", [0.0, more - 1.0], 40, WHITE), [], "nor for the dots");
+        }
+    }
+
+    /// `tab::one_line` leaves these in a title, as many as a program wants.
+    #[test]
+    fn what_joins_letters_or_chooses_their_shape_takes_no_room() {
+        let labels = Labels::new(25.0);
+        let alone = labels.width("work · cave");
+        let kept: Vec<char> =
+            (0..=0x10_ffff).filter_map(char::from_u32).filter(|one| crate::tab::shapes(*one)).collect();
+        assert_eq!(kept.len(), 2 + 16 + 240);
+        for kept in kept {
+            let wide = labels.width(&format!("work{} · cave", kept.to_string().repeat(200)));
+            assert!((wide - alone).abs() < 1.0, "{kept:?} takes {}", wide - alone);
+        }
     }
 
     #[test]

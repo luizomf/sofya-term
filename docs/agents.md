@@ -4,7 +4,8 @@ The first half is for you, who work with agents. The second is [for the agent](#
 part alone.
 
 - [When an agent needs you](#when-an-agent-needs-you), Sofya calls you
-- [What each agent has](#what-each-agent-has): Claude Code, Pi, Qwen Code, Grok Build, Crush, Codex, Copilot, Kimi Code, and any other
+- [What each agent has](#what-each-agent-has): Claude Code, Pi, Qwen Code, Grok Build, Crush, Codex, Copilot, Kimi Code, Antigravity CLI,
+  Gemini CLI, and any other
 - [What was tried with each](#what-was-tried), and with which version
 - [Let an agent use other windows](#let-an-agent-use-other-windows), and what happens to yours
 - [Talk to one agent, and it runs the others](talk-to-one.md): a text to paste, and what comes of it
@@ -38,7 +39,7 @@ If you also have that window open in Sofya on another Mac, the one where you typ
 
 ## What each agent has
 
-| | Claude Code, Pi, Qwen Code, Grok Build, Crush, Codex, Copilot, Kimi Code | one that sends OSC 7501 | any other program |
+| | Claude Code, Pi, Qwen Code, Grok Build, Crush, Codex, Copilot, Kimi Code | one that sends OSC 7501, such as Antigravity CLI | any other program, such as Gemini CLI |
 | --- | --- | --- | --- |
 | goes on when you close the window | yes | yes | yes |
 | signs, and calls when it needs you | yes | yes | only when it rings or notifies |
@@ -194,12 +195,43 @@ as [Pi's](#pi-where-you-left-it) is, and nothing runs before your Enter: `kimi -
 - **Its other options aren't in the line, and Sofya can't know that they were there:** Kimi Code neither reports `--skills-dir`, `--add-dir` and the like
   nor shows them in its process. If you need them, type them again before your Enter.
 
+### Antigravity CLI
+
+It says how it's doing by itself, and there's nothing to set up. It doesn't tell Sofya its way back, so after a restart there's only the shell.
+`agy --continue` in the same folder goes on with the last conversation that was there.
+
+### Gemini CLI
+
+It doesn't say how it's doing, so there's no ring and no check, and another agent has to [wait until it's quiet](#a-program-that-doesnt-say-how-it-is). It can
+notify you when it has answered or asks for a permission, and doesn't until you turn that on, in `~/.gemini/settings.json`:
+
+```json
+{
+  "general": { "enableNotifications": true }
+}
+```
+
+It doesn't notify when it asks whether you trust a folder. After a restart there's only the shell, and `gemini --resume` in the same folder goes
+on with the last conversation that was there.
+
 ### Any other agent
 
 Any program that says how it's doing by [OSC 7501](https://mitchellh.com/writing/program-status-osc7501) gets the signs and the calls, and the
 commands below can wait for it. If it only says that it's idle after it worked, that's an answer too, unless you pressed `Esc` or `Ctrl+C` meanwhile,
 or it worked for less than a third of a second, as some do to clear the conversation. One that says nothing still gets a bell on its tab when it
 rings, and a notification when it sends one (OSC 9 or 777). For a build, ring the bell yourself: `just test; printf '\a'`.
+
+If yours is the script of a shell, start it so that its arguments say so: `sh FILE` or `sh -c TEXT`, with `bash`, `dash`, `ksh`, `zsh`, `fish`
+or `tcsh` too. Options that Sofya knows to leave the shell at that may come before it, as in `bash -euo pipefail -c TEXT`. The command of
+`sofya new` is started so. Sofya hears such an agent whatever began it. But a message for an agent is typed only when what began the
+program in front is no shell that may be reading its commands there, since that would run each one: it goes by the name of that program
+and by its arguments, and a program that it can't look at, as the shell of another user after `sudo -s`, counts as such a shell. So these
+agents are heard and get no message from `type`, which fails with 1 and says so:
+
+- One that was started between parentheses, as `(agent; true)`, or behind a pipe whose first program has ended.
+- One that a launcher started and stayed for, if the launcher is a shell with options that Sofya doesn't know.
+- One under a shell that gives its commands no group of their own: elvish, pwsh, rc, es, or zsh with `nomonitor`.
+- On Linux, one that runs as another user.
 
 One that reports its way back by [OSC 7577](https://superlogical.com/rex/docs/build/program-resume), as Pi does, still needs a file in Sofya
 that says which of its options may be typed for you. Sofya never types a command as a program gave it.
@@ -221,7 +253,9 @@ was said in it, and nothing is left after you quit. A later version may do it in
 | Copilot 1.0.129 | yes | yes | for a command, yes. Not when it asks whether you trust the folder | yes, on macOS too |
 | Kimi Code 2.11.0 | yes | yes | yes | yes, on macOS too |
 | OpenCode 2.6.7 | yes | yes | yes | no: it doesn't report its way back |
-| Gemini CLI, Antigravity CLI, Cursor, Amp, Droid | not tried | not tried | not tried | not tried |
+| Antigravity CLI 1.6.7 | yes | yes | yes, also when it asks whether you trust the folder | no: it doesn't report its way back |
+| Gemini CLI 0.74.1 | no | [if you turn it on](#gemini-cli), by a notification | the same, but not when it asks whether you trust the folder | no: it doesn't report its way back |
+| Cursor, Amp, Droid | not tried | not tried | not tried | not tried |
 
 OpenCode says "done" after a request that failed, too.
 
@@ -405,6 +439,12 @@ message is typed, and its command fails at once with 1 and says why.
 
 **One that's at work gets your message and may read it only later,** when a step of its work ends, or all of it. `--no-wait` says so if it was
 at work, as far as that one says how it is. Sofya can't see when it takes up what you wrote. If that matters, ask for a short word back.
+A program that reads whole lines, as a script with `read` does, takes nothing while it works: your line would wait in the terminal, and its
+shell would run it if the program ended first. So while such a program says that it's at work, `type` types nothing for it and fails with
+1, and `wait-window` waits until it says that it rests. A text with no Enter isn't typed for it either, nor one with a line break in it:
+write to it one line at a time. All of this goes by what the program says and by how it reads when you write. One that never says that
+it works gets your line at any time. And one with a line editor of its own, as Python's `input()` has with readline, reads each key while
+it waits and whole lines only while it works, so it still gets a message of two lines, and the second waits there.
 
 **If the other one stops and says nothing to you, Sofya does.** Once an agent that you wrote to has been still for 10 seconds without a word to you,
 one line comes as your next message: `[from Sofya, not from your user] The agent in %20 ended its turn and wrote nothing to you`, or that it asks
@@ -415,9 +455,23 @@ another agent in turn. If two only answer that, with no real work in between, it
 program ended, or if the other agent is on another machine.
 
 **If that agent is gone,** closed, killed or never opened, only its shell is left, and it would run what you write as a command. So once you've
-written to an agent, waited for it or opened it, `type` types nothing there when it isn't, and fails with 1. That goes for the shells of this
-computer: Sofya can't see that an agent died at the other end of an `ssh` or in a container. Look at what happened, and open it again or tell whoever counts on
-it. A command for that shell goes with `--shell`: `sofya type -t $pane --shell --enter 'claude --continue'`. `send-keys` doesn't look, so write with
+written to an agent, waited for it or opened it, `type` types nothing there when Sofya sees that it isn't, and fails with 1. Look at what
+happened, and open it again or tell whoever counts on it.
+
+Sofya goes by what began the program in front. When that is a shell of this computer that it knows by its name, and that may be reading
+its commands there, nothing is typed, whatever was printed there since. In these cases it doesn't see that the agent is gone, and types
+your message for whatever is there to run it:
+
+- The shell has a name that Sofya doesn't know, or is run by another program, as `xonsh` is by Python.
+- The shell is behind another program that holds the terminal: the other end of an `ssh`, a container, `tmux`, `screen`, `script`, or a
+  `sudo` that opens a terminal of its own. The agent that died there leaves that program in front, as it was. So does a shell that a
+  program or a script started and that didn't take the terminal for itself: Sofya looks at the one that began what is in front.
+- The agent was behind a pipe whose first program still runs, as in `tail -f log | agent`. That program is what Sofya looks at, so the
+  message is typed, and the shell reads it once the pipe ends.
+- The agent ends while your message is on its way. Sofya takes back what it can, and can't always.
+- What is in front is no shell, and printed what an agent says of itself. It gets your message as any line typed there.
+
+A command for that shell goes with `--shell`: `sofya type -t $pane --shell --enter 'claude --continue'`. `send-keys` doesn't look, so write with
 `type`.
 
 If an agent reads nothing for 10 seconds, it hangs: `type` fails with 1 and takes back what the agent hasn't read, so that no shell gets it once
@@ -442,7 +496,8 @@ gives up with 3 and types nothing. An Enter by itself that would send their line
 In a shell, open another window. In Claude Code, `sofya send-keys -t %17 C-s` sets the draft aside, and it comes back once your message is
 sent.
 
-`type` pastes text, and `send-keys` presses keys, by tmux's names. `type` never presses Enter on a question: that would be an answer. Text
+`type` pastes text, and `send-keys` presses keys, by tmux's names. `type` never presses Enter on a question: that would be an answer. If the
+program begins to ask after the text went and before its Enter, the Enter stays out and `type` fails, with the text still there. Text
 can come from a file, too: `sofya type -t %17 < notes.txt`. Typing in a window that sleeps wakes it.
 
 ### Read and list

@@ -13,7 +13,7 @@ use crate::{
     far::{self, machine_of},
     notice::{self, Notice, Room},
     system,
-    tab::{AppEvent, one_line},
+    tab::{AppEvent, one_line, place},
     view::View,
 };
 
@@ -101,15 +101,19 @@ impl App {
         }
     }
 
-    /// Collects from the windows which panes got an Enter, and which were in front of the user.
+    /// Collects from the windows which panes got an Enter, and which were in front of the user. Those of a walk that
+    /// went on at once aren't among them.
     pub(super) fn note_hands(&mut self) {
-        for window in &mut self.windows {
-            let left = window.take_left();
+        for index in 0..self.windows.len() {
+            let mut left = self.windows[index].take_left();
+            // A window that was only passed showed all its shells for that moment.
+            left.retain(|shown| !shown.iter().any(|pane| self.passes(*pane)));
+            let left: Vec<_> = left.into_iter().flatten().collect();
             self.calls.see(&left, Instant::now());
             for pane in left {
                 self.board.see(pane, Instant::now());
             }
-            for pane in window.take_given() {
+            for pane in self.windows[index].take_given() {
                 self.calls.give(pane, Instant::now());
             }
         }
@@ -120,6 +124,8 @@ impl App {
         self.note_hands();
         let now = Instant::now();
         let eyes = self.windows.iter().filter_map(TerminalWindow::eyes);
+        // A window that is only passed shows all its shells for that moment.
+        let eyes = eyes.filter(|(panes, _)| !panes.iter().any(|pane| self.passes(*pane)));
         let eyes = eyes.flat_map(|(panes, touched)| panes.into_iter().map(move |pane| (pane, touched)));
         let eyes: HashMap<_, _> = eyes.collect();
         for (pane, touched) in &eyes {
@@ -164,11 +170,33 @@ impl App {
         }
         let host = self.list.known(pane.number).map(|known| known.host);
         let place = if windows.is_plain(&pane.session) {
-            view.place() + &host.map_or_default(|host| format!(" · {host}"))
+            place(&view.place(), None, host.as_deref())
         } else {
-            format!("{} · {}", far::address(&windows, pane, host.as_deref()), view.label())
+            place(&pane.session, Some((&far::spot(&windows, pane), &view.label())), host.as_deref())
         };
         let subtitle = view.own_title().unwrap_or_default().into();
         Some(Notice { pane: pane.number, title: place, subtitle, body: one_line(what), calls: true })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::tab::place;
+
+    #[test]
+    fn a_call_from_another_machine_says_which_however_long_its_names() {
+        assert_eq!(place("bash · home", None, Some("box")), "bash · home · box");
+        assert_eq!(place("home\u{1f}1", Some(("2", "vim · my-mac")), Some("box")), "home:2 · box · vim · my-mac");
+        assert_eq!(place("home", Some(("2", "vim")), None), "home:2 · vim");
+        for window in [None, Some(("1", "vim"))] {
+            let called = place(&"a ".repeat(200), window, Some("box"));
+            let long = window.map(|(number, _)| (number, "b ".repeat(200)));
+            let called =
+                [called, place("a", long.as_ref().map(|(number, name)| (*number, name.as_str())), Some("box"))];
+            for called in called {
+                let at = called.find(" · box").map(|at| called[..at].chars().count());
+                assert!(at.is_some_and(|at| at < 60) && called.chars().count() < 120, "{called:?}");
+            }
+        }
     }
 }

@@ -12,7 +12,7 @@ fn copies(text: &str) -> String {
 
 impl App {
     /// The clipboard of this machine.
-    fn copied(&mut self) -> String {
+    pub(super) fn copied(&mut self) -> String {
         let file = self.folder.join("copied");
         let _ = fs::remove_file(&file);
         self.say("copied");

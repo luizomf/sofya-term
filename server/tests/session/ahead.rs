@@ -27,6 +27,21 @@ impl Far {
     }
 
     /// Takes what comes until nothing does for a while, and says that it did.
+    /// Waits for the screen to show this, however busy the machine is, with the server still there.
+    fn until(&mut self, server: &mut Server, text: &str) {
+        let end = Instant::now() + Duration::from_secs(90);
+        loop {
+            self.rest();
+            if self.window.frame.text().contains(text) {
+                return;
+            }
+            if let Some(status) = server.process.try_wait().unwrap() {
+                panic!("the server ended, and its shell with it: {status}");
+            }
+            assert!(Instant::now() < end, "no {text}: {}", self.window.frame.text());
+        }
+    }
+
     fn rest(&mut self) {
         self.window.stream.set_read_timeout(Some(Duration::from_millis(300))).unwrap();
         loop {
@@ -137,4 +152,36 @@ fn a_window_that_didn_t_ask_hears_nothing_of_it() {
     while let Some(reply) = window.inbox.take().unwrap() {
         assert!(!matches!(reply, Reply::Stands(_) | Reply::Rows(_)), "{reply:?}");
     }
+}
+
+/// A window at the top of all that the terminal keeps, while a program prints a line now and then: the oldest rows
+/// are dropped, and with them those that the window had.
+#[test]
+fn the_shell_goes_on_when_rows_that_the_window_had_are_dropped() {
+    let prints = sh(
+        "seq 45000; read -r _; sleep 4; i=0; while [ $i -lt 100 ]; do echo $i; i=$((i + 1)); sleep 0.05; done;                      echo over; sleep 60",
+    );
+    let mut server = Server::start("ahead-top", &prints);
+    let mut window = server.stranger();
+    let size = Size { cols: 200, rows: 50, ..SIZE };
+    for request in [Request::Seen, Request::Ahead, Request::Attach { size, colors: Box::new(colors()) }] {
+        window.ask(&request);
+    }
+    let mut far = Far { window, stand: Stand::default(), rows: vec![] };
+    far.until(&mut server, "45000");
+    far.window.type_in("\n");
+    far.rest(); // what is typed goes to the end, so the top comes after it
+    far.window.ask(&Request::Scroll(Scroll::Top));
+    far.rest();
+    assert_eq!(far.window.frame.text().lines().next().map(str::len), Some(5), "the oldest of thirty thousand rows");
+    let began = Instant::now();
+    while began.elapsed() < Duration::from_secs(14) {
+        thread::sleep(Duration::from_millis(50));
+        if let Some(status) = server.process.try_wait().unwrap() {
+            panic!("the server ended, and its shell with it: {status}");
+        }
+        far.rest(); // until it has printed them all
+    }
+    far.window.ask(&Request::Scroll(Scroll::Bottom));
+    far.until(&mut server, "over");
 }

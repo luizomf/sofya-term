@@ -25,7 +25,9 @@ mod plain;
 #[cfg(target_os = "linux")]
 mod scope;
 mod servers;
+pub mod shells;
 mod splits;
+pub mod ssh;
 mod tabs;
 mod target;
 pub mod text;
@@ -40,6 +42,9 @@ pub use machine::chance;
 pub use names::{check_session, free_session, name_after, readable};
 pub use place::{Place, is_a_passing_copy, is_installed, listen, make_private, own_program, state};
 pub use plain::{SHELLS, gives_way};
+
+/// What the shell of the account gets before the command line of a new window. `shells` knows it for a script.
+pub const FOR_A_LINE: &str = "-lic";
 pub use servers::{Start, is_spent};
 pub use splits::{Former, Line, Shape, Side, Splits, Spot, Two};
 pub use target::{Found, only_session};

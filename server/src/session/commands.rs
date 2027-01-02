@@ -16,8 +16,8 @@ use rustix::{
     termios::{LocalModes, QueueSelector, tcflush, tcgetattr, tcgetpgrp},
 };
 use sofya_panes::{
-    SHELLS,
     agents::{Agent, Input},
+    shells::{self, Front},
 };
 use sofya_wire::{COMING, Capture, Details, Doing, How, Key, Part, Past, QUIET, Reply, Step, Stop, Typing, Until};
 
@@ -32,7 +32,7 @@ use crate::{
     history::bash_changes,
     keys::{encode, gives},
     outgoing::Given,
-    turn::{Mark, Runs, Verdict},
+    turn::{Mark, Record, Runs, Verdict},
     words::{self, Printed},
 };
 
@@ -79,6 +79,9 @@ const OVER: &str = "its command ended, and an Enter there runs it again: send-ke
 const ASKS: &str = "the program there asks something, and an Enter would answer: look with capture-pane, and answer \
                     with send-keys, or with type --anyway";
 
+const ASKED: &str = "the text is there with no Enter: the program began to ask something before the Enter went, and \
+                     it would have answered. Look with capture-pane, and answer with send-keys";
+
 const BUSY: &str = "a command still runs there, and would get this: wait-window waits for it, and --text is for one that reads \
                     what you type, as Python does";
 const READS: &str = "the program there reads what you type and doesn't say when it's done. If this is for it, type it with \
@@ -95,6 +98,18 @@ const DEAF: &str = "the agent there doesn't read what's typed, not in 10 seconds
                     never got all of the message";
 const LEFT: &str = "the agent that was there has left, and a shell would run this. If it's a command and not a message, \
                     type --shell types it there";
+/// The agent may well be there. What began the group in front is all that is looked at.
+const UNSURE: &str = "what said that it's an agent there is still in front, and it is a shell that reads its commands \
+                      there, or can't be told from one: it would run this. So it is when the agent is behind a pipe, \
+                      between parentheses, or under a shell that gives its commands no group of their own. If it's a \
+                      command and not a message, type --shell types it there";
+/// A line that waits in the terminal is for whoever reads next, and the shell of an agent that ended would run it.
+const AT_WORK: &str = "the agent there reads whole lines and is at work, so this would wait in the terminal, where its \
+                       shell would run it if the agent ended first: wait-window waits until it rests";
+const LINES: &str = "the agent there reads whole lines, and this has more than one. The second would wait in the \
+                     terminal, where its shell would run it if the agent ended first: write it one line at a time";
+const NO_ENTER: &str = "the agent there reads whole lines, and this has no Enter. It would wait in the terminal and \
+                        begin the next line that anybody types there, also for its shell: send it with --enter";
 
 /// At the beginning of a line, this has zsh take each `!` of it as it is, and disappears by itself (`zshexpn`, History
 /// Expansion).
@@ -157,15 +172,19 @@ impl Session<'_> {
 
     /// Passes on the word of a `sofya` at the end of an ssh. The way there isn't in it: the window reads that from the
     /// ssh in front, since any file may hold such a word.
+    ///
+    /// Only from an ssh that somebody logged in by, which has the keys and is all that runs in front. An ssh that a
+    /// script or an `rsync` started is a part of a job of this machine, and so is one with a command: whatever the
+    /// machine at its end prints, their window stays what it is.
     fn pass_on(&mut self, token: String) {
-        let front = self.in_front();
+        let has_keys =
+            tcgetattr(&self.pty).is_ok_and(|tty| !tty.local_modes.intersects(LocalModes::ICANON | LocalModes::ECHO));
+        let ssh = self.in_front().filter(|_| has_keys).and_then(sofya_panes::ssh::login_alone);
         let Some(window) = self.clients.iter_mut().find(|client| client.attached.is_some() && client.speaks(COMING))
         else {
             return;
         };
-        let is_ssh = |process: &u32| sofya_kernel::program(*process).is_some_and(|program| program.ends_with("ssh"));
-        let ssh = front.and_then(|front| sofya_kernel::members(front).into_iter().find(is_ssh));
-        window.mention(&Reply::Asks { token, ssh: ssh.and_then(sofya_kernel::arguments) });
+        window.mention(&Reply::Asks { token, ssh });
     }
 
     fn follow_mark(&mut self, mark: Mark, now: Instant) -> Outcome<()> {
@@ -247,6 +266,16 @@ impl Session<'_> {
             if !self.outgoing.waits() {
                 self.waits_since = None;
                 return Ok(());
+            }
+            // The question wasn't there when the text went, and an Enter now would be its answer.
+            if self.turn.is_blocked()
+                && let Some(whose) = self.outgoing.take_back()
+            {
+                self.waits_since = None;
+                if let Some(client) = self.clients.iter_mut().find(|client| client.id == whose) {
+                    client.answer(&Reply::Failed(ASKED.into()));
+                }
+                continue;
             }
             let now = Instant::now();
             let is_unread = self.is_unread();
@@ -415,6 +444,27 @@ impl Session<'_> {
         Ok(has_enter)
     }
 
+    /// Why these can't be for a program that reads whole lines, if they can't. It takes one line and then works, so a
+    /// second one would wait in the terminal, and so would a text with no Enter after it.
+    fn is_no_line(&mut self, steps: &[Step]) -> Outcome<Option<&'static str>> {
+        let mut has_ended = false;
+        for step in steps {
+            if has_ended {
+                return Ok(Some(LINES));
+            }
+            match step {
+                Step::Paste(text) | Step::Text(text) if text.contains(['\n', '\r']) => return Ok(Some(LINES)),
+                Step::Paste(_) | Step::Text(_) => {}
+                Step::Key(key) => {
+                    let mut bytes = vec![];
+                    encode(&mut self.encoder, &self.terminal, key.clone(), false, &mut bytes)?;
+                    has_ended = gives(key, &bytes);
+                }
+            }
+        }
+        Ok((!has_ended).then_some(NO_ENTER))
+    }
+
     /// Whether an Enter would send what somebody else has begun: a line, or a draft in an input box that is known. In
     /// any other program it may be for a menu, or answer a question.
     fn has_a_line_to_send(&self, now: Instant) -> Outcome<bool> {
@@ -521,11 +571,19 @@ impl Session<'_> {
         if let Some(wait) = self.turn.may_tell(now).filter(|_| typing.awaited && reader == Reader::Any) {
             return Ok(Progress::Going(Errand::Type(typing, reader, since), Some(wait)));
         }
+        // By what it says of itself. Whether a stop answers the last Enter is another matter, and may never be said.
+        let for_lines = reader == Reader::Agent && self.gives_lines();
+        let no_line = if for_lines { self.is_no_line(&typing.steps)? } else { None };
         let trouble = match () {
-            () if reader == Reader::Agent && !self.has_agent() => Some(LEFT.to_owned()),
+            () if reader == Reader::Agent && !self.has_agent() => Some(self.why_no_agent().to_owned()),
             () if !typing.anyway && self.turn.is_open() => Some(OPEN.to_owned()),
             () if !typing.anyway && self.turn.is_over() => Some(OVER.into()),
             () if !typing.anyway && self.turn.is_blocked() => Some(ASKS.into()),
+            // As far as the agent says how it is, nothing for it waits in the terminal for a shell to read after it.
+            () if let Some(why) = no_line => Some(why.into()),
+            () if for_lines && self.turn.reports().iter().any(|part| part.record == Record::Working) => {
+                Some(AT_WORK.into())
+            }
             () if typing.awaited && self.reads_untold()? => Some(READS.into()),
             () if typing.awaited && self.turn.is_running() => Some(BUSY.into()),
             () if typing.awaited && !self.turn.will_tell() => Some(self.why_silent(SILENT).to_owned()),
@@ -562,9 +620,10 @@ impl Session<'_> {
         // alone, since its user sees the line and may want zsh to expand it.
         let expands = self.expands && !is_bash && self.is_first(now);
         self.outgoing.told_by = (reader == Reader::Agent).then_some(id);
+        self.outgoing.heeds_questions = !typing.anyway;
         let typed = self.type_all(typing.steps, expands, who);
         self.outgoing.then(Given::All(id));
-        self.outgoing.told_by = None;
+        (self.outgoing.told_by, self.outgoing.heeds_questions) = (None, false);
         typed?;
         Ok(Progress::Going(Errand::Typing(reader), None))
     }
@@ -624,9 +683,18 @@ impl Session<'_> {
     /// Whether an agent reads what is typed now. One that was killed took nothing back, and only some shells say that
     /// a command ended. So this also looks who has the keyboard: the first shell, or one inside it, which only its name
     /// tells from a tool that the agent runs. An agent may be a script of a shell too, or have taken the place of the
-    /// first one with `exec`, and then it's still what it was when it reported.
+    /// first one with `exec`, and then it's still what it was when it reported. A shell that is known by its name
+    /// and reads its commands there is never one, whatever was printed while it was in front: a file, a job in its
+    /// background or the other end of an `ssh` can say what an agent says.
     fn has_agent(&self) -> bool {
         !self.turn.reports().is_empty() && !tcgetpgrp(&self.pty).is_ok_and(|front| self.is_shell_again(front))
+    }
+
+    /// Why nothing is typed for an agent there: it's gone, or nobody can be sure that a shell doesn't read in its place.
+    fn why_no_agent(&self) -> &'static str {
+        let front = tcgetpgrp(&self.pty).ok().filter(|front| !sofya_kernel::all_ended(number(*front)));
+        let has_reported = |front| self.reporter.as_ref().is_some_and(|(group, _)| *group == front);
+        if !self.turn.reports().is_empty() && front.is_some_and(has_reported) { UNSURE } else { LEFT }
     }
 
     /// Whether the agent that reported has just ended, and whoever started it is about to say how. What it said of itself
@@ -656,12 +724,13 @@ impl Session<'_> {
         if is_first && reporter.is_none() || sofya_kernel::all_ended(number(front)) {
             return true;
         }
-        let program = first_program(front);
-        let is_shell = program.as_ref().is_some_and(|program| {
-            // Alpine has all of its small programs in one.
-            SHELLS.iter().chain(&["busybox"]).any(|shell| program.ends_with(shell))
-        });
-        is_shell && (is_first || reporter.is_none_or(|(_, before)| *before != program))
+        let (kind, program) = kind(front);
+        match kind {
+            Front::Program => false,
+            // It's still what it was when it reported.
+            Front::Script => is_first || reporter.is_none_or(|(_, before)| *before != program),
+            Front::Shell | Front::Unknown => true,
+        }
     }
 
     /// Notes that no agent is there any more, if so. A shell that marks its commands says it itself, and how it ended.
@@ -910,6 +979,17 @@ impl Session<'_> {
 /// The program that a process group began with, if it still runs.
 fn first_program(group: Pid) -> Option<PathBuf> {
     sofya_kernel::program(number(group))
+}
+
+/// What the program is that a process group began with, and its file. Where nobody can tell, nobody is sure that it
+/// isn't a shell: a Mac gives no arguments of a program that is just taking the place of another, as a script does with
+/// `exec`, and no system gives those of another user, as after `sudo -s`.
+fn kind(group: Pid) -> (Front, Option<PathBuf>) {
+    let program = first_program(group);
+    let kind = shells::front(program.as_deref(), || sofya_kernel::arguments(number(group)));
+    // Or the arguments may be of the program that came after it.
+    let is_same = kind == Front::Program || first_program(group) == program;
+    (if is_same { kind } else { Front::Unknown }, program)
 }
 
 const fn number(group: Pid) -> u32 {

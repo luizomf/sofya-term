@@ -598,6 +598,11 @@ impl Chrome {
         }
     }
 
+    /// Where the mouse is, in pixels from the corner of the window, if it's in there.
+    pub fn mouse(&self) -> Option<[f64; 2]> {
+        self.inside.then(|| self.mouse.to_physical::<f64>(self.window.scale_factor()).into())
+    }
+
     /// Where the search bar goes: its corner and size, in pixels.
     pub fn search_area(&self) -> [i32; 4] {
         search::area(self.layout.front().inside, self.scale())

@@ -49,7 +49,7 @@ fn a_window_that_its_user_went_back_to_with_no_way_there_is_no_way_of_a_tab_any_
     let shown = app.shown();
     app.press("19 2", "command");
     until("the other tab", || app.shown() != shown, || format!("{shown:?}"));
-    app.say("hold 240 15");
+    app.say("grab 240 15");
     until("what was pressed", || app.shown() == shown, || format!("{:?}", app.shown()));
     app.say("drag 240 300");
     thread::sleep(Duration::from_millis(300)); // for what must not come

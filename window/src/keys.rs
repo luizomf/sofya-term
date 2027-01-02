@@ -8,6 +8,8 @@ use winit::{
     platform::modifier_supplement::KeyEventExtModifierSupplement,
 };
 
+use crate::walk::Way;
+
 pub const MAC: bool = cfg!(target_os = "macos");
 
 /// What the panel shows for the keys that open a pane in a new tab, search, and pin the panel.
@@ -73,6 +75,11 @@ pub enum Shortcut {
     Tab(usize),
     NextTab,
     PreviousTab,
+    /// Goes to the next pane that is awake, in the order of the panel.
+    Walk(Way),
+    /// Goes back to the pane that was used before, and from there back again. Only a menu asks for it in this way: see
+    /// `recalls` for the key.
+    LastUsed,
     /// Reopens the last tab or window that was closed.
     Reopen,
     /// Closes one of several shells, or the tab if there's no other, and with the last tab the window.
@@ -110,15 +117,30 @@ pub fn shortcut(event: &KeyEvent, modifiers: ModifiersState) -> Option<Shortcut>
     find(&key, modifiers)
 }
 
+/// Whether this goes back to the pane that was used before, with Control and the key above Tab, or the other way with
+/// Shift. What is on that key depends on the keyboard, so only its place counts.
+///
+/// winit says the same of two keys of a European keyboard of Apple: the one above Tab, and the one beside the left Shift,
+/// which has on it what an American one has above Tab.
+pub fn recalls(key: PhysicalKey, modifiers: ModifiersState) -> Option<Way> {
+    const CONTROL: ModifiersState = ModifiersState::CONTROL;
+    const BOTH: ModifiersState = CONTROL.union(ModifiersState::SHIFT);
+    match modifiers {
+        CONTROL if key == KeyCode::Backquote => Some(Way::Down),
+        BOTH if key == KeyCode::Backquote => Some(Way::Up),
+        _ => None,
+    }
+}
+
 /// `key` is the key without its modifiers.
 pub fn find(key: &Logical, modifiers: ModifiersState) -> Option<Shortcut> {
     if MAC { find_shortcut(key, modifiers) } else { find_elsewhere(key, modifiers) }
 }
 
 /// Whether a key that is held repeats this. If not, no program gets it either. Not if it would end one shell after
-/// another, close all windows, open and close the panel, skip a pane that calls, put a mark and take it off, have all
-/// the lines move up and down, or open the settings many times. `Close` is not here, since `window.rs` knows
-/// when another one would go: among several shells, or after the press that closed one.
+/// another, close all windows, open and close the panel, skip a pane that calls, rush through all that are awake, put a
+/// mark and take it off, have all the lines move up and down, or open the settings many times. `Close` is not here,
+/// since `window.rs` knows when another one would go: among several shells, or after the press that closed one.
 pub const fn may_repeat(shortcut: Shortcut) -> bool {
     !matches!(
         shortcut,
@@ -129,6 +151,7 @@ pub const fn may_repeat(shortcut: Shortcut) -> bool {
             | Shortcut::Panel
             | Shortcut::Pin
             | Shortcut::NextCall
+            | Shortcut::Walk(_)
             | Shortcut::NotSeen
             | Shortcut::Status
             | Shortcut::CopyOutput
@@ -186,6 +209,13 @@ fn find_shortcut(key: &Logical, modifiers: ModifiersState) -> Option<Shortcut> {
         Logical::Character("]" | "}" | "l") if command && modifiers.shift_key() => Shortcut::NextTab,
         Logical::Character("[") if modifiers == ModifiersState::SUPER => Shortcut::PreviousShell,
         Logical::Character("]") if modifiers == ModifiersState::SUPER => Shortcut::NextShell,
+        // And J and K: down and up in the panel.
+        Logical::Character("j") if modifiers == ModifiersState::SUPER | ModifiersState::SHIFT => {
+            Shortcut::Walk(Way::Down)
+        }
+        Logical::Character("k") if modifiers == ModifiersState::SUPER | ModifiersState::SHIFT => {
+            Shortcut::Walk(Way::Up)
+        }
         Logical::Named(NamedKey::Tab) if modifiers == ModifiersState::CONTROL => Shortcut::NextTab,
         Logical::Named(NamedKey::Tab) if modifiers == ModifiersState::CONTROL | ModifiersState::SHIFT => {
             Shortcut::PreviousTab
@@ -569,6 +599,8 @@ mod tests {
             ("c", Shortcut::CopyOutput),
             ("u", Shortcut::NotSeen),
             ("h", Shortcut::PreviousTab),
+            ("j", Shortcut::Walk(Way::Down)),
+            ("k", Shortcut::Walk(Way::Up)),
         ] {
             assert_eq!(find(key, BOTH | ALT), Some(shortcut), "{key}");
         }
@@ -619,6 +651,30 @@ mod tests {
         assert_eq!(tab(control), Some(Shortcut::NextTab));
         assert_eq!(tab(control | shift), Some(Shortcut::PreviousTab));
         assert_eq!((tab(ModifiersState::empty()), tab(shift)), (None, None), "which programs know");
+    }
+
+    #[test]
+    fn j_and_k_go_down_and_up_with_shift() {
+        let (command, shift) = (ModifiersState::SUPER, ModifiersState::SHIFT);
+        let find = |key: &str, modifiers| find_shortcut(&Logical::Character(key.into()), modifiers);
+        assert_eq!(
+            ["j", "k"].map(|key| find(key, command | shift)),
+            [Way::Down, Way::Up].map(Shortcut::Walk).map(Some)
+        );
+        assert_eq!(["j", "k"].map(|key| find(key, command)), [Shortcut::NextCall, Shortcut::Clear].map(Some));
+        assert_eq!(["j", "k"].map(|key| find(key, ModifiersState::CONTROL)), [None, None], "which programs know");
+        assert!(!may_repeat(Shortcut::Walk(Way::Down)), "one window for each press");
+    }
+
+    #[test]
+    fn control_and_the_key_above_tab_go_back_whatever_is_on_that_key() {
+        let (control, shift) = (ModifiersState::CONTROL, ModifiersState::SHIFT);
+        let above_tab = PhysicalKey::Code(KeyCode::Backquote);
+        assert_eq!([control, control | shift].map(|held| recalls(above_tab, held)), [Way::Down, Way::Up].map(Some));
+        for held in [ModifiersState::empty(), shift, ModifiersState::SUPER, control | ModifiersState::ALT] {
+            assert_eq!(recalls(above_tab, held), None, "{held:?} is for the system, or a program");
+        }
+        assert_eq!(recalls(PhysicalKey::Code(KeyCode::Tab), control), None, "that's the next tab");
     }
 
     #[test]

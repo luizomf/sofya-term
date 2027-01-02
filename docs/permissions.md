@@ -73,7 +73,19 @@ could open the same socket by itself, or change the files that your shell reads.
 
 **What looks like an agent may not be one.** Any output can have the codes by which an agent says how it's doing (OSC 7501), a file that you
 `cat` included. After an Enter of yours, it can make Sofya call you with a text of its choice. A click there only goes to that window. It can also
-draw something like Claude Code's input box, and so hold `sofya type` back, or let it type where you have a line begun.
+draw something like Claude Code's input box, and so hold `sofya type` back, or let it type where you have a line begun. And a message that an
+agent writes to another is then typed for whatever program is in front, which does with it what it does with any line: a Python that waits, or
+the other end of an `ssh`. Not when what began the program in front is a shell of this computer that Sofya knows by its name and that may
+be reading its commands there, which would run it: those codes are heard there as anywhere, and still no message for an agent is typed.
+Sofya knows no more than that of what is in front. A shell with a name that it doesn't know, or one behind another program that holds the
+terminal (`ssh`, `docker exec`, `tmux`, `screen`, `script`, a `sudo` that opens a terminal of its own) or that started it without giving
+it the terminal, gets the message as any program does, and runs it. So may the shell of an agent that ends while a message is on its way
+to it. And whoever never knew of an agent in a window types there as in any other.
+
+**And it can keep a real agent quiet.** The codes by which a shell says that a command ended (OSC 133) can be in any output too: a job in the
+background, a command of the agent that writes to the terminal, or the other end of an `ssh`. After one of them Sofya takes the agent in that
+window for gone, and its next question or answer doesn't call you: the window goes on saying that it works. Look at a window that is quiet for
+too long.
 
 **The line that brings an agent back is never what a program said to type.** An agent such as Pi reports its way back by a code that any output can
 have too (OSC 7577). So each shell gets a secret of its own in `$OSC7577_TOKEN`, new each time that one starts, and Sofya ignores a report that isn't
@@ -91,14 +103,16 @@ turns off, and those in `~/.pi/agent/skills` even if `PI_CODING_AGENT_DIR` or an
 and those options, writes the line itself, and leaves the Enter to you.
 
 **A wait says what the program there said.** One that wants to can make a failure look like a success. Don't let `ended 0` decide something that
-matters about a program that you don't trust.
+matters about a program that you don't trust. The same codes can end a wait while the command still runs, and cut what
+`capture-pane --output` gives; plain `capture-pane` has all that was printed.
 
 ## What stays on the disk
 
 In `~/.local/state/sofya`, where only you can enter:
 
 - the name and the folder of each window, and the command that it began with, until it ends. **A password in a command that you gave to
-  `sofya -e`, `new-window` or `new-session` is there too.** What `new-window -e NAME=VALUE` gives a command isn't written down;
+  `sofya -e`, `new-window` or `new-session` is there too.** What `new-window -e NAME=VALUE` gives a command isn't written down, though
+  other users of the computer can read it in the list of processes while that `sofya` runs;
 - the exit code of a window's command, for a day;
 - which conversation with [an agent that comes back](agents.md#what-each-agent-has) was in a window, with
   [the options that hold no secret](agents.md#claude-code-where-you-left-it), and for one that reports its way back the number of its process, until you're done with it. For
@@ -164,10 +178,24 @@ what `sofya` prints, so its word alone gets it nothing. Sofya goes there when yo
 before by the same `ssh`.
 
 - **An `ssh` that you only logged in by stays an `ssh`.** That machine sees what you type and paste, as in any terminal, and no more.
+  Its title can be in the name of the tab, and is whatever that machine says. Sofya knows less of it than of a tab of its own, and the name
+  ends with no more than that: `· ssh cave`, with the host that you gave to that `ssh`, or only `· ssh` or `· mosh-client` when it can't
+  tell where that goes. Inside a tmux or a screen of this computer it sees no `ssh` at all, and the name ends with this computer.
 - **A machine where a tab went once is trusted from then on.** If somebody takes it over, your next `ssh` to it can become its tab without
   you typing `sofya`. Then what you paste or drop there goes there, and Sofya connects to it at each start while it has a tab. The tab says
   which machine it's of, by the name that you typed. One that you went to from there is `box via cave`: that it's `box` is only
   what `cave` says.
+- **Where a tab is comes last in its name, and only Sofya writes it.** The name of a session, a title, a program and a folder come from
+  that machine or from a program, and they may read like the name of a machine. So they never end the name of a tab of another machine,
+  nor a title that of any tab: `· cave` comes after them, and when the name doesn't fit they're cut and it isn't. Characters that show as
+  nothing are left out of them, and a row of blank ones is one space. With so many tabs that `· box via cave` has no room by itself, its
+  end stays. The system draws the title of the window and cuts it as it likes, so that one has only the first 48 characters of what
+  was said.
+- **Only an `ssh` that you log in by can become a tab.** That's one that you ran by itself, with nothing to do there, or only `sofya`. An
+  `ssh` with a command, in a script or a pipe, or one that `rsync` or `git` started, is a job of this computer. Whatever that machine
+  prints, its tab stays a tab of here, and closing that tab ends no job. Sofya goes by the command line of the `ssh`, so two things
+  escape it: a command that only your `~/.ssh/config` gives it (`RemoteCommand`), and the rest of a line such as `ssh box; make`. If
+  you close that one as a tab of `box`, `make` never runs.
 - **One machine can't pass for another that Sofya knows.** Each has a number of its own, which isn't secret, so Sofya goes by its own way to
   a machine that it knows, and believes a new name only with the key that `ssh` took from it. **It can't check that key** with an OpenSSH older than
   8.5, where your `~/.ssh/config` has a `KnownHostsCommand` for that host, or for a machine that it only reached through another. There, a
@@ -175,12 +203,21 @@ before by the same `ssh`.
 - **A name is one spelling.** `me@cave` or `-p 22 cave` counts as a new name for `cave`, and is checked as one.
 - **It gets no more here than a program that prints.** It can't run anything here, nor read anything, though it can keep the app busy with large
   screens while its tab shows. Its pace is limited to 500 messages a second for a window, without the pieces of a picture, and 20 lines a second
-  for its list. Its size, to 1024 windows, 64 KB for a title or a notice, and 512 MB for all the pictures of a screen.
+  for its list. Its size, to 1024 windows, 64 KB for a title or a notice, and less than 1 GB for the pictures of one window, whether its tab shows or not.
 
 ## What another machine copies
 
 A program there may [put text in your clipboard](using.md#what-you-copy-in-a-tab-of-another-machine) while its tab is the one that shows, as
-any program in a terminal may, and nothing tells you. It never hears what was there. Look at what you paste into a shell.
+any program in a terminal may, and nothing tells you. It never hears what was there. Look at what you paste into a shell. A program
+of this computer copies whether its tab shows or not, and an `ssh` that is no tab of another machine is one of those.
+
+**Sofya asks before a paste of many lines where the program in front can't tell a paste from typing.** A program says that it can by a
+code (`ESC [ ? 2004 h`), which any output can have too, and which stays on for the next program. Sofya believes it only of the program that
+was in front when it came: after a `cat` of a bad file, or an `ssh` that ended badly, a paste of many lines into the shell that is back asks
+first. What still passes for that shell: what the shell prints itself, as with its own `printf`, what a job in its background prints,
+and a program that printed the code and was gone before Sofya looked. And behind an `ssh`, a tmux or a `docker exec` Sofya sees one
+program only, whatever runs in it. All of this only matters in a shell that can't tell pastes, such as dash or the bash that comes
+with macOS: zsh, fish and bash 5.1 or newer say it again at each prompt.
 
 ## In a terminal that isn't Sofya's
 
@@ -224,7 +261,7 @@ whether that worked, which tells it that the file exists and how large it is, ne
 image or not:
 
 - a piece of shared memory that you can read, whatever it's called;
-- a regular file in a temporary folder (`/tmp` or your own), if the program says that it's temporary and its path has
+- a regular file in a temporary folder (`/tmp`, `/dev/shm` or your own), if the program says that it's temporary and its path has
   `tty-graphics-protocol` anywhere, folders included.
 
 ## A file for your shell

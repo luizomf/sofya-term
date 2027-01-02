@@ -94,6 +94,42 @@ impl App {
     }
 }
 
+/// Its user copied there once, with nothing selected. The machine keeps its answer until they're in another tab, where
+/// they may have copied a command to paste.
+#[test]
+fn a_machine_that_kept_its_answer_to_a_copy_puts_nothing_in_the_clipboard_of_a_tab_that_does_not_show() {
+    let (mut app, machines, here, _) = begin("kept-copy", &["cave"]);
+    let there = &machines[0];
+    there.say_only(&[], &[]);
+    let state = there.state();
+    for (file, reply) in [("no-link", Reply::Link(None)), ("copy", Reply::Clipboard("theirs".into()))] {
+        let mut message = vec![];
+        pack(&reply, &mut message).unwrap();
+        fs::write(state.join(file), message).unwrap();
+    }
+    // It ends each wait of the window by saying that no link is there, and copies once the file `go` is there.
+    there.take_over(&format!(
+        "case \"$*\" in 'relay --orders') cat {0}/list; exec cat > /dev/null;; esac\ncat {0}/window\n\
+         while if [ -e {0}/go ]; then cat {0}/copy && : > {0}/sent; else cat {0}/no-link; fi; do sleep 0.3; done",
+        state.display()
+    ));
+    app.say("copy mine");
+    app.type_in("--host cave");
+    until("a tab there", || app.tabs().len() == 2, || format!("{:?}", app.tabs()));
+    until("which shows it", || app.shown() == Some(far(1, 1)), || format!("{:?}", app.shown()));
+    thread::sleep(Duration::from_secs(1));
+    app.press("8 c", "command");
+    thread::sleep(Duration::from_secs(1));
+    assert_eq!(app.copied(), "mine", "nothing was selected there, and nothing came");
+    app.press("18 1", "command");
+    app.until("the tab of here", &[&here, &App::there(1, "home")], 1);
+    app.until_the_shell_answers();
+    fs::write(state.join("go"), "").unwrap();
+    until("it sent its copy", || state.join("sent").exists(), String::new);
+    thread::sleep(Duration::from_secs(2));
+    assert_eq!(app.copied(), "mine", "its user is in a tab of this machine");
+}
+
 /// An ssh that was only used to log in is a program like any other, and the machine at its end has no say over the tab.
 /// It does once its user types the name here, and from then on that machine is trusted.
 #[test]
@@ -306,4 +342,58 @@ fn a_slow_machine_that_is_known_is_asked_by_its_own_way_while_the_other_way_answ
     );
     assert!(asked.elapsed() < Duration::from_secs(7), "it took {:?}", asked.elapsed());
     assert_eq!(app.ways()[0], r#"[["box"]] []"#);
+}
+
+/// `box` had a tab once, and somebody took it over. The next ssh that its user logs in by can become its tab, as
+/// permissions.md says. But a job with an ssh in it is no login, whatever that machine prints: its window once turned
+/// into a tab of `box`, in no list of this machine, and the job ended when that tab was closed.
+#[test]
+fn a_job_with_an_ssh_in_it_stays_in_its_tab_and_goes_on_when_that_is_closed() {
+    let (mut app, machines, here, _) = begin("job", &["box"]);
+    let there = &machines[0];
+    app.ssh("box", &there.home());
+    app.say("keys sofya");
+    app.press("36 enter", "");
+    let home = App::there(1, "home");
+    app.until_tabs("typed, it's a tab of that machine", &[&home]);
+    app.press("11 b", "control");
+    app.press("2 d", "");
+    app.until_tabs("back", &[&here]);
+    app.say("text exit");
+    thread::sleep(Duration::from_secs(1));
+    assert_ne!(app.place(), there.home(), "the ssh is over, and this is the shell of here");
+    let far = app.folder.join("far");
+    let stays = |app: &App, asked: &Path, how: &str| {
+        thread::sleep(Duration::from_secs(3));
+        assert_eq!((app.tabs(), app.seen()), (vec![here.clone()], [vec![1], vec![1]]), "{how}");
+        assert!(asked.exists(), "nobody went there, not even to ask: {how}");
+    };
+
+    // An ssh with a command, as the one of an `rsync` or of a `pg_dump`.
+    let asked = there.ask(&"b".repeat(32));
+    let asks = format!(r#"printf "\033]7501;state=clear:id=sofya/come/{}\007"; sleep 4"#, "b".repeat(32));
+    app.say(&format!("text FAR={0} {0}/bin/ssh box '{asks}'", far.display()));
+    stays(&app, &asked, "it runs a command there");
+    thread::sleep(Duration::from_secs(2));
+    assert_ne!(app.place(), there.home(), "it's over");
+
+    // One that a script logs in by, with more to do after it.
+    let after = app.folder.join("after");
+    let job = format!("FAR={0} {0}/bin/ssh box\n: > {1}\n", far.display(), after.display());
+    fs::write(app.folder.join("job"), job).unwrap();
+    app.say(&format!("text /bin/sh {}", app.folder.join("job").display()));
+    assert_eq!(app.place(), there.home());
+    let asked = there.ask(&"c".repeat(32));
+    app.print(&"c".repeat(32));
+    stays(&app, &asked, "a script began it");
+
+    app.open_tab(); // or the app would have no window left
+    until("a second tab", || app.tabs().len() == 2, || format!("{:?}", app.tabs()));
+    app.press("18 1", "command");
+    thread::sleep(Duration::from_secs(1));
+    app.close_tab();
+    until("closed", || app.tabs().len() == 1, || format!("{:?}", app.tabs()));
+    thread::sleep(Duration::from_secs(15)); // longer than a closed tab waits
+    assert!(app.list.process(1).unwrap().is_some(), "the job ended with its tab");
+    assert!(!after.exists() && app.seen()[0].contains(&1), "and it's in the lists: {:?}", app.seen());
 }

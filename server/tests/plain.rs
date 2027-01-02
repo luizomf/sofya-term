@@ -133,10 +133,15 @@ impl Home {
         });
     }
 
-    /// A program with the name of ssh, which runs until the file `over` exists.
+    /// A program with the name of ssh, which runs until the file `over` exists. As an ssh that somebody logged in by,
+    /// it takes each key of its terminal as it comes, if it has one to read.
     fn ssh(&self, over: &str) -> String {
-        const WAITS: &str =
-            "#include <unistd.h>\nint main(int n, char **over) { while (access(over[n - 1], F_OK)) usleep(10000); }";
+        const WAITS: &str = "#include <termios.h>\n#include <unistd.h>\nint main(int n, char **over) {\n\
+            struct termios before, keys;\n\
+            int reads = !tcgetattr(0, &before);\n\
+            if (reads) { keys = before; cfmakeraw(&keys); tcsetattr(0, TCSANOW, &keys); }\n\
+            while (access(over[n - 1], F_OK)) usleep(10000);\n\
+            if (reads) tcsetattr(0, TCSANOW, &before);\n}";
         let (source, ssh) = (self.path.join("ssh.c"), self.path.join("ssh"));
         if !ssh.exists() {
             fs::write(&source, WAITS).unwrap();
@@ -816,6 +821,33 @@ fn one_that_an_ssh_went_from_stays_with_what_else_its_user_runs_there() {
     }
     for one in ends {
         one.join().unwrap();
+    }
+}
+
+/// Only an ssh that its user logged in by is nothing to lose. A window with any other once ended with the tab that came
+/// through it, and so did the job that the ssh was a part of.
+#[test]
+fn one_that_was_covered_stays_with_a_job_that_has_an_ssh_in_it() {
+    let home = Home::new("job");
+    let ssh = home.ssh("never");
+    fs::write(home.path.join("job"), format!("{ssh}\n: > after\n")).unwrap();
+    for (turn, line) in [
+        "touch it; /bin/sh job".to_owned(),
+        format!("touch it; /bin/sh -c '{ssh}; : > after'"),
+        "touch it; ./ssh box never".into(),
+        "touch it; ./ssh -N never".into(),
+        "touch it; ./ssh -o RemoteCommand=make never".into(),
+        format!("touch it; {ssh} < /dev/null"),
+    ]
+    .iter()
+    .enumerate()
+    {
+        let pane = home.begin(&format!("j{turn}"));
+        home.run(pane, line, "it");
+        assert!(home.list.cover(pane, true).unwrap());
+        assert!(!home.list.close(pane, true, || false).unwrap() && home.is_awake(pane), "{line}");
+        let is_covered = home.list.read().unwrap().iter().any(|one| one.number == pane && one.covered);
+        assert!(!is_covered && !home.path.join("after").exists(), "it goes on, where its user finds it: {line}");
     }
 }
 

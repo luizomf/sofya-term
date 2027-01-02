@@ -105,6 +105,12 @@ pub fn address(windows: &Windows<'_>, pane: &Pane, host: Option<&str>) -> String
     at(&format!("{}{place}", name(&pane.session)), host)
 }
 
+/// Where a pane is in its session, as its address has it after the colon: `1`, or `1.2` in a window with others.
+pub fn spot(windows: &Windows<'_>, pane: &Pane) -> String {
+    let address = windows.address_of(pane).unwrap_or_default();
+    address.strip_prefix(&pane.session).and_then(|place| place.strip_prefix(':')).unwrap_or_default().to_owned()
+}
+
 /// Something and its machine, if that's another one.
 pub fn at(what: &str, host: Option<&str>) -> String {
     format!("{what}{}", host.map_or_default(|host| format!(" · {host}")))
@@ -957,7 +963,16 @@ impl Machine {
 
     /// Takes news of the machine, with their sizes. True if they're worth saving.
     fn take(&mut self, news: &News, weighed: &Weighed, is_first: bool) -> bool {
-        let is_new = |window: &Window| self.windows.get(&window.number).is_none_or(|before| before.pane != window.pane);
+        // Compared as they're kept: without what `store` leaves out, or a machine with a field that this build doesn't
+        // know would have news worth saving in every line.
+        let is_new = |window: &Window| {
+            self.windows.get(&window.number).is_none_or(|before| {
+                let mut pane = window.pane.clone();
+                pane.rest.clear();
+                pane.name = readable(&pane.name);
+                before.pane != pane
+            })
+        };
         let changed = is_first || !news.gone.is_empty() || news.windows.iter().any(is_new) || news.splits.is_some();
         if is_first {
             self.home = news.home.clone().filter(|home| home.is_absolute() && home.as_os_str().len() <= LONGEST_HOME);
@@ -1004,8 +1019,13 @@ impl Machine {
     /// Keeps a pane that is valid, together with what isn't saved.
     fn store(&mut self, mut window: Window) {
         window.pane.name = readable(&window.pane.name);
+        // What this build doesn't know of a pane is of no use here, and the machine chose it: nested deep enough, it
+        // would be read from its line and not from the file, and the next app would know no machine at all.
+        window.pane.rest.clear();
         let (reports, doing, past) = (window.reports.take(), window.doing.take(), window.past.take());
-        let asked = mem::take(&mut window.asked);
+        // A question of a number above its own would be of a window of another machine.
+        let mut asked = mem::take(&mut window.asked);
+        asked.retain(|question| question.pane < 1 << SHIFT);
         match window.details.take() {
             Some(details) => self.details.insert(window.number, (details, reports, doing, past, asked)),
             None => self.details.remove(&window.number),
@@ -1364,6 +1384,29 @@ mod tests {
         assert!(by(&["box", "third"]).is_err(), "nobody knows which");
     }
 
+    /// A machine says that its agent was told of a question, by a number that would be of a window of another machine.
+    #[test]
+    fn no_machine_names_the_question_of_a_window_of_another() {
+        let mut machine = Machine { slot: 1, ..Machine::default() };
+        let details = r#""details":{"at_prompt":false,"activity":"Working"}"#;
+        let asked = format!(r#""asked":[{{"pane":{},"told":5}},{{"pane":9,"told":5}}]"#, 2 << SHIFT | 5);
+        let said = window(7, 1, "/").replacen(r#""status":null"#, &format!(r#""status":null,{details},{asked}"#), 1);
+        machine.hear(&news(&[said], &[]), true);
+        let asked: Vec<_> = machine.all_details().flat_map(|(_, does)| does.unwrap().4).map(|one| one.pane).collect();
+        assert_eq!(asked, [Far::pane(1, 9)], "the other one is the window 5 of the machine 3: {asked:?}");
+    }
+
+    /// A newer Sofya says things of a window that this build doesn't know, in every line.
+    #[test]
+    fn what_this_build_does_not_know_of_a_window_is_no_news_worth_saving() {
+        let mut machine = Machine { slot: 1, ..Machine::default() };
+        let later = window(7, 1, "/").replacen(r#""session":"a""#, r#""session":"a","later":[1]"#, 1);
+        let said = news(&[later], &[]);
+        assert!(machine.hear(&said, true));
+        assert!(!machine.hear(&said, false), "the same line again");
+        assert!(machine.hear(&news(&[window(7, 1, "/tmp")], &[]), false), "and what it knows still is");
+    }
+
     #[test]
     fn no_machine_gets_a_number_that_names_the_windows_of_another() {
         assert_eq!((machine_of(Far::pane(SLOTS - 1, 7)), machine_of(Far::pane(SLOTS, 7))), (Some(SLOTS - 1), None));
@@ -1607,5 +1650,33 @@ mod tests {
                 });
             }
         });
+    }
+
+    /// What one machine says must not cost the tabs of the others at the next start.
+    #[test]
+    fn what_a_machine_says_is_read_again_at_the_next_start_with_all_the_others() {
+        let folder = Folder::new();
+        let list = List::at(&folder).unwrap();
+        let far = Far::new(&list, |_| ()).unwrap();
+        let mut honest = Machine { slot: 1, id: "honest".into(), way: way("honest"), ..Machine::default() };
+        honest.hear(&news(&[window(1, 0, "/")], &[]), true);
+        far.machines().push(honest);
+        // The deepest value that a line of news may have, in a field that this build doesn't know.
+        let deep = |depth: usize| {
+            let later = format!(r#""session":"a","later":{}1{}"#, "[".repeat(depth), "]".repeat(depth));
+            window(2, 0, "/").replace(r#""session":"a""#, &later)
+        };
+        let line = |depth| format!(r#"{{"machine":"c","windows":[{}],"gone":[]}}"#, deep(depth));
+        let depth = (1..200).rev().find(|depth| serde_json::from_str::<News>(&line(*depth)).is_ok()).unwrap();
+        let heard: News = serde_json::from_str(&line(depth)).unwrap();
+        let mut other = Machine { slot: 2, id: "other".into(), way: way("other"), ..Machine::default() };
+        other.hear(&heard, true);
+        assert!(other.windows.contains_key(&2), "it's taken, {depth} deep");
+        far.machines().push(other);
+        far.save(true);
+        let next = Far::new(&list, |_| ()).unwrap();
+        let known: Vec<_> = next.machines().iter().map(|machine| machine.id.clone()).collect();
+        assert!(known.contains(&"honest".to_owned()), "{depth} deep, and the next app knows {known:?}");
+        assert!(next.went(&way("honest")), "and a tab went there before");
     }
 }

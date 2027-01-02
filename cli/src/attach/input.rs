@@ -171,6 +171,8 @@ fn step(bytes: &[u8], erase: u8) -> Step {
         [ESC, b'[', rest @ ..] => sequence(rest),
         [ESC, b'O', last, ..] => Step::Took(3, letter_key(*last).map(plain).into_iter().collect()),
         [ESC, b']' | b'P' | b'_' | b'^' | b'X', rest @ ..] => string(bytes[1], rest),
+        // Only one Escape is the Alt of what follows. More of them are keys, or `step` would call itself once for each.
+        [ESC, ESC, ESC, ..] => one(named("Escape")),
         [ESC, rest @ ..] => match step(rest, erase) {
             Step::Partial => Step::Partial,
             Step::Took(size, input) if input.iter().any(|input| matches!(input, Input::Key(..) | Input::Text(_))) => {
@@ -664,5 +666,20 @@ mod tests {
         let came: Vec<_> = bytes.as_bytes().chunks(1000).flat_map(|piece| parser.feed(piece, Instant::now())).collect();
         assert_eq!(came, [Input::Paste(text)]);
         assert!(started.elapsed() < Duration::from_secs(3), "{:?}", started.elapsed());
+    }
+
+    /// A terminal that sent 25 KB of them ended this program: each was one more call inside the last.
+    #[test]
+    fn many_escapes_are_keys_and_no_deeper_than_two() {
+        let mut parser = Parser::new(0x7f);
+        let mut keys = 0;
+        for some in vec![ESC; 1_000_000].chunks(4096) {
+            let came = parser.feed(some, Instant::now());
+            assert!(came.iter().all(|input| *input == named("Escape")));
+            keys += came.len();
+        }
+        assert_eq!((keys, parser.held.len()), (999_998, 2), "the last two may begin something");
+        assert_eq!(said(b"\x1b\x1b[A"), "M-ArrowUp:", "as the terminals that send Alt so");
+        assert_eq!(came(b"\x1b\x1b\x1b[0n"), [named("Escape"), named("Escape"), Input::Answer(Answer::Here)]);
     }
 }

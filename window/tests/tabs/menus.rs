@@ -52,14 +52,14 @@ fn a_menu_opens_a_shell_beside_this_one_and_goes_between_them() {
     }
     assert_eq!(app.size(), whole, "the key of the third makes the letters larger, while there's one shell");
     app.say("menu File/Split Right");
-    app.until_in("the new one", 2);
+    app.until_at("the new one", 2);
     app.until_the_shell_answers();
     assert!(app.size()[1] < whole[1] / 2 + 1);
     app.say("menu Session/Go to Shell/Left");
-    app.until_in("the first", 1);
+    app.until_at("the first", 1);
     app.say("menu File/Close");
     app.until_list("one of two", &[2]);
-    app.until_in("the other stays", 2);
+    app.until_at("the other stays", 2);
     app.until_the_shell_answers();
     assert_eq!(app.size(), whole);
 }

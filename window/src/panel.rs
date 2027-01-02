@@ -16,6 +16,7 @@ mod look;
 mod menu;
 #[cfg(test)]
 mod order;
+pub mod recent;
 mod rows;
 #[cfg(test)]
 mod several;
@@ -109,6 +110,8 @@ pub struct Panel {
     folders: folders::Folders,
     /// Beside the terminal it also lists the panes that sleep.
     unfolded: bool,
+    /// Its user goes through the panes in their order, so that holds.
+    walked: bool,
     /// The keys that went down here and are still down. Whoever has the keyboard next hears nothing of them.
     held: Vec<Held>,
     place: Place,
@@ -398,10 +401,28 @@ impl Panel {
         Some(if open.rows.has_others(pane) { Item::Session(pane) } else { Item::Window(pane) })
     }
 
+    /// The session whose name is under the mouse, with its machine.
+    fn named(&self) -> Option<(String, Option<String>)> {
+        let open = self.open.as_ref()?;
+        let group = open.rows.groups().get(open.plan.named(self.place_in_list()?)?)?;
+        Some((group.name.clone(), group.host.clone()))
+    }
+
     /// Puts all in order again, unless the user is in the panel. Returns whether something moved.
     fn catch_up(&mut self) -> bool {
-        let is_free = self.open.as_ref().is_some_and(Open::is_free);
+        let is_free = !self.walked && self.open.as_ref().is_some_and(Open::is_free);
         is_free && self.change(Rows::order)
+    }
+
+    /// Keeps every pane in its place, or no longer. Returns whether something moved.
+    pub fn hold(&mut self, holds: bool) -> bool {
+        self.walked = holds;
+        self.catch_up()
+    }
+
+    /// The panes on top, in order, and the one of them where the user is.
+    pub fn on_top(&self) -> Option<(Vec<u32>, Option<u32>)> {
+        self.open.as_ref().map(|open| open.rows.top())
     }
 
     fn sort(&mut self) {
@@ -575,7 +596,7 @@ impl Panel {
             }
         };
         let now = windows.sessions().into_iter().map(session).collect();
-        let is_free = open.is_free();
+        let is_free = !self.walked && open.is_free();
         self.change(|rows| {
             rows.follow(now);
             if is_free {
@@ -586,7 +607,7 @@ impl Panel {
 
     /// Changes what is listed. Something else may be under the mouse after that.
     fn change(&mut self, change: impl FnOnce(&mut Rows)) -> bool {
-        let under = self.find();
+        let under = (self.find(), self.named()); // the right button also takes the name of a session
         let Some(open) = &mut self.open else { return false };
         let (before, slept) = (open.rows.groups().to_vec(), open.rows.fold());
         change(&mut open.rows);
@@ -596,7 +617,7 @@ impl Panel {
             return false;
         }
         self.settle();
-        if self.find() != under
+        if (self.find(), self.named()) != under
             && let Some(open) = &mut self.open
         {
             (open.hover, open.unsure) = (None, true);
@@ -699,13 +720,13 @@ impl Panel {
         open.drawn = None;
     }
 
-    /// Turns the signs of agents that work, which are added to `turning`.
-    pub fn turn(&mut self, turning: &mut Vec<Mark>) {
+    /// Turns the signs of agents that work, which are added to `turning`. `above` goes over them.
+    pub fn turn(&mut self, above: &[Mark], turning: &mut Vec<Mark>) {
         self.marks();
         let Some(look) = &self.look else { return };
         let marks = self.open.as_mut().and_then(|open| open.drawn.as_mut());
         if let Some(marks) = marks {
-            look.signs.turn(marks, &[], turning);
+            look.signs.turn(marks, above, turning);
         }
     }
 
@@ -757,7 +778,7 @@ impl Panel {
     }
 
     /// Notes the key that opened or closed the panel.
-    pub fn hold(&mut self, key: PhysicalKey) {
+    pub fn hold_key(&mut self, key: PhysicalKey) {
         self.held.retain(|held| held.key != key);
         self.held.push(Held { key, types: false });
     }
@@ -804,6 +825,10 @@ impl Panel {
         }
         let (command, control) = (modifiers.super_key(), modifiers.control_key());
         let is_plain = (modifiers & !ModifiersState::SHIFT).is_empty();
+        let acts = *key == Key::Named(NamedKey::Enter) || matches!(shortcut, Some(Shortcut::End | Shortcut::NotSeen));
+        if open.rows.take_strayed() && acts {
+            return Wish::Nothing; // it was meant for the row that has just left, as in `click`
+        }
         let step = match key.as_ref() {
             Key::Named(NamedKey::Escape) if is_plain && open.rows.is_lost() => {
                 return self.edit(&Key::Named(NamedKey::Backspace), None, ModifiersState::SUPER);
@@ -1126,6 +1151,8 @@ const fn is_harmless(shortcut: Shortcut) -> bool {
             | Shortcut::Tab(_)
             | Shortcut::NextTab
             | Shortcut::PreviousTab
+            | Shortcut::Walk(_)
+            | Shortcut::LastUsed
     )
 }
 
@@ -1139,6 +1166,8 @@ pub const fn goes_elsewhere(shortcut: Shortcut) -> bool {
             | Shortcut::Tab(_)
             | Shortcut::NextTab
             | Shortcut::PreviousTab
+            | Shortcut::Walk(_)
+            | Shortcut::LastUsed
             | Shortcut::NextCall
     )
 }
@@ -1426,7 +1455,7 @@ mod tests {
         use ElementState::{Pressed, Released};
         let mut panel = Panel::default();
         let key = PhysicalKey::Code(KeyCode::KeyP);
-        panel.hold(key);
+        panel.hold_key(key);
         assert!(swallows(&mut panel.held, true, key, Pressed, true));
         assert!(swallows(&mut panel.held, true, key, Released, false));
         assert!(!swallows(&mut panel.held, true, key, Pressed, false), "pressed again, it closes it");

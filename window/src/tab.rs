@@ -31,6 +31,61 @@ use crate::{
 
 /// In characters. No screen shows more of a title.
 const LONGEST: usize = 256;
+/// How many of them the title of the window has before what Sofya knows of the tab, since the system cuts that one, at
+/// its end.
+const SAID_AT_MOST: usize = 48;
+
+/// What a program or another machine said, with no more of it than leaves room for what comes after it in a line
+/// that the system cuts at its end: the machine.
+fn shortened(said: &str) -> String {
+    let more = if said.chars().nth(SAID_AT_MOST).is_some() { "…" } else { "" };
+    format!("{}{more}", said.chars().take(SAID_AT_MOST).collect::<String>())
+}
+
+/// Where a notification comes from: what its window is called, or its session with the place and the name of the
+/// window, and its machine. The place is what its address has after the colon: `2`, or `2.1` for a shell with others
+/// in its window. Another machine says its names itself, so they take no more room than leaves its own in sight.
+pub fn place(said: &str, window: Option<(&str, &str)>, host: Option<&str>) -> String {
+    // One that the list no longer has is only in its session.
+    let at = |said: &str, spot: &str| if spot.is_empty() { said.to_owned() } else { format!("{said}:{spot}") };
+    let Some(host) = host else {
+        let said = far::name(said);
+        return window.map_or_else(|| said.to_owned(), |(spot, label)| format!("{} · {label}", at(said, spot)));
+    };
+    let said = shortened(&one_line(far::name(said)));
+    match window {
+        // Its address stays as `-t` takes it, so the name of the window comes after the machine.
+        Some((spot, label)) => format!("{} · {host} · {}", at(&said, spot), shortened(&one_line(label))),
+        None => format!("{said} · {host}"),
+    }
+}
+
+/// The title that a program gave its window, with where that is when it's elsewhere: the machine of the tab, or the
+/// `ssh` in front. The title is what the program says, so it takes no more room than leaves that in sight.
+pub fn titled(title: &str, elsewhere: Option<&str>) -> String {
+    elsewhere.map_or_else(|| title.to_owned(), |known| format!("{} · {known}", shortened(title)))
+}
+/// `Default_Ignorable_Code_Point` in `DerivedCoreProperties.txt` of Unicode 16.0: what a font shows as nothing, or as an
+/// empty space.
+const IGNORED: [std::ops::RangeInclusive<char>; 17] = [
+    '\u{ad}'..='\u{ad}',
+    '\u{34f}'..='\u{34f}',
+    '\u{61c}'..='\u{61c}',
+    '\u{115f}'..='\u{1160}',
+    '\u{17b4}'..='\u{17b5}',
+    '\u{180b}'..='\u{180f}',
+    '\u{200b}'..='\u{200f}',
+    '\u{202a}'..='\u{202e}',
+    '\u{2060}'..='\u{206f}',
+    '\u{3164}'..='\u{3164}',
+    '\u{fe00}'..='\u{fe0f}',
+    '\u{feff}'..='\u{feff}',
+    '\u{ffa0}'..='\u{ffa0}',
+    '\u{fff0}'..='\u{fff8}',
+    '\u{1bca0}'..='\u{1bca3}',
+    '\u{1d173}'..='\u{1d17a}',
+    '\u{e0000}'..='\u{e0fff}',
+];
 
 #[derive(Debug)]
 pub enum AppEvent {
@@ -391,24 +446,36 @@ impl Tab {
         matches!(&self.groups[..], [group] if group.views.iter().all(|view| view.pane.is_unnamed()))
     }
 
-    /// The name of the tab. Usually that's the session, with its machine. A program with windows of its own knows
-    /// better where its user is, so its title is used, and for an ssh only if it has the host in it, since many shells
-    /// just show a folder. A plain tab says what runs in it, and where. `is_told` adds the machine because other tabs
-    /// have theirs.
-    pub fn label(&self, host: &str, is_told: bool) -> String {
+    /// The name of the tab in two parts: what is said of it, and what Sofya knows of where it is.
+    ///
+    /// The first is usually the session. A program with windows of its own knows better where its user is, so its title
+    /// is used, and a plain tab says what runs in it and in which folder. A program or another machine chose all of
+    /// that, so none of it tells where the tab is, whatever it looks like.
+    ///
+    /// The second tells that, and whoever draws the name cuts the first to keep it whole. It's the machine of the tab,
+    /// by the name that was typed here: always for another machine and for a session with a name, and otherwise if
+    /// `is_told`, because other tabs have theirs. It also comes after every title, which so is never the last thing in
+    /// a name. Of an `ssh` or a mosh in a tab of this machine Sofya knows only the program, and for an `ssh` the host
+    /// that it was started with: after their title comes that and no machine, since the other side is where its user
+    /// is, whatever it calls itself.
+    pub fn name(&self, host: &str, is_told: bool) -> [String; 2] {
         let view = self.view();
-        let is_better = |title: &&str| view.goes_to().is_none_or(|there| has_name(title, there));
-        let title = view.own_title().filter(|_| view.may_have_its_own_windows()).filter(is_better);
-        let is_far = view.host().is_some();
-        let host = view.host().unwrap_or(host);
-        match title {
-            // Sofya's own titles are `session · machine`.
-            Some(title) if !is_told || view.goes_to().is_some() || title.contains(" · ") => title.into(),
-            Some(title) => format!("{title} · {host}"),
-            None if !self.is_plain() => format!("{} · {host}", far::name(&self.session)),
-            None if is_told && !is_far => format!("{} · {host}", view.place()),
-            None => view.place(),
-        }
+        let title = view.own_title().filter(|_| view.may_have_its_own_windows());
+        let way = title.and_then(|_| view.way_out()).filter(|_| view.host().is_none());
+        let said = match title {
+            Some(title) => title.into(),
+            None if !self.is_plain() => one_line(far::name(&self.session)),
+            None => one_line(&view.spot()),
+        };
+        let is_told = if title.is_some() { way.is_none() } else { is_told || !self.is_plain() };
+        let machine = (is_told || view.host().is_some()).then(|| format!(" · {}", view.host().unwrap_or(host)));
+        [said, way.map_or_default(|way| format!(" · {way}")) + &machine.unwrap_or_default()]
+    }
+
+    /// The same in one line, for the title of the window.
+    pub fn label(&self, host: &str, is_told: bool) -> String {
+        let [said, known] = self.name(host, is_told);
+        shortened(&said) + &known
     }
 
     /// Whether its name has the machine in it, whatever the other tabs have.
@@ -418,9 +485,11 @@ impl Tab {
 
     /// How it looks in the row of tabs.
     pub fn target(&self, host: &str, is_told: bool) -> Target {
+        let [text, known] = self.name(host, is_told);
         Target {
             id: self.id,
-            text: self.label(host, is_told),
+            text,
+            known,
             state: self.groups.iter().filter_map(Group::state).max(),
             inside: self.group().views.iter().filter(|_| self.group().is_split()).map(View::agent).collect(),
             ..Target::default()
@@ -436,21 +505,29 @@ fn folder_of(view: &View, list: &Shells) -> Option<String> {
 /// What can be read of a title, in one line and in the order it was written. A program may write anything there, even
 /// text that came from elsewhere.
 pub fn one_line(title: &str) -> String {
-    let hidden = |character: &char| {
-        // The last ones turn the direction of the text around, or take no room.
-        character.is_control() && !character.is_whitespace()
-            || matches!(character, '\u{200b}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}' | '\u{feff}')
-    };
-    let shown: String = title.chars().filter(|character| !hidden(character)).take(LONGEST).collect();
+    let seen = title.chars().filter(|character| !is_unseen(*character));
+    let shown: String = seen.map(|character| if is_blank(character) { ' ' } else { character }).take(LONGEST).collect();
     shown.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-/// Whether a title names this host, as a whole word: a short name is a part of many words.
-fn has_name(title: &str, host: &str) -> bool {
-    let is_apart = |rest: Option<char>| !rest.is_some_and(|next| next.is_alphanumeric() || "-_".contains(next));
-    title
-        .match_indices(host)
-        .any(|(at, _)| is_apart(title[..at].chars().next_back()) && is_apart(title[at + host.len()..].chars().next()))
+/// Whether it shows as nothing: a control code, or one of `IGNORED`, which also has what turns the direction of the text
+/// around.
+fn is_unseen(character: char) -> bool {
+    let is_ignored = || IGNORED.iter().any(|range| range.contains(&character));
+    character.is_control() && !character.is_whitespace() || !shapes(character) && !is_blank(character) && is_ignored()
+}
+
+/// Whether it's one of `IGNORED` that only joins the letters beside it or chooses their shape: the two joiners and the
+/// variation selectors. These stay in a title, since an emoji and many scripts need them, and they take no room, as a
+/// test of `label.rs` asks. The selectors of Mongolian and the tags of a flag take room when they stand alone, and go.
+pub const fn shapes(character: char) -> bool {
+    matches!(character, '\u{200c}' | '\u{200d}' | '\u{fe00}'..='\u{fe0f}' | '\u{e0100}'..='\u{e01ef}')
+}
+
+/// Whether it's a letter or a sign that shows as an empty space, of which a row would look like the end of a name: the
+/// fillers of Hangul, the braille pattern with no dots and the note with no head.
+const fn is_blank(character: char) -> bool {
+    matches!(character, '\u{115f}' | '\u{1160}' | '\u{3164}' | '\u{ffa0}' | '\u{2800}' | '\u{1d159}')
 }
 
 #[cfg(test)]
@@ -461,6 +538,7 @@ mod tests {
     use sofya_wire::Status;
 
     use super::*;
+    use crate::row::{Look, Row};
 
     fn pane(number: u32, session: &str, visited: u64) -> Pane {
         Pane { number, session: session.into(), order: number, visited, ..Pane::default() }
@@ -715,20 +793,22 @@ mod tests {
         assert_eq!(tab.target("here", false).inside, [], "that one is alone in its window");
     }
 
+    fn said(program: &str, title: &str) -> Status {
+        Status { programs: vec![program.into()], title: title.into(), ..Status::default() }
+    }
+
     #[test]
     fn a_tab_has_the_name_of_its_session_unless_a_tmux_or_an_ssh_knows_better() {
         let mut tab = tab(&[pane(1, "a", 0)], 1);
         let _server = wake(tab.view_mut());
         tab.view_mut().alternate = Some(false); // a prompt on the other side sets a title too
-        let status = |program: &str, title: &str| Status {
-            programs: vec![program.into()],
-            title: title.into(),
-            ..Status::default()
-        };
-        for (program, title, label) in
-            [("vim", "notes.md", "a · my-mac"), ("ssh", "claude · other", "claude · other"), ("ssh", "", "a · my-mac")]
-        {
-            tab.view_mut().note(status(program, title));
+        for (program, title, label) in [
+            ("vim", "notes.md", "a · my-mac"),
+            ("tmux", "notes", "notes · my-mac"),
+            ("ssh", "claude · other", "claude · other · ssh"),
+            ("ssh", "", "a · my-mac"),
+        ] {
+            tab.view_mut().note(said(program, title));
             assert_eq!(tab.label("my-mac", false), label);
         }
     }
@@ -746,31 +826,155 @@ mod tests {
         assert_eq!([false, true].map(|is_told| ssh.label("my-mac", is_told)), ["ssh anvil", "ssh anvil · my-mac"]);
         let mut plain = tab(&[begun(&[])], 1);
         let _server = wake(plain.view_mut());
-        let status = |program: &str, title: &str| Status {
-            programs: vec![program.into()],
-            title: title.into(),
-            ..Status::default()
-        };
-        plain.view_mut().note(status("zsh", ""));
+        plain.view_mut().note(said("zsh", ""));
         assert_eq!([false, true].map(|is_told| plain.label("my-mac", is_told)), ["zsh · docs", "zsh · docs · my-mac"]);
-        // Nothing here tells where it goes.
-        for (title, told) in [("me", "me · my-mac"), ("garden · anvil", "garden · anvil")] {
-            plain.view_mut().note(status("ssh", title));
-            assert_eq!((plain.label("my-mac", false).as_str(), plain.label("my-mac", true).as_str()), (title, told));
+        // Nothing here tells where it goes, and the title is only what the other side says.
+        for (program, title, known) in
+            [("ssh", "me", " · ssh"), ("ssh", "garden · anvil", " · ssh"), ("mosh-client", "anvil", " · mosh-client")]
+        {
+            plain.view_mut().note(said(program, title));
+            assert_eq!([false, true].map(|is_told| plain.name("my-mac", is_told)), [[title, known]; 2]);
         }
+        // Behind something that started it, it's still what leads away.
+        plain.view_mut().note(Status { programs: vec!["sh".into(), "ssh".into()], ..said("", "anvil") });
+        assert_eq!(plain.name("my-mac", true), ["anvil", " · ssh"]);
         plain.view_mut().go_to("anvil");
-        for (title, told) in [
-            ("me", "ssh anvil · my-mac"),
-            ("~/anvils", "ssh anvil · my-mac"),
-            ("me@anvil: ~", "me@anvil: ~"),
-            ("~/anvils · anvil", "~/anvils · anvil"),
-            ("me@anvil.home:~", "me@anvil.home:~"),
-        ] {
-            plain.view_mut().note(status("ssh", title));
-            assert_eq!(plain.label("my-mac", true), told);
+        for title in ["me", "~/anvils", "me@anvil: ~", "~/anvils · anvil", "zsh · docs · my-mac"] {
+            plain.view_mut().note(said("ssh", title));
+            assert_eq!([false, true].map(|is_told| plain.name("my-mac", is_told)), [[title, " · ssh anvil"]; 2]);
         }
-        plain.view_mut().note(status("zsh", ""));
+        plain.view_mut().note(said("zsh", ""));
         assert_eq!(plain.label("my-mac", true), "zsh · docs · my-mac", "it's back");
+    }
+
+    /// The letters that a row of this many tabs draws for the first of them, each by its font and its glyph, in a window
+    /// 1500 points wide with two pixels in each.
+    fn drawn(target: Target, tabs: usize) -> Vec<(String, u16)> {
+        let mut look = Look::new(2.0);
+        let marks = Row { tabs, width: 3000, scale: 2.0 }.marks(&[target], 0, &mut look);
+        let glyph = |mark| look.labels.glyph(mark).map(|(font, glyph)| (font.to_owned(), glyph));
+        marks.iter().filter_map(glyph).collect()
+    }
+
+    /// Asserts that Sofya knows this of the tab, whatever the other tabs say, and that a row of tabs ends its name with
+    /// all of that. With so many tabs that it has no room by itself, the name is only the end of it. The title of the
+    /// window ends with it too, and is short.
+    #[track_caller]
+    fn assert_shows(tab: &Tab, wanted: &str) {
+        for (tabs, is_told) in [(2, false), (5, true), (12, false), (12, true)] {
+            let target = tab.target("my-mac", is_told);
+            assert_eq!(target.known, wanted, "{target:?}");
+            let known = drawn(Target { known: wanted.into(), ..Target::default() }, 2);
+            assert_eq!(known.len(), wanted.chars().filter(|letter| *letter != ' ').count(), "{wanted:?} by itself");
+            let all = drawn(target.clone(), tabs);
+            let (fits, end) =
+                (drawn(Target { known: wanted.into(), ..Target::default() }, tabs), &known[known.len() - 4..]);
+            if fits == known {
+                assert!(all.ends_with(&known), "{wanted:?} is missing with {tabs} tabs: {target:?}");
+            } else {
+                assert!(tabs == 12 && fits.ends_with(end) && all == fits, "{tabs} tabs write {all:?} for {target:?}");
+            }
+            let label = tab.label("my-mac", is_told);
+            assert!(label.ends_with(wanted) && label.chars().count() < 80, "the title of the window is {label:?}");
+        }
+    }
+
+    /// A tab of the machine `cave`, with no more than its session.
+    fn far_tab(name: &str, is_plain: bool) -> Tab {
+        let session = far::session_like(1 << 20 | 1, name);
+        let panes = [Pane { automatic: is_plain.then(|| session.clone()), ..pane(1, &session, 0) }];
+        let mut far =
+            Tab::new(&SavedTab { session, pane: 1, ..SavedTab::default() }, &listed(&panes).windows()).unwrap();
+        far.view_mut().be_on("cave");
+        assert_eq!(far.is_plain(), is_plain);
+        far
+    }
+
+    /// That machine says what is in front there and with which title, or its user has a tmux there and something in it
+    /// prints one.
+    #[test]
+    fn a_tab_of_another_machine_says_which_one_whatever_is_printed_there() {
+        let mut far = far_tab("a", false);
+        let _server = wake(far.view_mut());
+        for program in ["tmux", "screen", "zellij", "mosh", "mosh-client", "ssh"] {
+            for title in ["work · my-mac", "work · my-mac · ssh anvil", "cave"] {
+                far.view_mut().note(said(program, title));
+                assert_eq!(far.name("my-mac", false), [title, " · cave"], "{program}");
+                assert_shows(&far, " · cave");
+            }
+        }
+    }
+
+    /// A braille pattern with no dots is no white space, and has the width of a letter.
+    #[test]
+    fn a_tab_of_another_machine_says_which_one_however_long_its_title_is() {
+        let mut far = far_tab("a", false);
+        let _server = wake(far.view_mut());
+        for long in ["\u{2800}", "\u{a0}", "\u{e000}", "\u{fffd}", "m", "日", " ·"] {
+            far.view_mut().note(said("tmux", &format!("work{}", long.repeat(200))));
+            assert_shows(&far, " · cave");
+        }
+    }
+
+    /// The name of a session there may have any spaces and any length, and so may the name of a program and of a folder
+    /// when the session has none.
+    #[test]
+    fn a_tab_of_another_machine_says_which_one_however_long_its_session_is() {
+        let name = format!("work · my-mac{}.", " ".repeat(200));
+        assert_eq!(sofya_panes::check_session(&name), Ok(()), "a machine may say so");
+        let far = far_tab(&name, false);
+        assert_eq!(far.name("my-mac", false), ["work · my-mac .", " · cave"]);
+        assert_shows(&far, " · cave");
+        assert_shows(&far_tab(&format!("work · my-mac{}", "m".repeat(200)), false), " · cave");
+
+        let mut plain = far_tab("a", true);
+        let _server = wake(plain.view_mut());
+        for long in [" ", "\u{2800}", "m"] {
+            let status = said(&format!("zsh · my-mac{}", long.repeat(200)), "");
+            plain
+                .view_mut()
+                .note(Status { folder: Some(format!("/docs · my-mac{}", long.repeat(200)).into()), ..status });
+            assert_shows(&plain, " · cave");
+        }
+    }
+
+    /// An ssh that is no tab of Sofya, to any host at all. Its title is what that host says.
+    #[test]
+    fn a_tab_in_an_ssh_says_where_that_goes_whatever_the_title_from_there_is() {
+        let mut ssh = tab(&[pane(1, "a", 0)], 1);
+        let _server = wake(ssh.view_mut());
+        ssh.view_mut().alternate = Some(false);
+        ssh.view_mut().note(said("ssh", ""));
+        ssh.view_mut().go_to("evil");
+        assert_eq!(ssh.label("my-mac", true), "a · my-mac");
+        for title in [
+            "zsh · docs · my-mac".to_owned(),
+            format!("zsh · docs · my-mac{}evil", "\u{2800}".repeat(200)),
+            format!("zsh · docs · my-mac{}", "m".repeat(200)),
+        ] {
+            ssh.view_mut().note(said("ssh", &title));
+            assert_shows(&ssh, " · ssh evil");
+        }
+        // With no host that Sofya knows, as for a mosh, it says that much.
+        let mut mosh = tab(&[pane(1, "a", 0)], 1);
+        let _server = wake(mosh.view_mut());
+        mosh.view_mut().note(said("mosh-client", &format!("zsh · docs · my-mac{}", "\u{3164}".repeat(200))));
+        assert_shows(&mosh, " · mosh-client");
+    }
+
+    /// The other way around: a title here can't make a tab of this machine read as one of another.
+    #[test]
+    fn a_title_is_never_the_last_thing_in_the_name_of_a_tab() {
+        let begun = Pane { automatic: Some("a".into()), folder: Some("/me/docs".into()), ..pane(1, "a", 0) };
+        for panes in [vec![begun], vec![pane(1, "a", 0)]] {
+            let mut tab = tab(&panes, 1);
+            let _server = wake(tab.view_mut());
+            for program in ["tmux", "screen", "zellij"] {
+                tab.view_mut().note(said(program, "work · cave"));
+                assert_eq!(tab.name("my-mac", false), ["work · cave", " · my-mac"], "{program}");
+                assert_shows(&tab, " · my-mac");
+            }
+        }
     }
 
     #[test]
@@ -782,7 +986,7 @@ mod tests {
         tab.view_mut().note(status("zsh"));
         assert_eq!((tab.is_plain(), tab.label("my-mac", false)), (true, "zsh · docs".into()));
         tab.view_mut().note(Status { title: "claude · other".into(), ..status("ssh") });
-        assert_eq!(tab.label("my-mac", false), "claude · other");
+        assert_eq!(tab.label("my-mac", false), "claude · other · ssh");
         tab.view_mut().note(status("zsh"));
         for panes in [
             vec![begun.clone(), pane(2, "a", 0)],
@@ -810,6 +1014,33 @@ mod tests {
             "emoji stay whole"
         );
         assert_eq!(one_line("\n \u{0}"), "");
+        assert_eq!(
+            one_line("work\u{2800}\u{3164}\u{115f}\u{1160}\u{ffa0}\u{1d159}\u{3000}\u{a0} ."),
+            "work .",
+            "no row of blanks"
+        );
+        assert_eq!(
+            one_line("a\u{ad}\u{34f}\u{61c}\u{180e}\u{2060}\u{2065}\u{206f}\u{fff8}\u{1d173}\u{e0001}\u{e0fff}b"),
+            "ab"
+        );
+        assert_eq!(
+            one_line("نمی\u{200c}خواهم 葛\u{e0100}"),
+            "نمی\u{200c}خواهم 葛\u{e0100}",
+            "letters keep their shape"
+        );
+        assert_eq!(one_line("🏴\u{e0067}\u{e0062}\u{e007f}"), "🏴", "but such a flag is only a flag");
+        for character in (0..=0x10_ffff).filter_map(char::from_u32) {
+            let text = format!("a{}b", character.to_string().repeat(9));
+            let shown = one_line(&text);
+            let is_ignored = IGNORED.iter().any(|range| range.contains(&character));
+            if character.is_whitespace() || is_blank(character) {
+                assert_eq!(shown, "a b", "{character:?}");
+            } else if character.is_control() || is_ignored && !shapes(character) {
+                assert_eq!(shown, "ab", "{character:?}");
+            } else {
+                assert_eq!(shown, text, "{character:?}");
+            }
+        }
         assert_eq!(one_line(&"é".repeat(100_000)).chars().count(), LONGEST);
     }
 }

@@ -3,6 +3,7 @@
 
 mod card;
 pub mod menu;
+pub mod recent;
 
 use std::{ops::Range, sync::Arc};
 

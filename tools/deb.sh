@@ -25,7 +25,7 @@ Architecture: $(dpkg --print-architecture)
 Maintainer: Luiz Otávio Miranda <luizomf@gmail.com>
 Installed-Size: $(du -ks --apparent-size --exclude=DEBIAN "$staged" | cut -f 1)
 Depends: ${linked#shlibs:Depends=}, libvulkan1, libwayland-client0, libxkbcommon0
-Recommends: mesa-vulkan-drivers | vulkan-icd, xdg-utils, pipewire-bin, fonts-noto-color-emoji, kdialog | zenity
+Recommends: mesa-vulkan-drivers | vulkan-icd, xdg-utils, pipewire-bin, fonts-noto-color-emoji, zenity | kdialog
 Section: x11
 Priority: optional
 Homepage: https://github.com/luizomf/sofya-term

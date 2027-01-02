@@ -187,6 +187,19 @@ impl Layout {
         [left, top, width, if place.block.is_some() { height } else { self.floor.at[1] - top }]
     }
 
+    /// The same for a box over all of them that show.
+    pub fn middle_of_all(&self) -> [i32; 4] {
+        let corners = self.places().map(|place| {
+            let [left, top, width, height] = self.middle(place);
+            [left, top, left + width, top + height]
+        });
+        let around = |all: [i32; 4], one: [i32; 4]| {
+            [all[0].min(one[0]), all[1].min(one[1]), all[2].max(one[2]), all[3].max(one[3])]
+        };
+        let [left, top, right, bottom] = corners.reduce(around).unwrap_or_default();
+        [left, top, right - left, bottom - top]
+    }
+
     /// A terminal alone has all the room below the tabs. The row of panes is where it would be beside the panel, so
     /// that it doesn't move when the panel opens. What is left of a line is above it.
     fn alone(pane: u32, &Given { size, scale, tabs, cell, capital, has_strip, .. }: &Given<'_>) -> Self {

@@ -5,11 +5,11 @@
 # macOS ties what a user allowed to the app's identifier and certificate. Without a certificate it uses the hash of the build, so each
 # new build asks for everything again. Apple doesn't know this certificate, so macOS still blocks an app that a browser downloaded.
 #
-# tools/sign.sh new FILE.p12 makes another certificate, with the password in SOFYA_KEY_PASSWORD, and prints the value of `root`
-# below. After that, macOS asks every user again.
+# tools/sign.sh new FILE.p12 makes another certificate, with the password in SOFYA_KEY_PASSWORD, and prints the line for
+# tools/install.sh, which takes no app with another one. After that, macOS asks every user again.
 set +x -euo pipefail # a trace would print the key
 umask 077
-root=
+root=$(sed -n 's/^root=//p' "$(dirname "$0")/install.sh")
 id=io.github.luizomf.sofya-term
 
 die() { echo "sign.sh: $*" >&2; exit 1; }
@@ -35,7 +35,7 @@ fi
 
 app=${1:?the app}
 [[ -f $app/Contents/Info.plist ]] || die "no app: $app"
-[[ -n $root ]] || die "there's no certificate yet: see docs/releasing.md"
+[[ $root =~ ^[0-9a-f]{40}$ ]] || die "tools/install.sh names no certificate yet: see docs/releasing.md"
 export -n SOFYA_KEY SOFYA_KEY_PASSWORD
 base64 --decode <<< "${SOFYA_KEY:?}" > "$tmp/key.p12"
 
@@ -58,7 +58,8 @@ sign() { codesign --force --sign "$root" --keychain "$keychain" --timestamp=none
 sign --identifier $id "$app/Contents/MacOS/sofya-server"
 sign --identifier $id "$app"
 
-codesign --verify --deep --strict "$app"
+# As install.sh asks for it
+codesign --verify --deep --strict -R="identifier \"$id\" and certificate leaf = H\"$root\"" "$app"
 is() { codesign --verify -R="identifier \"$1\" and certificate root = H\"$root\"" "$2"; }
 is $id "$app"
 is $id "$app/Contents/MacOS/sofya-server"

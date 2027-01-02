@@ -7,7 +7,6 @@
 //! nobody will go back to the pane, so it shows again and the user finds it.
 
 use std::{
-    ffi::OsStr,
     io, process, thread,
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
@@ -17,6 +16,7 @@ use serde::{Deserialize, Serialize};
 use crate::{
     List, Pane, Shape,
     plain::{is_plain_and_alone, is_shell},
+    ssh,
 };
 
 /// Between two checks of an ssh that may have ended.
@@ -129,18 +129,17 @@ impl List {
         Ok(self.file(number)?.is_some_and(|pane| pane.was_covered()))
     }
 
-    /// Whether the shell of a pane has nothing but its ssh, or is at the prompt after it. If the user left something in
-    /// the background, or has something run after the ssh, as in `ssh box; make`, this is false. Also if it can't be
-    /// found out.
+    /// Whether the shell of a pane has nothing but the ssh that its user logged in by, or is at the prompt after it. If
+    /// the user left something in the background, or has something run after the ssh has ended, this is false. Also if
+    /// the ssh runs a command there, isn't what that line began with, as in a script, or doesn't have the keys of the
+    /// terminal: then it's a job of this machine. And if it can't be found out.
     pub(crate) fn has_only_its_ssh(&self, number: u32) -> bool {
         let Ok(shell) = self.shell(number) else { return false };
         let Some(shell) = shell else { return true };
         let Some(front) = sofya_kernel::foreground(shell) else { return false };
         let (members, beside) = (sofya_kernel::members(front), sofya_kernel::beside(shell));
-        let is_ssh = |process: &u32| {
-            sofya_kernel::program(*process).is_some_and(|program| program.file_name() == Some(OsStr::new("ssh")))
-        };
-        (front == shell && is_shell(shell) || members.iter().any(is_ssh))
+        let is_login = || ssh::login_of(front).is_some() && sofya_kernel::takes_keys(front);
+        (front == shell && is_shell(shell) || is_login())
             && beside.contains(&shell)
             && beside.iter().all(|process| *process == shell || members.contains(process))
     }

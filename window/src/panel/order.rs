@@ -6,7 +6,8 @@ use sofya_panes::Pane;
 use winit::keyboard::{Key, ModifiersState, NamedKey};
 
 use super::{
-    Other, Wish,
+    Other, Panel, Wish,
+    recent::{Card, over},
     rows::{Entry, Item, Rows, Session},
     tests::Stage,
 };
@@ -118,6 +119,157 @@ fn a_window_is_where_it_was_unless_it_needs_its_user() {
     assert_eq!(pinned.panes(), [1, 2, 3], "nor what a program prints or says that it did");
     pinned.sign(3, Some(Sign::OtherAsks));
     assert_eq!(pinned.panes(), [1, 2, 3], "nor what an agent asks another, which may take a second to answer");
+}
+
+#[test]
+fn nothing_moves_while_its_user_goes_from_one_to_another_and_all_of_it_does_after_that() {
+    let mut pinned = Pinned::new("walk", 2);
+    assert_eq!(pinned.stage.panel.on_top(), Some((vec![1, 2, 3, 4, 5, 6], Some(3))));
+    assert!(!pinned.stage.panel.hold(true));
+    pinned.sign(5, Some(Sign::Needs));
+    pinned.go(4);
+    assert_eq!(pinned.stage.panel.on_top(), Some((vec![1, 2, 3, 4, 5, 6], Some(4))));
+    pinned.point();
+    pinned.stage.panel.forget_mouse();
+    assert_eq!(pinned.panes(), [1, 2, 3, 4, 5, 6], "each of the keys makes it forget the mouse");
+    assert!(pinned.stage.panel.hold(false));
+    assert_eq!(pinned.panes(), [5, 1, 2, 3, 4, 6]);
+    // What sleeps meanwhile stays there too, and only the one who walks knows to leave it out.
+    pinned.stage.panel.hold(true);
+    pinned.sleep(1);
+    assert_eq!(pinned.stage.panel.on_top(), Some((vec![5, 1, 2, 3, 4, 6], Some(4))));
+    pinned.stage.panel.hold(false);
+    assert_eq!(pinned.stage.panel.on_top(), Some((vec![5, 2, 3, 4, 6], Some(4))));
+}
+
+/// The order of a closed panel is that of one that opens for a moment and is never drawn.
+#[test]
+fn whether_it_is_drawn_or_what_was_typed_in_it_changes_no_order() {
+    let mut pinned = Pinned::new("unseen", 2);
+    pinned.sign(5, Some(Sign::Needs));
+    let wanted = Some((vec![5, 1, 2, 3, 4, 6], Some(3)));
+    assert_eq!(pinned.stage.panel.on_top(), wanted);
+    let mut unseen = Panel::default();
+    assert_eq!(unseen.on_top(), None, "it's closed");
+    let Stage { tabs, list, .. } = &pinned.stage;
+    unseen.open([false; 2], pinned.stage.listed(), (tabs, 3, &pinned.told), list, |_, _| ());
+    assert_eq!(unseen.on_top(), wanted);
+    pinned.stage.panel.begin_typing();
+    pinned.stage.write("02 notes");
+    assert_eq!(pinned.stage.panel.on_top(), wanted);
+}
+
+/// A card over this much of a window, as it is for all of them.
+fn card_of(pinned: &Pinned) -> (Card, Vec<u32>) {
+    let (mut card, Stage { tabs, list, .. }) = (Card::default(), &pinned.stage);
+    let order = card.open(pinned.stage.listed(), (tabs, pinned.here, &pinned.told), list, |_, _| ());
+    (card, order)
+}
+
+const MIDDLE: [i32; 4] = [16, 60, 2600, 2000];
+
+#[test]
+fn a_card_lists_what_is_awake_by_its_last_use_and_nothing_moves_in_it_or_in_the_panel() {
+    for typing in [false, true] {
+        let mut pinned = Pinned::new("recent", 2);
+        pinned.go(5);
+        pinned.go(2);
+        pinned.sleep(6);
+        if typing {
+            pinned.stage.panel.begin_typing();
+            pinned.stage.write("gar");
+        }
+        let (drawn, panes) = (pinned.stage.panel.marks().to_vec(), pinned.panes());
+        let (mut card, order) = card_of(&pinned);
+        assert_eq!(order, [2, 5, 3, 4, 1], "where they are, and from there back, with none that sleeps");
+        assert!(!card.is_shown() && card.marks().is_empty());
+        card.show(&order, 5, MIDDLE, 2.0);
+        let before = card.marks().to_vec();
+        // They are too long to print.
+        assert!(!before.is_empty() && *over(&mut pinned.stage.panel, &mut card) == [&*drawn, &*before].concat());
+        card.show(&order, 4, MIDDLE, 2.0);
+        assert!(card.marks() != before, "another one is lit");
+        card.show(&order, 5, MIDDLE, 2.0);
+        assert_eq!(card.marks(), before);
+        let places = |card: &Card| order.iter().map(|pane| place_of(card, *pane)).collect::<Vec<_>>();
+        let at = places(&card);
+        assert!(at.is_sorted() && at.iter().all(Option::is_some), "{at:?}");
+        let told = HashMap::from([(4, Told { sign: Some(Sign::Needs), ..Told::default() })]);
+        assert!(card.follow(true, &pinned.stage.tabs, 2, &told));
+        card.show(&order, 5, MIDDLE, 2.0);
+        assert!(card.marks() != before, "it says so");
+        assert_eq!(places(&card), at, "where it is");
+        card.close();
+        assert!(!card.is_shown() && *over(&mut pinned.stage.panel, &mut card) == *drawn);
+        assert_eq!(pinned.panes(), panes);
+    }
+}
+
+/// The height where a click goes to this pane, if it shows.
+fn place_of(card: &Card, pane: u32) -> Option<i32> {
+    let [left, top, width, height] = card.area().unwrap();
+    let at = |y: &i32| card.find([f64::from(left + width / 2), f64::from(*y)]) == Some(pane);
+    (top..top + height).find(at)
+}
+
+#[test]
+fn a_card_is_in_the_middle_and_has_a_limit_and_shows_the_one_that_is_lit() {
+    let pinned = Pinned::new("tall", 6);
+    let (mut card, order) = card_of(&pinned);
+    assert_eq!(order.len(), 18);
+    card.show(&order[..3], order[1], MIDDLE, 2.0);
+    let [.., small] = card.area().unwrap();
+    for middle in [MIDDLE, [0, 0, 700, 500]] {
+        for lit in order.iter().chain(order.iter().rev()).chain([&order[9], &order[0]]) {
+            card.show(&order, *lit, middle, 2.0);
+            let [left, top, width, height] = card.area().unwrap();
+            let center = [2 * left + width, 2 * top + height];
+            assert!(
+                center[0].abs_diff(2 * middle[0] + middle[2]) < 2 && center[1].abs_diff(2 * middle[1] + middle[3]) < 2
+            );
+            assert!(width < middle[2] && height < middle[3] && height <= 1000, "{width} by {height}");
+            assert!(height > small || middle != MIDDLE, "more rows make it higher");
+            assert!(place_of(&card, *lit).is_some(), "{lit} is out of sight");
+        }
+    }
+    let first = place_of(&card, order[0]);
+    card.scroll(200.0);
+    assert_ne!(place_of(&card, order[0]), first);
+    let scrolled = place_of(&card, order[3]);
+    card.show(&order, order[0], [0, 0, 700, 500], 2.0);
+    assert_eq!(place_of(&card, order[3]), scrolled, "it stays where the wheel left it until another one is lit");
+}
+
+#[test]
+fn a_mouse_chooses_in_a_card_only_when_it_moves() {
+    let pinned = Pinned::new("moves", 6);
+    let (mut card, order) = card_of(&pinned);
+    let low = [0, 0, 1000, 500];
+    card.show(&order, order[1], low, 2.0);
+    let [left, ..] = card.area().unwrap();
+    let place = |card: &Card, pane| [f64::from(left + 60), f64::from(place_of(card, pane).unwrap() + 30)];
+    let at = place(&card, order[2]);
+    card.rest(Some(at));
+    assert_eq!(card.point(at), None, "the card came to the mouse, and a click tells the place again");
+    let [x, y] = at;
+    assert_eq!(card.point([x + 1.0, y]), Some(order[2]));
+    let (before, places) = (card.marks().to_vec(), [1, 2].map(|row| place_of(&card, order[row])));
+    card.light(order[2]);
+    assert!(card.marks() != before, "it's lit");
+    card.show(&order, order[2], low, 2.0);
+    assert_eq!([1, 2].map(|row| place_of(&card, order[row])), places, "nothing scrolls under the mouse");
+    // Keys scroll the list, and another row is under the mouse.
+    card.show(&order, order[9], low, 2.0);
+    assert!(card.find([x + 1.0, y]).is_some_and(|pane| pane != order[2]));
+    assert_eq!(card.point([x + 1.0, y]), None);
+    card.scroll(200.0);
+    assert_eq!(card.point([x + 1.0, y]), None, "nor by the wheel");
+    let now = card.find([x, y]);
+    assert!(now.is_some() && card.point([x, y]) == now);
+    assert_eq!(card.point([0.0, 0.0]), None, "beside it there's none");
+    card.rest(None);
+    assert_eq!(card.point([x, y]), None, "the first place that it hears of may be where the mouse was all along");
+    assert!(card.point([x + 1.0, y]).is_some());
 }
 
 #[test]
@@ -328,4 +480,16 @@ fn an_agent_that_talks_beside_two_hundred_windows_costs_little() {
         slowest = slowest.max(start.elapsed().as_millis());
     }
     assert!(slowest < 8, "{slowest} ms");
+}
+
+/// What left while nobody was in the panel holds no key back: its user sees the cursor where it is when they come.
+#[test]
+fn enter_right_after_the_panel_takes_the_keyboard_goes_where_the_cursor_is() {
+    let mut pinned = Pinned::new("comes-later", 2);
+    let at = pinned.rows().cursor().cloned();
+    let Some(Item::Window(pane)) = at else { panic!("{at:?}") };
+    pinned.stage.panes.retain(|one| one.number != pane);
+    pinned.list();
+    pinned.stage.panel.begin_typing();
+    assert!(matches!(pinned.stage.enter(), Wish::Go { .. }));
 }

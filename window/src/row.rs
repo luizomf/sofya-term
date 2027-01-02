@@ -192,7 +192,7 @@ impl Row {
             let (inside, more) = who_shows(&target.inside, ((right - left) / 2.0 - apart) / step);
             let steps = inside.len() + if more > 0 { MORE } else { 0 };
             let wide = if steps == 0 { 0.0 } else { step.mul_add(near(steps), apart) };
-            let title = labels.center(&target.text, [left, right - wide], baseline, letters);
+            let title = labels.center_with(&target.text, &target.known, [left, right - wide], baseline, letters);
             let end = title.last().map_or(left, |letter| f64::from(letter.at[0]) + f64::from(letter.size[0]));
             let place = |index: usize| step.mul_add(near(index), end + apart);
             for (index, agent) in inside.iter().enumerate() {

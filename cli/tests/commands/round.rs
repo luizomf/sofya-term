@@ -5,11 +5,12 @@ use rustix::process::{Pid, Signal, kill_process};
 use super::*;
 
 /// Works until the file `NAME-over` is there, and runs a command of Sofya meanwhile. With a third word it leaves that in
-/// the background, and is that at once.
+/// the background, and is that at once. As an agent does, it takes each key when it comes, also while it works.
 const BUSY: &str = r#"
 say() { printf '\033]7501;%s\a' "$1"; }
+stty -icanon min 1 time 0
 say 'state=idle:app=agent'
-read -r line; say 'state=working'
+read -r line; say 'state=working'; cat < /dev/tty > /dev/null &
 if [ "$3" ]; then "$SOFYA" $2 & say "state=$3"; fi
 [ "$3" ] || { "$SOFYA" $2; echo "$?" > "$1-waited"; }
 while [ ! -e "$1-over" ]; do sleep 0.05; done; say 'state=done'; sleep 60

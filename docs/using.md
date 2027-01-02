@@ -50,7 +50,7 @@ The first window that you ever open has one line about what stays when you close
 | end the window (`Ctrl+B` `&`) | the same, for all the shells in it |
 | [end a window from the panel](#end-a-window-from-the-panel) | it ends, and leaves the list when you leave the panel. Until then you can have it back |
 | quit (`Cmd+Q`), with every window in a tab and nothing running | it ends, and every window sleeps |
-| quit with something running, or a window without a tab | Sofya asks. Enter leaves all of them running |
+| quit with something running, or a window with a name and no tab | Sofya asks. Enter leaves all of them running |
 | nothing, and the app crashes | it goes on. The shells don't live in the app |
 | restart the computer | everything that ran ends. Your tabs and windows come back asleep |
 
@@ -61,8 +61,9 @@ pressed again, the one before. `Cmd+P` lists everything that still runs, with a 
 background, ends when you close it. Give it a name or a second window and it stays. When Sofya can't tell what a shell is
 doing, it keeps it.
 
-**Quitting asks** when something runs, or when there are windows without a tab. Enter leaves everything as it is, idle shells
-included. The other button, *Quit and End Them*, puts everything to sleep. The next time your tabs are where they were, and a window
+**Quitting asks** when something runs, or when a window with a name has no tab. Enter leaves everything as it is, idle shells
+included. A shell with no tab and no name that only waits ends with no question: it's what is left of a tab that was closed
+while something ran in it, with what that printed. The other button, *Quit and End Them*, puts everything to sleep. The next time your tabs are where they were, and a window
 that slept has a new shell in the same folder. A tab from `sofya -e` runs its command again. Logging out or shutting down doesn't ask.
 
 Closing the last app window leaves Sofya in the Dock, and a click there opens it again. On Linux the app ends, and the shells
@@ -96,7 +97,9 @@ other key.
 | open a session | `Cmd+T`, in a new tab | `sofya new-session`, in this one |
 | go to a window | `Ctrl+B` `1` to `9`, or click it | `sofya attach -t notes:2` |
 | the next, the previous, the last awake one you were in | `Ctrl+B` `n`, `p`, `l` | |
+| go back to the last awake window, in any session | `Ctrl` and the key above `Tab`: [back and forth](#back-and-forth) | |
 | go back to the last awake session, on any machine | `Ctrl+B` `L` | `sofya attach`, awake or not |
+| go through all that are awake, in any session | `Shift+Cmd+J`, `Shift+Cmd+K`, in [the order of the panel](#one-by-one) | |
 | see all of them | `Cmd+P`, or `Ctrl+B` `s` | `sofya list-windows -a`, which also says how each one is, or `sofya ls` for the sessions |
 | leave the session, for the prompt where this tab began | `Ctrl+B` `d` | |
 | name the window, the session | `Ctrl+B` `,` and `$` | `sofya rename-window`, `rename-session` |
@@ -235,6 +238,40 @@ long. What sleeps is folded into one line at the bottom, blue while you're in on
 next time too, until another click there. While the mouse or the keyboard is in the panel, every window keeps its place. Enter,
 `Esc` or a click on the terminal gives the keyboard back, and `Cmd+P` searches again.
 
+### Back and forth
+
+Hold `Ctrl` and tap the key above `Tab`, the one that has a `` ` `` on an American keyboard, and you're in the window that you used
+before, in any session and on any machine. The same again brings you back.
+
+Keep `Ctrl` down and a card in the middle of the window lists the awake windows, the last used first. Each tap goes one down, and with
+`Shift` one up. The mouse lights the one that it moves over. Let go of `Ctrl` to go to the one that is lit, or click on any of them.
+`Esc` or a click beside the card leaves you where you are, and so does going to another app. Until you let go, no window counts as seen
+or used.
+
+A quick tap shows no card at all. The panel stays as it is meanwhile, so a pinned one has every window in its own place, also while the
+card shows them in another order.
+
+What matters is where the key is, and not what is on it. Where it's an accent, as with *Brazilian - Pro*, it leaves none for your next
+letter. In the menus of a Mac, *Window*, *Last Used Window* shows the key as your keyboard has it. Keyboards differ:
+
+- **On a European keyboard of Apple** the key beside the left `Shift` does it too. It's the one with the `` ` `` on many of them.
+- **On a Japanese one** there's no key above `Tab` on a Mac. Use the menu. On Linux it's the one that turns Japanese input on
+  (`半角/全角`), which your desktop may take first.
+- **Rime**, an input method for Chinese, opens its own menu with the same keys, and gets them first while it's on. Its settings can change that.
+
+### One by one
+
+`Shift+Cmd+J` goes to the next window down the panel, and `Shift+Cmd+K` to the one above, whether the panel is open or not. They go
+through every window that is awake, in all sessions and on all machines, and round at the ends. What sleeps is left asleep.
+
+While you go from one to the next, every window keeps its place, even if an agent begins to need you. Once you type or click, or stay in
+one for ten seconds, the panel is in order again.
+
+To [go back](#back-and-forth) after that leads to where you began, and not to one that you went through.
+
+A window that you only go through keeps its green check, and its mark as not seen. Stay there for two seconds, or type something, and you
+have seen it.
+
 ### End a window from the panel
 
 `Shift+Cmd+W` ends the window that is lit, without going there. On Linux it's `Ctrl+Shift+Alt+W`. The right button of the mouse has
@@ -282,7 +319,7 @@ ring.
 A window at rest has none. The colors are those of your theme. The rings stand still on a Mac with *Reduce motion* on, in System Settings,
 Accessibility.
 
-**Seen it, but not read it?** One look at a window takes its check away. `Shift+Cmd+U`, on Linux `Ctrl+Shift+Alt+U`, brings it back,
+**Seen it, but not read it?** One look at a window takes its check away, unless you only [went through it](#one-by-one). `Shift+Cmd+U`, on Linux `Ctrl+Shift+Alt+U`, brings it back,
 and then it stays until you come there from another window, or press Enter there. `Cmd+J` goes there too. Pressed again, it marks the window
 as seen. In the panel the key is for the window that is lit, and the right button of the mouse has it too. Only this app knows of the mark.
 Of several shells together it marks one: the one with the keyboard, and in the panel the one whose line is lit. The line of their window marks the
@@ -337,6 +374,8 @@ does, and `docs.rs/x` doesn't, since it looks like a file. A file is only shown 
 | the panel | `Cmd+P` | `Ctrl+Shift+P` |
 | the panel, pinned | `Shift+Cmd+S`, `Shift+Cmd+P` | `Ctrl+Shift+Alt+S`, `Ctrl+Shift+Alt+P` |
 | the next window that needs you | `Cmd+J` | `Ctrl+Shift+J` |
+| [back to the window used before](#back-and-forth); hold `Ctrl` for the list, and `Shift` goes up | `Ctrl` and the key above `Tab` | the same |
+| the next awake window, [down the panel](#one-by-one), and the one above | `Shift+Cmd+J`, `Shift+Cmd+K` | `Ctrl+Shift+Alt+J`, `Ctrl+Shift+Alt+K` |
 | mark the window as not seen, or as seen | `Shift+Cmd+U` | `Ctrl+Shift+Alt+U` |
 | a page up, down | `Cmd+PageUp`, `Cmd+PageDown` | `Shift+PageUp`, `Shift+PageDown` |
 | to the top, to the end | `Cmd+Home`, `Cmd+End` | `Shift+Home`, `Shift+End` |
@@ -436,6 +475,16 @@ drops, when you quit, and when your laptop sleeps. Its windows are in your panel
 prompt of that `ssh`, which its tab and the panel call `ssh studio`. If you go on from `studio` to `box` and type `sofya` there, that
 one is `box via studio`.
 
+The name of such a tab always ends in `· studio`, and when it doesn't fit, what comes before is cut. A tmux, a screen or an `ssh` in a
+tab puts its title there: after the title of an `ssh` comes `· ssh studio`, and after any other the name of the computer. What is before
+that last part is [whatever a program said](permissions.md#a-tab-of-another-machine).
+
+It has to be an `ssh` that you log in by, with the usual options for how to get there, such as a port, a user, a key or a machine
+to jump through. One that runs a command there, or that a script, a pipe or an `rsync` started, is a job of this computer, and its
+tab stays here. So does one with an option after the host, with one that Sofya doesn't know for a login, or that something else
+started and waits for, as
+`sudo ssh` or `gcloud compute ssh`: there `sofya` says after a while that the window didn't come, and nothing offers to install it.
+
 `sofya --host studio` opens such a tab from here. Both ways use your own `ssh` and `~/.ssh/config`. They need an
 ssh key, since nobody would see the question for a password, and Sofya opens no port on that machine.
 
@@ -469,7 +518,7 @@ finds no Sofya that works, after a few quick tries, since each one is a login th
 **When you go on from `studio` to a third machine,** and the tab goes along, the window on `studio` where you typed that `ssh` is in no list:
 `Ctrl+B` `d` takes you back to it. If the app is away for more than half a minute, as when your laptop sleeps, `sofya ls` on `studio`
 shows that window until it's back. If somebody goes to it there meanwhile, it stays in the list, and doesn't end with your tab. Nor does it
-end if something besides that `ssh` runs there, such as a job in the background.
+end if something besides that `ssh` runs there, such as a job in the background, or a script that the `ssh` is a part of.
 
 **A window of `studio` can be open on two Macs.** The last one to go there has it, and Enter brings it back to the other.
 
@@ -500,7 +549,8 @@ In an `ssh` where you didn't type `sofya`, a file is only its path here.
 
 ### What you copy in a tab of another machine
 
-What you select there, and what a program there copies through the terminal (OSC 52), is in the clipboard of the machine where you sit.
+What you select there, and what a program there copies through the terminal (OSC 52) while its tab is the one that shows, is in the
+clipboard of the machine where you sit.
 Claude Code's `/copy` does that, and tmux unless its `set-clipboard` is `off`. `pbcopy` and `wl-copy` don't: they use the clipboard of the machine where they run. For a file, at a
 prompt there:
 

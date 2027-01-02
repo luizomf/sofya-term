@@ -14,11 +14,13 @@ mod output;
 mod pages;
 mod panel;
 mod pasting;
+mod recent;
 mod selected;
 mod sending;
 mod splits;
 
 pub use pasting::{Found, Spot, Use};
+pub use recent::NOWHERE;
 use std::{
     collections::{HashMap, HashSet},
     fs::File,
@@ -37,7 +39,7 @@ use sofya_panes::Shape;
 use sofya_wire::{Act, Button, Frame, Notice, Pointer, Request, Scrolled, Size};
 use winit::{
     dpi::{LogicalSize, PhysicalPosition, PhysicalSize},
-    event::{ElementState, Ime, KeyEvent, MouseButton, MouseScrollDelta, WindowEvent},
+    event::{ElementState, Ime, KeyEvent, Modifiers, MouseButton, MouseScrollDelta, WindowEvent},
     event_loop::{ActiveEventLoop, EventLoopProxy},
     keyboard::{Key, ModifiersState, NamedKey, PhysicalKey},
     platform::modifier_supplement::KeyEventExtModifierSupplement,
@@ -62,11 +64,15 @@ use crate::{
     memory,
     naming::{Fared, Naming},
     notice,
-    painter::{Card, CursorLook, Gpu, Painter, Scene},
-    panel::Panel,
+    painter::{self, CursorLook, Gpu, Painter, Scene},
+    panel::{
+        Panel,
+        recent::{Card, over},
+    },
     prefix::{self, Command, Prefix, Press, Step},
     question::confirm_paste,
     quit::{self, Asleep, end_one},
+    recent::Recent,
     row,
     saved::{Area, Closed, SavedTab, SavedWindow},
     sending::Sendings,
@@ -76,7 +82,7 @@ use crate::{
     signs,
     still::{Rows, Target},
     system::{self, Canvas, FORMAT, Fate, Piece},
-    tab::{AppEvent, Tab, one_line},
+    tab::{self, AppEvent, Tab, one_line},
     theme::mix,
     view::{NAME, SILENCE, View},
 };
@@ -156,6 +162,8 @@ pub struct TerminalWindow {
     spent: Option<PhysicalKey>,
     naming: Option<Naming>,
     panel: Panel,
+    recent: Option<Recent>,
+    card: Card,
     /// Something changed that has to be saved for the next start.
     pub stale: bool,
     font_size: f32,
@@ -179,7 +187,7 @@ pub struct TerminalWindow {
     /// The panes that got an Enter from their user, until the app takes them.
     given: Vec<u32>,
     /// The panes that were in front of their user and no longer are, until the app takes them.
-    left: Vec<u32>,
+    left: Vec<Vec<u32>>,
     /// What programs want their user to know, until the app takes it.
     notices: Vec<notice::Notice>,
     told: HashMap<u32, Told>,
@@ -280,6 +288,8 @@ impl TerminalWindow {
             spent: None,
             naming: None,
             panel: Panel::new(saved.unfolded),
+            recent: None,
+            card: Card::default(),
             stale: true,
             font_size,
             modifiers: ModifiersState::empty(),
@@ -856,7 +866,7 @@ impl TerminalWindow {
         let find = |tab: &Tab| tab.views().find(|view| view.hears(link)).map(|view| view.pane.number);
         let found = self.tabs.iter().enumerate().find_map(|(index, tab)| Some((index, find(tab)?)));
         let Some((tab, pane)) = found else {
-            let left = self.panel.hear(link, news);
+            let left = self.panel.hear(link, news).and_then(|news| self.card.hear(link, news));
             if left.is_none() {
                 self.tell_panel(false);
             }
@@ -935,7 +945,10 @@ impl TerminalWindow {
             // When this window didn't ask for the text, a program copied it.
             News::Copied(text) => {
                 let asked = view.owes_selected.take();
-                if (asked.is_none() || output::waits(asked, in_front)) && !system::copy(&text) {
+                // Another machine may keep its answer to a copy until its user is elsewhere: in another tab, or in the
+                // shell beside it.
+                let may = in_front || view.host().is_none();
+                if may && (asked.is_none() || output::waits(asked, in_front)) && !system::copy(&text) {
                     eprintln!("the clipboard didn't take what was copied");
                 }
             }
@@ -966,11 +979,15 @@ impl TerminalWindow {
         // Only the list knows its place, and another app may have changed that.
         let listed = || self.list.read().unwrap_or_default();
         let place = if is_plain {
-            view.place()
+            tab::place(&view.spot(), None, view.host())
         } else {
-            format!("{} · {}", far::address(&listed().windows(), &view.pane, view.host()), view.label())
+            let spot = far::spot(&listed().windows(), &view.pane);
+            tab::place(&view.pane.session, Some((&spot, &view.label())), view.host())
         };
-        let own = view.own_title().unwrap_or(&place);
+        // A title is what the program says, on another machine too, or at the end of an ssh.
+        let elsewhere = view.host().map(ToOwned::to_owned).or_else(|| view.way_out());
+        let titled = view.own_title().map(|title| tab::titled(title, elsewhere.as_deref()));
+        let own = titled.as_deref().unwrap_or(&place);
         // With no title, or the same one, the name of the pane is the title. Otherwise it's below.
         let (title, own) = if title.is_empty() || title == own { (own, "") } else { (title.as_str(), own) };
         let (title, subtitle) = (title.to_owned(), own.to_owned());
@@ -1003,6 +1020,9 @@ impl TerminalWindow {
         self.acted = if is_act(&event) { self.touched } else { self.acted };
         let touch = self.chrome.touch(&event);
         let touch = self.lift().unwrap_or(touch);
+        if self.is_for_card(&event) {
+            return self.touch_card(&event, &touch);
+        }
         if matches!(event, WindowEvent::MouseInput { state: ElementState::Pressed, .. }) {
             self.begin_click(touch == Touch::Panel);
         }
@@ -1045,6 +1065,7 @@ impl TerminalWindow {
                     self.note_leaving();
                     self.stale = true; // the place counts too, in case of a crash later
                     self.wait_for_key(false);
+                    self.forget_recent(); // they went to another app, and not to what is lit
                 }
                 self.focus = if focused { Focus::Here } else { self.focus.lost() };
                 self.came = Instant::now();
@@ -1058,11 +1079,7 @@ impl TerminalWindow {
                 self.hidden = hidden;
                 self.window.request_redraw();
             }
-            WindowEvent::ModifiersChanged(modifiers) => {
-                self.modifiers = modifiers.state();
-                self.option = Side::of(modifiers);
-                self.seek_address();
-            }
+            WindowEvent::ModifiersChanged(modifiers) => self.take_modifiers(modifiers),
             WindowEvent::KeyboardInput { event, is_synthetic: false, .. } => return self.press(&event),
             WindowEvent::Ime(Ime::Commit(text)) => return self.type_text(text),
             WindowEvent::Ime(Ime::Preedit(text, _)) => {
@@ -1125,25 +1142,35 @@ impl TerminalWindow {
         None
     }
 
+    fn take_modifiers(&mut self, modifiers: Modifiers) {
+        self.modifiers = modifiers.state();
+        self.option = Side::of(modifiers);
+        if let Some(recent) = self.recent.as_mut().filter(|_| !self.modifiers.control_key()) {
+            recent.let_go();
+        }
+        self.seek_address();
+    }
+
     fn press(&mut self, event: &KeyEvent) -> Option<Wish> {
         let pressed = event.state == ElementState::Pressed;
-        if pressed {
-            // A remark may name a key, whose modifiers go down first.
-            if !prefix::is_modifier(&event.logical_key) {
-                self.end_remark(true);
-            }
-            // The mouse may stay for hours where it last clicked, and the panel wouldn't follow the pane in front
-            // meanwhile.
-            if !self.panel.is_typing() && !prefix::is_modifier(&event.logical_key) {
-                self.leave_rows();
-            }
-            if event.logical_key == Key::Named(NamedKey::Escape) && self.give_up() {
-                self.spent = Some(event.physical_key);
-                self.catch_up(); // the line goes back too
-                return None;
-            }
+        // A remark may name a key, whose modifiers go down first.
+        if pressed && !prefix::is_modifier(&event.logical_key) {
+            self.end_remark(true);
         }
         self.glide.stop();
+        if self.press_recent(event) {
+            return None;
+        }
+        // The mouse may stay for hours where it last clicked, and the panel wouldn't follow the pane in front meanwhile.
+        // But whoever goes back looks for the rows where they are.
+        if pressed && !self.panel.is_typing() && !prefix::is_modifier(&event.logical_key) {
+            self.leave_rows();
+        }
+        if pressed && event.logical_key == Key::Named(NamedKey::Escape) && self.give_up() {
+            self.spent = Some(event.physical_key);
+            self.catch_up(); // the line goes back too
+            return None;
+        }
         if !self.is_in_bar() {
             let key = event.key_without_modifiers();
             let press = Press {
@@ -1174,7 +1201,7 @@ impl TerminalWindow {
             return self.grant(wish);
         }
         if pressed && matches!(shortcut, Some(Shortcut::Panel | Shortcut::Pin)) {
-            self.panel.hold(event.physical_key);
+            self.panel.hold_key(event.physical_key);
         }
         // Shortcuts that type something are for a shell.
         let shortcut = shortcut.filter(|one| !(self.is_in_bar() && matches!(one, Shortcut::Type(_))));
@@ -1299,6 +1326,8 @@ impl TerminalWindow {
             Shortcut::CloseAll => return Some(Wish::CloseAll),
             Shortcut::End => return Some(Wish::End),
             Shortcut::NextCall => return Some(Wish::NextCall),
+            Shortcut::Walk(way) => return Some(Wish::Walk(way)),
+            Shortcut::LastUsed => return self.go_back(),
             Shortcut::NotSeen => return Some(Wish::Mark(self.view().pane.number, None)),
             Shortcut::Settings => return Some(Wish::Settings),
             Shortcut::Reload => return Some(Wish::Reload),
@@ -1587,6 +1616,7 @@ impl TerminalWindow {
             }
         }
         self.aim();
+        self.show_recent();
         self.place_caret();
         self.window.request_redraw();
     }
@@ -1664,7 +1694,7 @@ impl TerminalWindow {
             self.chrome.behind(place, Some(of(faded, frame)).filter(|own| *own != background))
         };
         let behind: Vec<_> = shown.iter().map(differs).collect();
-        let cards = shown.iter().zip(&behind).map(|((place, frame, faded), behind)| Card {
+        let cards = shown.iter().zip(&behind).map(|((place, frame, faded), behind)| painter::Card {
             pane: place.pane,
             behind,
             frame: faded.as_ref().unwrap_or(frame),
@@ -1677,10 +1707,12 @@ impl TerminalWindow {
         let cards: Vec<_> = cards.collect();
         let scene = Scene { background, cards: &cards };
         let mut turning = vec![];
-        self.chrome.turn(self.panel.marks(), &mut turning);
-        self.panel.turn(&mut turning);
+        self.chrome.turn(&over(&mut self.panel, &mut self.card), &mut turning);
+        self.panel.turn(self.card.marks(), &mut turning);
+        self.card.turn(&mut turning);
+        let over = over(&mut self.panel, &mut self.card);
         let fate = self.canvas.show(|sheet| {
-            self.painter.paint(sheet, self.size, scene, [self.chrome.marks(), self.panel.marks()]);
+            self.painter.paint(sheet, self.size, scene, [self.chrome.marks(), &over]);
         });
         let parsing = shown.iter().map(|(_, frame, _)| frame.parsing).max().unwrap_or_default();
         drop(shown);
@@ -1776,6 +1808,7 @@ impl TerminalWindow {
             .chain(self.remark.as_ref().map(|(_, until)| *until))
             .chain(self.glide.due())
             .chain(self.panel.due())
+            .chain(self.card_due())
             .chain(self.panel_ticks())
             .chain(self.chrome.header_ticks().filter(|_| !self.hidden))
             .chain(self.sendings.due())

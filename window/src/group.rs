@@ -110,6 +110,7 @@ impl Group {
         Target {
             id: self.views[0].pane.number.into(),
             text: self.label(),
+            known: String::new(),
             state: self.state(),
             asleep: self.views.iter().all(|view| view.target().asleep),
             inside: vec![],

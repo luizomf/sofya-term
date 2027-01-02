@@ -7,9 +7,12 @@
 // - `prefix 7 x`: Control B, and then this key. `prefix 26 & shift` for one that needs Shift and is no letter.
 // - `compose ´`: an accent that waits for its letter. `composing` writes to a file whether one still does. `insert é` is what
 //   came of it, or any other text that no key types.
-// - `click 100 300`: that far from the left and from the top. With `command` after it, that key is held.
+// - `hold control`: that one goes down by itself, and stays. `hold nothing`: whatever was down goes up, with no other key.
+// - `click 100 300`: that far from the left and from the top. With `command` or `control` after it, that key is held.
+// - `grab 100 300`: the button goes down there, and stays. `drag 200 300` moves the mouse with it, and `release 200 300`
+//   lets go.
 // - `right-click 100 300`: the same with the other button.
-// - `point 100 18`: moves the mouse there, with Command held.
+// - `point 100 18`: moves the mouse there, with Command held, or with `control` after it.
 // - `wheel 700 200 -3`: turns the wheel there, three notches down.
 // - `copy ls`: puts this into the clipboard, with `\n` for a line break. The app has a clipboard of its own here.
 // - `copy-file /a b.png`: the same for a file, as the Finder does it. `copy-picture /a.png` takes only what is in it.
@@ -75,6 +78,20 @@ static void key(NSView *view, NSString *text, NSString *plain, int code, NSEvent
     up ? [view keyUp:event] : [view keyDown:event];
 }
 
+// Modifiers that go down or up by themselves. The key is the left Control.
+static void hold(NSView *view, NSEventModifierFlags modifiers) {
+    [view flagsChanged:[NSEvent keyEventWithType:NSEventTypeFlagsChanged
+                                        location:NSZeroPoint
+                                   modifierFlags:modifiers
+                                       timestamp:0
+                                    windowNumber:0
+                                         context:nil
+                                      characters:@""
+                     charactersIgnoringModifiers:@""
+                                       isARepeat:NO
+                                         keyCode:59]];
+}
+
 static void press(NSView *view, NSString *text, NSString *plain, int code, NSEventModifierFlags modifiers) {
     key(view, text, plain, code, modifiers, 'd');
     key(view, text, plain, code, modifiers, 'u');
@@ -107,9 +124,9 @@ static void click(NSView *view, double x, double y, NSEventModifierFlags modifie
     [view mouseUp:at_mouse(view, x, y, modifiers, NSEventTypeLeftMouseUp)];
 }
 
-// A drag in its parts: `hold`, `drag` and `release`.
+// A drag in its parts: `grab`, `drag` and `release`.
 static void drag(NSView *view, NSString *part, double x, double y) {
-    if ([part isEqual:@"hold"]) {
+    if ([part isEqual:@"grab"]) {
         click(view, x, y, 0, YES);
         [view mouseDown:at_mouse(view, x, y, 0, NSEventTypeLeftMouseDown)];
     } else if ([part isEqual:@"drag"]) {
@@ -358,14 +375,20 @@ static BOOL type(NSString *line) {
                 NSString *letter = [line substringWithRange:NSMakeRange(at, 1)];
                 press(view, letter, letter, place([line characterAtIndex:at]), 0);
             }
+        } else if ([words[0] isEqual:@"hold"]) {
+            hold(view, [words[1] isEqual:@"control"] ? NSEventModifierFlagControl : 0);
         } else if ([words[0] isEqual:@"click"]) {
-            click(view, words[1].doubleValue, words[2].doubleValue, words.count > 3 ? NSEventModifierFlagCommand : 0, NO);
-        } else if ([@[ @"hold", @"drag", @"release" ] containsObject:words[0]]) {
+            NSString *held = words.count > 3 ? words[3] : @"";
+            BOOL command = [held isEqual:@"command"], control = [held isEqual:@"control"];
+            NSEventModifierFlags flags = command ? NSEventModifierFlagCommand : control ? NSEventModifierFlagControl : 0;
+            click(view, words[1].doubleValue, words[2].doubleValue, flags, NO);
+        } else if ([@[ @"grab", @"drag", @"release" ] containsObject:words[0]]) {
             drag(view, words[0], words[1].doubleValue, words[2].doubleValue);
         } else if ([words[0] isEqual:@"right-click"]) {
             right_click(view, words[1].doubleValue, words[2].doubleValue);
         } else if ([words[0] isEqual:@"point"]) {
-            click(view, words[1].doubleValue, words[2].doubleValue, NSEventModifierFlagCommand, YES);
+            NSEventModifierFlags flags = words.count > 3 ? NSEventModifierFlagControl : NSEventModifierFlagCommand;
+            click(view, words[1].doubleValue, words[2].doubleValue, flags, YES);
         } else if ([words[0] isEqual:@"wheel"]) {
             turn(view, words[1].doubleValue, words[2].doubleValue, words[3].intValue);
         } else if ([words[0] isEqual:@"compose"]) {

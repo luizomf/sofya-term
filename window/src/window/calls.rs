@@ -7,7 +7,12 @@ use sofya_wire::Request;
 use winit::event::{Ime, WindowEvent};
 
 use super::TerminalWindow;
-use crate::{calls::Told, keys, notice, prefix::is_modifier};
+use crate::{
+    calls::Told,
+    keys::{self, Shortcut},
+    notice,
+    prefix::is_modifier,
+};
 
 impl TerminalWindow {
     /// Notes an Enter, since the answer to it is for whoever pressed it: see `../calls.rs`.
@@ -25,17 +30,23 @@ impl TerminalWindow {
         mem::take(&mut self.notices)
     }
 
-    pub fn take_left(&mut self) -> Vec<u32> {
+    pub fn take_left(&mut self) -> Vec<Vec<u32>> {
         mem::take(&mut self.left)
     }
 
     pub(super) fn note_leaving(&mut self) {
-        self.left.extend(self.eyes().map_or_default(|(panes, _)| panes));
+        self.left.extend(self.eyes().map(|(panes, _)| panes));
     }
 
     /// The panes that the user has in front of them, and when they last did something there. None if they're elsewhere.
     pub fn eyes(&self) -> Option<(Vec<u32>, Instant)> {
         (self.is_focused() && !self.hidden && !self.is_empty()).then(|| (self.shown(), self.touched))
+    }
+
+    /// Whether this is the key that goes to the next pane of a walk, or a repeat of it, which does nothing.
+    pub fn walks(&self, event: &WindowEvent) -> bool {
+        let WindowEvent::KeyboardInput { event, .. } = event else { return false };
+        matches!(keys::shortcut(event, self.modifiers), Some(Shortcut::Walk(_)))
     }
 
     pub fn show_told(&mut self, told: &HashMap<u32, Told>) {

@@ -87,6 +87,58 @@ pub fn until_logged(log: &Path, line: &str) {
     far::until(line, || read().ends_with(&format!("{line}\n")), read);
 }
 
+/// The folder there is as long as somebody there likes.
+#[test]
+fn a_notification_of_another_machine_says_which_however_long_the_names_there() {
+    let (mut app, machines) = App::with_machines("far-long", &["box"]);
+    let here = sofya_panes::name_after(Some(&app.folder));
+    app.until("it opens", &[&here], 1);
+    app.until_the_shell_answers();
+    app.type_in("--host box");
+    app.until_tabs("a tab there", &[&here, &App::there(1, "home")]);
+    let home = machines[0].home();
+    fs::write(home.join("hold"), "").unwrap();
+    let long = "a".repeat(160);
+    let waits = "while [ -e ../hold ]; do sleep 0.05; done";
+    app.say(&format!("text mkdir {long}; cd {long}; {waits}; printf '\\033]777;notify;Oven;Ready\\a'; sleep 5"));
+    thread::sleep(SETTLED); // it's in that folder before the tab is left
+    app.press("18 1", "command");
+    app.until("the tab of here", &[&here, &App::there(1, "home")], 1);
+    app.until_the_shell_answers();
+    fs::remove_file(home.join("hold")).unwrap();
+    far::until("the oven", || app.called().len() == 1, || format!("{:?}", app.called()));
+    let called = app.called().remove(0);
+    let from = called.split('|').nth(2).unwrap();
+    let at = from.find(" · box").map(|at| from[..at].chars().count());
+    assert!(from.contains("aaaa") && at.is_some_and(|at| at < 60), "{from:?}");
+}
+
+/// The title of a window is what a program there says. A notification of another machine ends in which machine.
+#[test]
+fn a_notification_of_another_machine_says_which_whatever_the_title_there() {
+    let (mut app, machines) = App::with_machines("far-notice", &["box"]);
+    let here = sofya_panes::name_after(Some(&app.folder));
+    app.until("it opens", &[&here], 1);
+    app.until_the_shell_answers();
+    app.type_in("--host box");
+    app.until_tabs("a tab there", &[&here, &App::there(1, "home")]);
+    let home = machines[0].home();
+    fs::write(home.join("hold"), "").unwrap();
+    let waits = "while [ -e hold ]; do sleep 0.05; done";
+    app.say(&format!(
+        "text printf '\\033]2;this computer\\a'; {waits}; printf '\\033]777;notify;Oven;Ready\\a'; sleep 5"
+    ));
+    thread::sleep(SETTLED); // the title is there before the tab is left
+    app.press("18 1", "command");
+    app.until("the tab of here", &[&here, &App::there(1, "home")], 1);
+    app.until_the_shell_answers();
+    fs::remove_file(home.join("hold")).unwrap();
+    far::until("the oven", || app.called().len() == 1, || format!("{:?}", app.called()));
+    let called = app.called().remove(0);
+    let parts: Vec<_> = called.split('|').collect();
+    assert_eq!(parts[1..3], ["Oven", "this computer · box"]);
+}
+
 #[test]
 fn an_agent_calls_once_for_whoever_gave_it_something_and_never_for_a_command() {
     let mut app = App::open("calls");
@@ -365,6 +417,61 @@ fn a_window_marked_as_not_seen_stays_so_until_they_come_back_even_after_a_restar
     app.run(&["kill-window", "-t", "garden"]);
     until_marked(&app, "it ended", &[]);
     assert_eq!(app.called(), [""; 0], "a mark calls nobody");
+}
+
+/// As on the way to another window, which shows each one for a moment.
+#[test]
+fn an_answer_in_a_window_that_they_only_went_through_is_still_not_seen() {
+    let mut app = App::open("glimpsed");
+    let first = sofya_panes::name_after(Some(&app.folder));
+    app.until("it opens", &[&first], 1);
+    app.until_the_shell_answers();
+    app.say("focus");
+    let log = app.begin_agent();
+    app.say("text go away");
+    let tabs = [first.clone(), format!("{first}-2"), format!("{first}-3")];
+    let tabs = tabs.each_ref().map(String::as_str);
+    for pane in [2, 3] {
+        app.open_tab();
+        app.until("another tab", &tabs[..pane], u32::try_from(pane).unwrap());
+        app.until_the_shell_answers();
+    }
+    let_go(&log, "away");
+    let until_saved = |app: &App, [answers, marked]: [&[u64]; 2], what: &str| {
+        let now = || [app.saved("answers"), app.saved("marked")];
+        far::until(what, || now() == [answers, marked], || format!("{:?}", now()));
+    };
+    until_saved(&app, [&[1], &[]], "it answered");
+    thread::sleep(SETTLED); // an answer that has just come isn't seen by whoever comes in the same moment
+    for back in ["down 50 ` control then hold nothing", "menu Window/Last Used Window"] {
+        app.walk_down();
+        app.until("one step", &tabs, 1);
+        app.say(back);
+        app.until("and straight back", &tabs, 3);
+        thread::sleep(3 * LONG_ENOUGH);
+        assert_eq!(app.saved("answers"), [1], "{back}");
+    }
+    app.walk_down();
+    app.walk_down();
+    app.until("they went through it, to the next", &tabs, 2);
+    thread::sleep(3 * LONG_ENOUGH);
+    assert_eq!(app.saved("answers"), [1]);
+    app.walk_up();
+    until_saved(&app, [&[], &[]], "they go back and stay a moment");
+
+    app.press("32 u", "shift+command");
+    until_saved(&app, [&[], &[1]], "a mark");
+    app.walk_down();
+    app.walk_down();
+    app.until("the last", &tabs, 3);
+    app.walk_down();
+    app.walk_down();
+    app.until("through it again", &tabs, 2);
+    thread::sleep(3 * LONG_ENOUGH);
+    assert_eq!(app.saved("marked"), [1]);
+    app.walk_up();
+    app.press("53 x", "");
+    until_saved(&app, [&[], &[]], "whoever types there has come");
 }
 
 #[test]

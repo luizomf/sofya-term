@@ -55,7 +55,7 @@ func draw(_ pixels: Int) -> Data {
     place.scale(by: CGFloat(pixels) / 1024)
     place.concat()
     let tile = NSBezierPath(roundedRect: NSRect(x: 100, y: 100, width: 824, height: 824), xRadius: 185, yRadius: 185)
-    ink(0x14100E).setFill()
+    ink(0x101014).setFill()
     tile.fill()
     tile.addClip()
     let candle = NSAffineTransform()
@@ -63,16 +63,16 @@ func draw(_ pixels: Int) -> Data {
     candle.scaleX(by: 1.4, yBy: -1.4)
     candle.concat()
     let small = pixels <= 32 // where the drip is a stain, and the wick blurs the flame
-    ink(0xF4E6C3).setFill()
+    ink(0xEBEBF2).setFill()
     wax.fill()
     ink(0xFF9D2B).setFill()
     flame.fill()
     ink(0xFFE39A).setFill()
     core.fill()
     if !small {
-        ink(0xDCC79A).setFill()
+        ink(0xC3C3D1).setFill()
         drip.fill()
-        ink(0x8A6A45).setStroke()
+        ink(0x5C5C6E).setStroke()
         wick.stroke()
     }
     return image.representation(using: .png, properties: [:])!

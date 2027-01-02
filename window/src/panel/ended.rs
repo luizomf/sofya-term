@@ -7,7 +7,7 @@ use winit::keyboard::{Key, ModifiersState, NamedKey};
 use super::{
     Wish, look,
     menu::Choice::{self, End, EndSession, Go, GoInNewTab, Mark},
-    rows::Item,
+    rows::{Entry, Item, Session},
     tests::Stage,
 };
 use crate::{
@@ -245,6 +245,21 @@ fn all_of_the_menu_is_inside_of_the_panel_and_each_line_is_where_it_shows() {
     }
 }
 
+/// A walk and the key that goes back ask for these.
+#[test]
+fn nobody_goes_to_a_window_that_was_ended_here() {
+    let mut stage = Stage::new("ended-order", 2);
+    stage.open([false, true]);
+    let rows = &mut stage.panel.open.as_mut().unwrap().rows;
+    let entries = (1..=3).map(|pane| Entry { pane, awake: true, ..Entry::default() }).collect();
+    rows.follow(vec![Session { key: "a".into(), name: "a".into(), entries, ..Session::default() }]);
+    rows.sort();
+    assert_eq!(rows.top().0, [1, 2, 3]);
+    rows.end("a:2".into(), false, vec![2]);
+    assert_eq!(rows.top().0, [1, 3]);
+    assert_eq!([1, 2, 3].map(|pane| stage.panel.has_ended(pane)), [false, true, false]);
+}
+
 #[test]
 fn a_click_on_the_foot_undoes_and_one_on_what_ended_does_nothing() {
     let mut stage = Stage::new("click-undo", 2);
@@ -258,4 +273,63 @@ fn a_click_on_the_foot_undoes_and_one_on_what_ended_does_nothing() {
     assert_eq!((stage.panel.click(false), farewell(&stage)), (Wish::Nothing, None));
     stage.panel.follow(&stage.tabs, 3, &HashMap::new());
     assert_ne!(stage.panel.marks(), []);
+}
+
+/// Takes the list without these panes, as when their shells end by themselves or their machine says that they're gone.
+fn lose(stage: &mut Stage, gone: &[u32]) {
+    stage.panes.retain(|pane| !gone.contains(&pane.number));
+    stage.panel.take(stage.listed(), &stage.tabs, &stage.list, |_, _| ());
+    stage.panel.follow(&stage.tabs, 3, &HashMap::new());
+}
+
+/// A click is dropped once the row under the mouse changed by itself (`Open::unsure`). A key has nothing like it.
+#[test]
+fn a_key_is_not_for_the_row_that_took_the_place_of_one_that_left_by_itself() {
+    let mut stage = Stage::new("left", 2);
+    let far = Far::pane(1, 7);
+    stage.panes.push(sofya_panes::Pane { number: far, session: "shed".into(), order: far, ..Default::default() });
+    stage.open([false, true]);
+    stage.panel.open.as_mut().unwrap().rows.point_to(Item::Window(far));
+    assert!(matches!(end_key(&mut stage), Wish::Say(_)), "it's on another machine, and the key ends nothing");
+    // That machine takes the window off its list, which it may do at any moment and as often as it likes.
+    lose(&mut stage, &[far]);
+    let now = cursor(&stage);
+    assert_eq!(end_key(&mut stage), Wish::Nothing, "the key was for what was there, and the cursor is on {now:?}");
+}
+
+#[test]
+fn enter_is_not_for_the_row_that_took_the_place_of_one_that_left_by_itself() {
+    let mut stage = Stage::new("left-enter", 2);
+    let far = Far::pane(1, 7);
+    stage.panes.push(sofya_panes::Pane { number: far, session: "shed".into(), order: far, ..Default::default() });
+    stage.open([false, true]);
+    stage.panel.open.as_mut().unwrap().rows.point_to(Item::Window(far));
+    assert_eq!(stage.enter(), Wish::Go { pane: far, new_tab: false });
+    lose(&mut stage, &[far]);
+    assert_eq!(stage.enter(), Wish::Nothing, "the cursor is on {:?}", cursor(&stage));
+}
+
+/// `Panel::change` asks `find` what is under the mouse, and the name of a session is nothing to `find`: only
+/// `open_menu` looks for it.
+#[test]
+fn the_right_button_opens_no_menu_for_a_session_that_has_just_come_under_the_mouse() {
+    let mut stage = Stage::new("name-moved", 3);
+    let far = Far::pane(1, 7);
+    stage.panes.push(sofya_panes::Pane { number: far, session: "shed".into(), order: far, ..Default::default() });
+    stage.open([false, true]);
+    let named = |stage: &Stage| match stage.panel.find_session() {
+        Some(Item::Session(pane)) => {
+            stage.panel.open.as_ref().unwrap().rows.whole(pane).map(|(name, _)| name.to_owned())
+        }
+        _ => None,
+    };
+    point(&mut stage, |stage| named(stage).as_deref() == Some("garden-01"));
+    // The session above ends by itself, and all that is below it moves up. A window of another machine that leaves
+    // those awake, which are above all that sleeps, does the same to the sessions of this one.
+    lose(&mut stage, &[1, 2, 3]);
+    let now = named(&stage);
+    assert_ne!(now.as_deref(), Some("garden-01"), "another name is under the mouse");
+    stage.panel.open_menu();
+    let menu = stage.panel.open.as_ref().unwrap().menu.as_ref().map(|menu| menu.lines.last().unwrap().text.clone());
+    assert_eq!(menu, None, "the mouse hasn't moved since garden-01 was under it, and now {now:?} is");
 }

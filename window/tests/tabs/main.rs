@@ -30,6 +30,7 @@ mod menus;
 mod output;
 mod pages;
 mod passing;
+mod recent;
 mod refused;
 mod respawn;
 mod rings;
@@ -40,6 +41,7 @@ mod splitting;
 mod trust;
 mod unread;
 mod waits;
+mod walk;
 
 use std::{
     env,

@@ -41,6 +41,9 @@ impl ApplicationHandler for App {
         assert!(lines[0].starts_with("About") && lines[2] == "Settings", "{lines:?}");
         assert!(lines.last().is_some_and(|last| last.starts_with("Quit")), "{lines:?}");
 
+        let above_tab = sofya_app::key_above_tab();
+        assert!(above_tab.as_ref().is_none_or(|key| key.chars().count() == 1), "{above_tab:?}");
+
         for letter in ["n", "w", "k", ",", "x"] {
             bar.performKeyEquivalent(&press(letter, false));
             bar.performKeyEquivalent(&press(letter, true));

@@ -38,12 +38,12 @@ impl App {
     }
 
     fn lift(&mut self, [x, y]: [u32; 2], to: [u32; 2]) {
-        self.say(&format!("hold {x} {y}"));
+        self.say(&format!("grab {x} {y}"));
         self.say(&format!("drag {} {}", x + 10, y + 10));
         self.say(&format!("drag {} {}", to[0], to[1]));
     }
 
-    pub(super) fn until_in(&self, what: &str, pane: u64) {
+    pub(super) fn until_at(&self, what: &str, pane: u64) {
         until(what, || self.shown() == Some(pane), || format!("{:?}", self.shown()));
     }
 }
@@ -109,9 +109,9 @@ fn a_key_opens_a_shell_beside_or_below_in_the_same_folder_and_goes_there() {
     assert_eq!(app.tabs(), [own], "all in one tab");
 
     app.press(LEFT, "option+command");
-    app.until_in("to the left", 1);
+    app.until_at("to the left", 1);
     app.press(RIGHT, "option+command");
-    app.until_in("and to where they were last", 3);
+    app.until_at("and to where they were last", 3);
 
     app.say("prefix 18 ! shift");
     until_drawn(&app.list, "it's a window of its own", &["(1 | 2)", "3"]);
@@ -152,7 +152,7 @@ fn a_key_that_is_held_closes_no_shell_after_the_first() {
     let app = &mut App::with_two("held-close");
     app.press(SPLIT_DOWN.0, SPLIT_DOWN.1);
     until_drawn(&app.list, "three", &["((2 - 4) | 3)", "1"]);
-    app.until_in("the new one", 4);
+    app.until_at("the new one", 4);
     app.until_the_shell_answers();
     app.say("down 13 w command then again 13 w command then again 13 w command then up 13 w command");
     until_drawn(&app.list, "one closes", &["(2 | 3)", "1"]);
@@ -161,15 +161,15 @@ fn a_key_that_is_held_closes_no_shell_after_the_first() {
 
     // A keyboard waits before it repeats, and by then the other may be alone.
     app.press("17 t", "command");
-    app.until_in("another tab", 5);
+    app.until_at("another tab", 5);
     app.until_the_shell_answers();
     app.press(SPLIT.0, SPLIT.1);
-    app.until_in("with two", 6);
+    app.until_at("with two", 6);
     app.until_the_shell_answers();
     let tabs = app.tabs();
     app.say("down 13 w command");
     app.until_list("one of two closes", &[1, 2, 3, 5]);
-    app.until_in("and the other is alone", 5);
+    app.until_at("and the other is alone", 5);
     thread::sleep(Duration::from_millis(300));
     app.say("again 13 w command then again 13 w command then up 13 w command");
     thread::sleep(Duration::from_millis(500)); // for what must not come
@@ -178,10 +178,10 @@ fn a_key_that_is_held_closes_no_shell_after_the_first() {
     app.until_list("until somebody presses it again", &[1, 2, 3]);
 
     // A hand may let go of Command first. What is left of the key is no letter for the shell that stays.
-    app.until_in("the first two", 2);
+    app.until_at("the first two", 2);
     app.say("down 13 w command");
     until_drawn(&app.list, "one leaves", &["3", "2", "1"]);
-    app.until_in("the other is alone", 3);
+    app.until_at("the other is alone", 3);
     thread::sleep(Duration::from_millis(300));
     app.say("again 13 w then again 13 w then up 13 w");
     assert_eq!(app.who(), "%3", "which has none of it in its line");
@@ -191,7 +191,7 @@ fn a_key_that_is_held_closes_no_shell_after_the_first() {
 fn a_key_that_closes_a_tab_ends_no_shell_of_the_split_one_that_comes_to_the_front() {
     let mut app = App::with_two("held-over-two");
     app.press("17 t", "command");
-    app.until_in("a tab with one", 4);
+    app.until_at("a tab with one", 4);
     app.until_the_shell_answers();
     app.say("down 13 w command");
     app.until_list("it closes", &[1, 2, 3]);
@@ -220,19 +220,19 @@ fn a_split_by_a_script_leaves_the_keyboard_where_it_was_and_one_that_a_person_ty
     assert_eq!((app.shown(), app.who().as_str()), (Some(2), "%2"));
 
     app.type_in("split-window");
-    app.until_in("with the keyboard", 5);
+    app.until_at("with the keyboard", 5);
     assert_eq!(app.who(), "%5");
     until_drawn(&app.list, "below it", &["(((2 - 5) | 4) | 3)", "1"]);
     app.run(&["split-window", "-d", "-h", "-t", "%2", "cat"]);
     app.until_awake("another above it", &[1, 2, 3, 4, 5, 6]);
     until_drawn(&app.list, "which nobody used", &["((((2 | 6) - 5) | 4) | 3)", "1"]);
     app.type_in("select-pane -U");
-    app.until_in("the last one used above it", 2);
+    app.until_at("the last one used above it", 2);
     app.run(&["kill-pane", "-t", "%6"]);
     app.until_the_shell_answers();
     app.type_in("break-pane");
     until_drawn(&app.list, "a window of its own", &["((5 | 4) | 3)", "2", "1"]);
-    app.until_in("and the keyboard goes with it", 2);
+    app.until_at("and the keyboard goes with it", 2);
     app.until_the_shell_answers();
     app.type_in("join-pane -hb -t %3");
     until_drawn(&app.list, "and back", &["((5 | 4) | (2 | 3))", "1"]);
@@ -253,7 +253,7 @@ fn a_key_opens_a_shell_beside_one_of_another_machine() {
     app.until_panes("with the keyboard", &[1, far(1, 2)]);
     assert_eq!(app.place(), there.home());
     until_drawn(&there.list, "there too", &["(1 | 2)"]);
-    for (part, x) in [("hold", 480), ("drag", 600), ("drag", 700), ("release", 700)] {
+    for (part, x) in [("grab", 480), ("drag", 600), ("drag", 700), ("release", 700)] {
         app.say(&format!("{part} {x} 300"));
     }
     let moved = || share(&there.list).is_some_and(|share| share > 0.7);
@@ -301,21 +301,21 @@ fn the_header_of_a_shell_splits_it_gives_it_all_the_room_and_closes_it_wherever_
     let [_, half] = app.size();
     app.say("click 839 16");
     until_drawn(&app.list, "beside the one at the right", &["(2 | (3 | 4))", "1"]);
-    app.until_in("where the keyboard is now", 4);
+    app.until_at("where the keyboard is now", 4);
     app.until_the_shell_answers();
 
     app.say("click 423 16");
-    app.until_in("the one at the left", 2);
+    app.until_at("the one at the left", 2);
     until("has all the room", || app.size()[1] > 2 * half, String::new);
     app.say("click 899 16");
     until("and gives it back", || app.size()[1] == half, String::new);
     app.say("click 393 16");
     until_drawn(&app.list, "one below it", &["((2 - 5) | (3 | 4))", "1"]);
-    app.until_in("in front", 5);
+    app.until_at("in front", 5);
     app.until_the_shell_answers();
 
     app.say("click 929 300");
-    app.until_in("a click in another, far from its header", 4);
+    app.until_at("a click in another, far from its header", 4);
     app.say("click 929 31");
     assert!(app.size()[0] > 0, "the first row is of the shell, and no button is there");
     app.say("click 760 16");
@@ -325,7 +325,7 @@ fn the_header_of_a_shell_splits_it_gives_it_all_the_room_and_closes_it_wherever_
     app.say("click 929 31"); // straight from the header of another
     thread::sleep(Duration::from_millis(300)); // for what must not come
     until_drawn(&app.list, "all are there", &["((2 - 5) | (3 | 4))", "1"]);
-    app.say("hold 929 16");
+    app.say("grab 929 16");
     app.say("drag 929 300");
     app.say("release 929 300");
     thread::sleep(Duration::from_millis(300));
@@ -339,7 +339,7 @@ fn keys_move_the_line_beside_a_shell_and_give_all_the_same_room() {
     let mut app = App::with_two("line-keys");
     app.press(SPLIT.0, SPLIT.1);
     until_drawn(&app.list, "three across", &["((2 | 4) | 3)", "1"]);
-    app.until_in("the one in the middle", 4);
+    app.until_at("the one in the middle", 4);
     app.until_the_shell_answers();
     let widths = |list: &List| {
         let (panes, splits) = list.read_windows().unwrap();
@@ -369,7 +369,7 @@ fn keys_move_the_line_beside_a_shell_and_give_all_the_same_room() {
 fn the_line_between_two_goes_with_the_mouse_and_stays_where_it_is_left() {
     let mut app = App::with_two("line");
     let [_, half] = app.size();
-    app.say("hold 480 300");
+    app.say("grab 480 300");
     app.say("drag 620 300");
     until("the shell hears at once", || app.size()[1] > half, String::new);
     assert_eq!(share(&app.list), Some(0.5), "but not the list yet");
@@ -380,7 +380,7 @@ fn the_line_between_two_goes_with_the_mouse_and_stays_where_it_is_left() {
     app.press("53 \u{1b}", "");
     until("Escape puts it back", || app.size()[1] == half, String::new);
     app.say("release 620 300");
-    app.say("hold 480 300");
+    app.say("grab 480 300");
     assert_eq!(share(&app.list), Some(0.5));
     app.say("drag 700 320");
     app.say("release 700 320");
@@ -393,7 +393,7 @@ fn the_line_between_two_goes_with_the_mouse_and_stays_where_it_is_left() {
     app.say("click 300 300");
     assert_eq!(app.size(), wide);
 
-    app.say("hold 700 300");
+    app.say("grab 700 300");
     app.say("drag 480 300");
     until("narrower", || app.size()[1] < wide[1], String::new);
     app.run(&["kill-pane", "-t", "%3"]);
@@ -410,7 +410,7 @@ fn a_shell_goes_by_its_header_to_where_it_is_let_go_and_nowhere_if_its_user_give
     let mut app = App::with_two("carried");
     app.press(SPLIT_DOWN.0, SPLIT_DOWN.1);
     until_drawn(&app.list, "below the left one", &["((2 - 4) | 3)", "1"]);
-    app.until_in("the new one", 4);
+    app.until_at("the new one", 4);
     app.until_the_shell_answers();
 
     app.lift([100, 320], [720, 540]);
@@ -418,11 +418,11 @@ fn a_shell_goes_by_its_header_to_where_it_is_let_go_and_nowhere_if_its_user_give
     until_drawn(&app.list, "nothing moves before it's let go", &["((2 - 4) | 3)", "1"]);
     app.say("release 720 540");
     until_drawn(&app.list, "below the other", &["(2 | (3 - 4))", "1"]);
-    app.until_in("with the keyboard", 4);
+    app.until_at("with the keyboard", 4);
 
     app.carry([700, 320], [240, 310]);
     until_drawn(&app.list, "they change places", &["(4 | (3 - 2))", "1"]);
-    app.until_in("and the keyboard goes along", 4);
+    app.until_at("and the keyboard goes along", 4);
 
     app.lift([100, 18], [720, 540]);
     app.press("53 \u{1b}", "");
@@ -449,7 +449,7 @@ fn a_shell_goes_by_its_header_to_where_it_is_let_go_and_nowhere_if_its_user_give
 fn the_status_line_hides_while_the_mouse_has_a_shell_or_a_line_and_that_goes_on() {
     let mut app = App::with_two("status-held");
     let [rows, half] = app.size();
-    app.say("hold 480 300");
+    app.say("grab 480 300");
     app.say("drag 620 300");
     until("the line moves", || app.size()[1] > half, String::new);
     app.run(&["set", "-g", "status", "off"]);
@@ -470,11 +470,11 @@ fn the_status_line_hides_while_the_mouse_has_a_shell_or_a_line_and_that_goes_on(
 fn a_shell_goes_to_another_tab_or_to_one_of_its_own() {
     let mut app = App::with_two("to-a-tab");
     app.press("17 t", "command");
-    app.until_in("another tab", 4);
+    app.until_at("another tab", 4);
     app.until_the_shell_answers();
     let own = app.tabs()[1].clone();
     app.say("click 240 15");
-    app.until_in("the first again", 2);
+    app.until_at("the first again", 2);
 
     app.lift([700, 40], [720, 15]);
     app.press("53 \u{1b}", "");
@@ -486,23 +486,23 @@ fn a_shell_goes_to_another_tab_or_to_one_of_its_own() {
     app.until("with the keyboard", &["garden", &own], 3);
 
     app.lift([700, 40], [240, 15]);
-    app.until_in("after a while that tab opens", 2);
+    app.until_at("after a while that tab opens", 2);
     app.press("53 \u{1b}", "");
-    app.until_in("and its user thinks again", 3);
+    app.until_at("and its user thinks again", 3);
     app.say("release 240 15");
     app.lift([700, 40], [240, 15]);
-    app.until_in("it opens", 2);
+    app.until_at("it opens", 2);
     app.say("drag 720 15");
-    app.until_in("and so does its own", 3);
+    app.until_at("and so does its own", 3);
     app.say("drag 240 15");
-    app.until_in("and the other again", 2);
+    app.until_at("and the other again", 2);
     app.say("drag 720 15");
     app.press("53 \u{1b}", "");
     app.say("release 720 15");
-    app.until_in("where it was", 3);
+    app.until_at("where it was", 3);
     until_drawn(&app.list, "nothing changes", &["2", "1", "(4 | 3)"]);
     app.lift([700, 40], [240, 15]);
-    app.until_in("it opens again", 2);
+    app.until_at("it opens again", 2);
     app.say("drag 480 560");
     app.say("release 480 560");
     until_drawn(&app.list, "below the one that is alone", &["(2 - 3)", "1", "4"]);
@@ -510,7 +510,7 @@ fn a_shell_goes_to_another_tab_or_to_one_of_its_own() {
 
     app.carry([700, 332], [480, 15]);
     app.until_tabs("a tab between the two", &["garden", &format!("{own}-2"), &own]);
-    app.until_in("with it", 3);
+    app.until_at("with it", 3);
     until_drawn(&app.list, "all alone", &["2", "1", "4", "3"]);
 }
 
@@ -538,19 +538,19 @@ fn whoever_splits_or_carries_a_shell_begins_again_a_file_that_makes_no_sense() {
     until("it has all the room", || app.size()[1] > half * 3 / 2, String::new);
     let whole = app.size();
     let until_alone = |app: &mut App| until("all the room again", || app.size() == whole, String::new);
-    app.until_in("the one in front stays", 2);
+    app.until_at("the one in front stays", 2);
     app.until_the_shell_answers();
     app.press(SPLIT.0, SPLIT.1);
     until_drawn(&app.list, "a key splits", &["(2 | 4)", "3", "1"]);
     until_kept(&app.list);
-    app.until_in("with the keyboard", 4);
+    app.until_at("with the keyboard", 4);
 
     spoil(&app.list);
     until_drawn(&app.list, "alone again", &["2", "4", "3", "1"]);
     until_alone(&mut app);
     app.until_the_shell_answers();
-    app.say("hold 40 628");
-    app.until_in("what was pressed", 2);
+    app.say("grab 40 628");
+    app.until_at("what was pressed", 2);
     for to in ["40 400", "480 590"] {
         app.say(&format!("drag {to}"));
     }
@@ -562,8 +562,8 @@ fn whoever_splits_or_carries_a_shell_begins_again_a_file_that_makes_no_sense() {
     until_drawn(&app.list, "and again", &["2", "4", "3", "1"]);
     until_alone(&mut app);
     app.until_the_shell_answers();
-    app.say("hold 40 628");
-    app.until_in("what was pressed", 2);
+    app.say("grab 40 628");
+    app.until_at("what was pressed", 2);
     for to in ["40 400", "800 15"] {
         app.say(&format!("drag {to}"));
     }
@@ -583,7 +583,7 @@ fn whoever_splits_on_another_machine_begins_its_file_again_too() {
     app.until_tabs("a tab there", &[&here, &App::there(1, "home")]);
     app.place();
     app.press(SPLIT.0, SPLIT.1);
-    app.until_in("two of them", far(1, 2));
+    app.until_at("two of them", far(1, 2));
     app.place();
     let half = app.size()[1];
 
@@ -593,15 +593,15 @@ fn whoever_splits_on_another_machine_begins_its_file_again_too() {
     let whole = app.size();
     let until_alone = |app: &mut App| until("all the room again", || app.size() == whole, String::new);
     app.press(SPLIT.0, SPLIT.1);
-    app.until_in("with the keyboard", far(1, 3));
+    app.until_at("with the keyboard", far(1, 3));
     until_drawn(&there.list, "there too", &["1", "(2 | 3)"]);
     until_kept(&there.list);
     app.place();
 
     spoil(&there.list);
     until_alone(&mut app);
-    app.say("hold 40 628");
-    app.until_in("what was pressed", far(1, 1));
+    app.say("grab 40 628");
+    app.until_at("what was pressed", far(1, 1));
     for to in ["40 400", "480 590"] {
         app.say(&format!("drag {to}"));
     }
@@ -612,8 +612,8 @@ fn whoever_splits_on_another_machine_begins_its_file_again_too() {
 
     spoil(&there.list);
     until_alone(&mut app);
-    app.say("hold 40 628");
-    app.until_in("what was pressed", far(1, 2));
+    app.say("grab 40 628");
+    app.until_at("what was pressed", far(1, 2));
     for to in ["40 400", "955 15"] {
         app.say(&format!("drag {to}"));
     }
@@ -629,7 +629,7 @@ fn a_shell_gets_a_tab_of_its_own_after_the_one_where_it_is_or_before_it() {
     app.carry([700, 18], [300, 15]);
     until("a tab after it", || app.tabs().len() == 2, || format!("{:?}", app.tabs()));
     assert_eq!(app.tabs()[0], "garden", "what was there stays where it was");
-    app.until_in("with it", 3);
+    app.until_at("with it", 3);
     until_drawn(&app.list, "both alone", &["2", "1", "3"]);
 
     let mut app = App::with_two("own-tab-before");
@@ -643,44 +643,44 @@ fn a_shell_gets_a_tab_of_its_own_after_the_one_where_it_is_or_before_it() {
 fn the_only_shell_of_a_tab_goes_by_that_tab_to_a_place_beside_others() {
     let mut app = App::with_two("pulled-tab");
     app.press("17 t", "command");
-    app.until_in("another tab", 4);
+    app.until_at("another tab", 4);
     app.until_the_shell_answers();
     let own = app.tabs()[1].clone();
     let apart = ["(2 | 3)", "1", "4"];
 
     app.say("click 240 15");
-    app.until_in("the first again", 2);
-    app.say("hold 720 15");
-    app.until_in("what was pressed", 4);
+    app.until_at("the first again", 2);
+    app.say("grab 720 15");
+    app.until_at("what was pressed", 4);
     app.say("drag 725 40");
-    app.until_in("it's still a tab", 4);
+    app.until_at("it's still a tab", 4);
     app.say("drag 720 300");
-    app.until_in("out of the row, what was there before shows below it", 2);
+    app.until_at("out of the row, what was there before shows below it", 2);
     app.press("53 \u{1b}", "");
-    app.until_in("its user gave up", 4);
+    app.until_at("its user gave up", 4);
     app.say("release 720 300");
     until_drawn(&app.list, "nothing changes", &apart);
 
-    app.say("hold 720 15");
+    app.say("grab 720 15");
     app.say("drag 720 300");
     app.say("drag 10 15");
     app.say("release 10 15");
     app.until_tabs("it only moves among the tabs", &[&own, "garden"]);
-    app.until_in("and is in front", 4);
+    app.until_at("and is in front", 4);
     until_drawn(&app.list, "and nothing else changes", &apart);
 
     app.say("click 720 15");
-    app.until_in("the one with two", 2);
-    app.say("hold 720 15");
+    app.until_at("the one with two", 2);
+    app.say("grab 720 15");
     app.say("drag 720 300");
     app.say("drag 240 300");
     app.until_tabs("a tab with several only goes along the row", &["garden", &own]);
     app.say("release 240 300");
     until_drawn(&app.list, "with all of them", &apart);
 
-    app.say("hold 720 15");
+    app.say("grab 720 15");
     app.say("drag 720 300");
-    app.until_in("over the other", 2);
+    app.until_at("over the other", 2);
     app.say("drag 480 602");
     app.say("release 480 602");
     until_drawn(&app.list, "below both", &["((2 | 3) - 4)", "1"]);
@@ -691,7 +691,7 @@ fn the_only_shell_of_a_tab_goes_by_that_tab_to_a_place_beside_others() {
 fn a_terminal_that_was_behind_a_tab_comes_back_when_the_shell_of_that_goes_by_it_elsewhere() {
     let mut app = App::with_two("pulled-behind");
     app.press("17 t", "command");
-    app.until_in("another tab", 4);
+    app.until_at("another tab", 4);
     app.until_the_shell_answers();
     let own = app.tabs()[1].clone();
     app.run(&["new", "-d", "-s", "shed"]);
@@ -701,10 +701,10 @@ fn a_terminal_that_was_behind_a_tab_comes_back_when_the_shell_of_that_goes_by_it
     app.list.change(|panes| panes.iter_mut().for_each(|pane| pane.kept = false)).unwrap();
 
     app.say("click 240 15");
-    app.until_in("the first", 2);
-    app.say("hold 720 15");
+    app.until_at("the first", 2);
+    app.say("grab 720 15");
     app.say("drag 720 300");
-    app.until_in("over it", 2);
+    app.until_at("over it", 2);
     app.say("drag 480 602");
     app.say("release 480 602");
     until_drawn(&app.list, "below both", &["((2 | 3) - 5)", "1", "4"]);
@@ -721,25 +721,25 @@ fn the_only_shell_of_a_window_goes_by_the_row_below_to_a_place_beside_others() {
     app.until("another window", &["garden"], 4);
     app.until_the_shell_answers();
     app.say("click 40 628");
-    app.until_in("the first", 2);
+    app.until_at("the first", 2);
 
-    app.say("hold 130 628");
-    app.until_in("what was pressed", 4);
+    app.say("grab 130 628");
+    app.until_at("what was pressed", 4);
     app.say("drag 130 400");
-    app.until_in("out of the row, what was there before shows", 2);
+    app.until_at("out of the row, what was there before shows", 2);
     app.press("53 \u{1b}", "");
-    app.until_in("its user gave up", 4);
+    app.until_at("its user gave up", 4);
     app.say("release 130 400");
     until_drawn(&app.list, "nothing changes", &["(2 | 3)", "4", "1"]);
 
     // It was there already, so the one used before it shows.
-    app.say("hold 130 628");
+    app.say("grab 130 628");
     app.say("drag 130 400");
-    app.until_in("the other", 2);
+    app.until_at("the other", 2);
     app.say("drag 480 590");
     app.say("release 480 590");
     until_drawn(&app.list, "below both", &["((2 | 3) - 4)", "1"]);
-    app.until_in("with the keyboard", 4);
+    app.until_at("with the keyboard", 4);
 }
 
 /// Only a command can take the last one of a session.
@@ -747,7 +747,7 @@ fn the_only_shell_of_a_window_goes_by_the_row_below_to_a_place_beside_others() {
 fn a_tab_whose_session_was_emptied_goes_back_to_its_terminal_or_goes() {
     let mut app = App::with_two("emptied");
     app.press("17 t", "command");
-    app.until_in("another tab", 4);
+    app.until_at("another tab", 4);
     app.until_the_shell_answers();
     app.run(&["join-pane", "-d", "-h", "-s", "%4", "-t", "%3"]);
     until_drawn(&app.list, "all in one", &["(2 | (3 | 4))", "1"]);
@@ -755,7 +755,7 @@ fn a_tab_whose_session_was_emptied_goes_back_to_its_terminal_or_goes() {
     app.until_awake("and nothing ended", &[1, 2, 3, 4]);
 
     app.press("17 t", "command");
-    app.until_in("another again", 5);
+    app.until_at("another again", 5);
     app.until_the_shell_answers();
     app.say("click 240 15");
     until("the first", || app.shown() != Some(5), || format!("{:?}", app.shown()));
@@ -763,7 +763,7 @@ fn a_tab_whose_session_was_emptied_goes_back_to_its_terminal_or_goes() {
         app.run(&["join-pane", "-d", "-h", "-f", "-s", pane, "-t", "%5"]);
     }
     until("all there", || drawn(&app.list).len() == 2, || format!("{:?}", drawn(&app.list)));
-    app.until_in("the terminal where somebody typed the way here", 1);
+    app.until_at("the terminal where somebody typed the way here", 1);
     assert_eq!(app.tabs().len(), 2);
     app.until_awake("and nothing ended", &[1, 2, 3, 4, 5]);
 
@@ -821,19 +821,19 @@ fn a_shell_of_another_machine_goes_to_the_tabs_of_that_one_alone() {
     until_drawn(&there.list, "a session of its own", &["1", "2"]);
     app.until_tabs("in a tab at the end", &[&here, &App::there(1, "home"), &App::there(1, "home-2")]);
     app.until_panes("with the keyboard", &[1, far(1, 1), far(1, 2)]);
-    app.until_in("which is in front", far(1, 2));
+    app.until_at("which is in front", far(1, 2));
     assert_eq!(app.place(), there.home());
 
     app.say("click 480 15");
-    app.until_in("the one before", far(1, 1));
+    app.until_at("the one before", far(1, 1));
     app.place();
     app.press(SPLIT.0, SPLIT.1);
     until_drawn(&there.list, "another", &["(1 | 3)", "2"]);
-    app.until_in("with the keyboard", far(1, 3));
+    app.until_at("with the keyboard", far(1, 3));
     app.place();
     app.carry([700, 40], [800, 15]);
     until_drawn(&there.list, "to the other tab there", &["1", "(2 | 3)"]);
-    app.until_in("and the keyboard with it", far(1, 3));
+    app.until_at("and the keyboard with it", far(1, 3));
     assert_eq!(app.place(), there.home());
 }
 
@@ -870,12 +870,12 @@ fn a_line_that_another_machine_refuses_goes_back_and_says_why() {
 fn a_shell_that_ends_on_its_way_to_another_tab_leaves_all_as_it_is() {
     let mut app = App::with_two("ends-carried");
     app.press("17 t", "command");
-    app.until_in("another tab", 4);
+    app.until_at("another tab", 4);
     app.until_the_shell_answers();
     app.say("click 240 15");
-    app.until_in("the first again", 2);
+    app.until_at("the first again", 2);
     app.lift([700, 40], [720, 15]);
-    app.until_in("the other opens", 4);
+    app.until_at("the other opens", 4);
     app.run(&["kill-pane", "-t", "%3"]);
     until_drawn(&app.list, "it ended", &["2", "1", "4"]);
     app.say("drag 700 300");
@@ -908,10 +908,10 @@ fn a_shell_stays_where_it_is_when_the_other_tab_has_no_room_for_it() {
         app.split(2, Side::Right);
     }
     app.press("17 t", "command");
-    app.until_in("another tab", 10);
+    app.until_at("another tab", 10);
     app.until_the_shell_answers();
     app.press(SPLIT.0, SPLIT.1);
-    app.until_in("with two", 11);
+    app.until_at("with two", 11);
     app.until_the_shell_answers();
     let all = drawn(&app.list);
     app.hear_labels();
@@ -920,7 +920,7 @@ fn a_shell_stays_where_it_is_when_the_other_tab_has_no_room_for_it() {
     app.say("release 240 15");
     thread::sleep(Duration::from_millis(300)); // for what must not come
     assert_eq!(drawn(&app.list), all);
-    app.until_in("where it was", 11);
+    app.until_at("where it was", 11);
 }
 
 #[test]
@@ -928,13 +928,13 @@ fn keys_go_to_the_next_shell_and_to_the_one_before_in_a_ring() {
     let mut app = App::with_two("next-shell");
     app.press(SPLIT_DOWN.0, SPLIT_DOWN.1);
     until_drawn(&app.list, "three", &["((2 - 4) | 3)", "1"]);
-    app.until_in("the new one", 4);
+    app.until_at("the new one", 4);
     for (key, modifiers, pane) in
         [("30 ]", "command", 3), ("30 ]", "command", 2), ("33 [", "command", 3), ("33 [", "command", 4)]
     {
         app.press(key, modifiers);
-        app.until_in(key, pane);
+        app.until_at(key, pane);
     }
     app.say("prefix 31 o");
-    app.until_in("as in tmux", 3);
+    app.until_at("as in tmux", 3);
 }

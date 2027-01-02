@@ -176,6 +176,12 @@ jobs:
           fi
           here=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY
           name=${TAG#v}
+          # From its heading to the next one. No link goes there, since the release is in another place.
+          gh api "repos/$GH_REPO/contents/docs/install.md?ref=$GITHUB_SHA" -H "Accept: application/vnd.github.raw" > install.md
+          which=$(awk '/^## /{on = /^## Which file do I download\?$/} on' install.md)
+          [[ $which == *install.sh* && $which == *.deb* && $which == *.rpm* ]] || { echo "::error::docs/install.md doesn't say which file is for whom"; exit 1; }
           gh release create "$TAG" files/* --draft --target "$GITHUB_SHA" --title "Sofya ${name/-alpha./ alpha }" --notes "**This is an alpha:** anything may change from one to the next, and something may break on your machine. If it does, [tell me]($here/issues). When an update asks you to end your open shells first, its notes say so.
 
-          [How to install it]($here/blob/main/docs/install.md), on a Mac or on Linux. It's what main was at $GITHUB_SHA."
+          $which
+
+          [Installing Sofya]($here/blob/main/docs/install.md) has the rest, such as what to do with a file that you downloaded. This alpha is what main was at $GITHUB_SHA."
