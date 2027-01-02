@@ -156,8 +156,8 @@ say '✦  Working… (work)' again; say 'Gemini CLI (work)' silent; sleep 60
 /// does, while that one still waits behind it.
 #[test]
 fn a_plain_title_takes_back_no_report_but_that_of_the_title_before_it() {
-    // Somebody's editor, which is no shell.
-    const PLAIN: &str = r#"awk 'BEGIN { printf "\033]0;a plain title\007titled\n"; fflush() } { }'"#;
+    // Somebody's editor, which is no shell. With nothing between the last braces mawk reads nothing, and ends.
+    const PLAIN: &str = r#"awk 'BEGIN { printf "\033]0;a plain title\007titled\n"; fflush() } { next }'"#;
     let home = Home::new("plain-title");
     let gemini = home.folder.join("gemini");
     std::os::unix::fs::symlink("/bin/bash", &gemini).unwrap();
