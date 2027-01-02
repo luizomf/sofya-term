@@ -267,6 +267,17 @@ fn the_wheel_leaves_an_open_menu_alone() {
     }
 }
 
+/// The button of a title bar pins it with no key, and so with no word from the panel, which closes its menu at a key.
+#[test]
+fn a_panel_that_goes_beside_the_terminal_leaves_its_menu_behind() {
+    let mut stage = Stage::new("pinned-menu", 2);
+    stage.open([false, true]);
+    point_to_menu_of(&mut stage, 5);
+    assert_ne!(choices(&stage), []);
+    stage.panel.pin(true);
+    assert_eq!(choices(&stage), [], "it was beside a row that is elsewhere now");
+}
+
 #[test]
 fn a_click_beside_the_menu_and_any_other_key_only_close_it() {
     let mut stage = Stage::new("beside-menu", 2);

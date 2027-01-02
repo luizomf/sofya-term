@@ -31,8 +31,12 @@
 // - `limit`: writes to a file how many files the app may open.
 // - `rested`: writes to a file once the app has done all that it had to do.
 // - `turning`: writes to a file where something turns in the window: for each, how far from the left and from the top.
+// - `bar-button`: writes to a file what the button at the right end of the title bar says to a mouse that stays, or
+//   `none` if none shows. `click-bar-button` clicks it, which the system does in a title bar, where `click` can't go.
+//   `hit 21 14` writes to a file what the window finds for a click that far from its right edge and from its top:
+//   `button`, `terminal`, or `other` and what it is, as the title bar, where a double click is the system's.
 //
-// `composing`, `copied`, `limit`, `rested` and `turning` write to a file of that name. Lines with ` then ` between them run at
+// `bar-button`, `composing`, `copied`, `hit`, `limit`, `rested` and `turning` write to a file of that name. Lines with ` then ` between them run at
 // once, as in an app that was busy meanwhile.
 //
 // What would reach the user goes to files, in the folder of the app's state:
@@ -266,6 +270,27 @@ __attribute__((used, section("__DATA,__interpose"))) static const struct {
 
 static char closed;
 
+// The button at the right end of the title bar, if it's one that a mouse would find.
+static NSButton *bar_button(NSWindow *window) {
+    for (NSTitlebarAccessoryViewController *one in window.titlebarAccessoryViewControllers) {
+        NSView *view = one.view;
+        if ([view isKindOfClass:NSButton.class] && view.window && !view.hiddenOrHasHiddenAncestor) return (NSButton *)view;
+    }
+    return nil;
+}
+
+// What a click is for, this far from the right edge of the window and from its top: the window finds it as it does
+// for a real click, which it isn't sent here, since it never reached the screen. `click` goes straight to the terminal
+// and can't tell that something else of the window would have taken it. A button takes every click that it gets, and
+// the bar itself does with a double one what the system does there, such as a zoom.
+static NSString *hit(NSWindow *window, double right, double top) {
+    NSView *frame = window.contentView.superview;
+    NSView *found = [frame hitTest:NSMakePoint(NSMaxX(frame.bounds) - right, NSMaxY(frame.bounds) - top)];
+    if (found && found == bar_button(window)) return @"button";
+    if (found == window.contentView || [found isDescendantOf:window.contentView]) return @"terminal";
+    return [@"other " stringByAppendingString:NSStringFromClass(found.class) ?: @"nothing"];
+}
+
 static BOOL takes_keys(NSWindow *window) {
     return !objc_getAssociatedObject(window, &closed) && [window.contentView respondsToSelector:@selector(insertText:replacementRange:)];
 }
@@ -400,6 +425,16 @@ static BOOL type(NSString *line) {
             NSString *file = [@(getenv("SOFYA_STATE_DIR")) stringByAppendingPathComponent:words[0]];
             NSString *answer = [(id)view hasMarkedText] ? @"yes" : @"no";
             [answer writeToFile:file atomically:YES encoding:NSUTF8StringEncoding error:NULL];
+        } else if ([words[0] isEqual:@"bar-button"]) {
+            NSString *file = [@(getenv("SOFYA_STATE_DIR")) stringByAppendingPathComponent:words[0]];
+            NSString *answer = bar_button(window) ? bar_button(window).toolTip ?: @"" : @"none";
+            [answer writeToFile:file atomically:YES encoding:NSUTF8StringEncoding error:NULL];
+        } else if ([words[0] isEqual:@"click-bar-button"]) {
+            [bar_button(window) performClick:nil];
+        } else if ([words[0] isEqual:@"hit"]) {
+            NSString *file = [@(getenv("SOFYA_STATE_DIR")) stringByAppendingPathComponent:words[0]];
+            NSString *found = hit(window, words[1].doubleValue, words[2].doubleValue);
+            [found writeToFile:file atomically:YES encoding:NSUTF8StringEncoding error:NULL];
         } else if ([words[0] isEqual:@"size"]) {
             [window setContentSize:NSMakeSize(words[1].doubleValue, words[2].doubleValue)];
         } else if ([words[0] isEqual:@"copy"]) {

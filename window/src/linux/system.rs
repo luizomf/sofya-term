@@ -113,7 +113,9 @@ pub fn attributes(attributes: WindowAttributes) -> WindowAttributes {
     }
 }
 
-pub fn dress_new(window: &Window, take_drop: impl Fn(Vec<Piece>, [f64; 2]) + Send + 'static) {
+/// Nobody hears `pin`: see `show_pin`.
+pub fn dress_new(window: &Window, take_drop: impl Fn(Vec<Piece>, [f64; 2]) + Send + 'static, pin: impl Fn() + 'static) {
+    drop(pin);
     let take = move |dropped, at| {
         let pieces = match dropped {
             Dropped::Addresses(list) => listed(&list),
@@ -166,6 +168,10 @@ pub fn stop_composing(window: &Window) {
     window.set_ime_allowed(false);
     window.set_ime_allowed(true);
 }
+
+/// Only a Mac has a button for the panel in its title bar. Here the desktop draws the bar, or winit does where the
+/// desktop draws none, and neither takes a button from an app.
+pub const fn show_pin(_: &Window, _: bool) {}
 
 pub fn set_bar(window: &Window, shows: bool) -> bool {
     window.set_decorations(shows);
