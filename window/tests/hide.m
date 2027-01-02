@@ -267,10 +267,12 @@ __attribute__((used, section("__DATA,__interpose"))) static const struct {
 
 static char closed;
 
-// The button at the right end of the title bar, unless it's hidden, as it is with the bar.
+// The button at the right end of the title bar, if it's one that a mouse would find: what holds it may say that it's
+// hidden while the button is there.
 static NSButton *bar_button(NSWindow *window) {
     for (NSTitlebarAccessoryViewController *one in window.titlebarAccessoryViewControllers) {
-        if (!one.hidden && [one.view isKindOfClass:NSButton.class]) return (NSButton *)one.view;
+        NSView *view = one.view;
+        if ([view isKindOfClass:NSButton.class] && view.window && !view.hiddenOrHasHiddenAncestor) return (NSButton *)view;
     }
     return nil;
 }

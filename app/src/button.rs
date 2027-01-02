@@ -44,7 +44,8 @@ pub fn add_button(window: &NSWindow, tell: impl Fn() + 'static) -> bool {
     unsafe { button.setAction(Some(sel!(clicked:))) };
     holder.setView(&button);
     holder.setLayoutAttribute(NSLayoutAttribute::Trailing);
-    holder.setHidden(true);
+    // The button hides, and not what holds it: hidden before a window had it, that one showed its button anyway.
+    button.setHidden(true);
     window.addTitlebarAccessoryViewController(&holder);
     true
 }
@@ -52,7 +53,7 @@ pub fn add_button(window: &NSWindow, tell: impl Fn() + 'static) -> bool {
 /// Shows the button of this window, or hides it.
 pub fn show_button(window: &NSWindow, shows: bool) {
     if let Some(holder) = holder(window) {
-        holder.setHidden(!shows);
+        holder.view().setHidden(!shows);
     }
 }
 

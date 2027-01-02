@@ -48,12 +48,12 @@ fn main() {
     let heard = Rc::clone(&clicks);
     assert!(add_button(&window, move || heard.set(heard.get() + 1)));
     let holder = window.titlebarAccessoryViewControllers().objectAtIndex(0);
-    assert!(holder.isHidden(), "until it's shown");
     assert_eq!(holder.layoutAttribute(), NSLayoutAttribute::Trailing, "at the end of the bar");
-    show_button(&window, true);
-    assert!(!holder.isHidden());
-
     let button = button(&window);
+    assert!(button.isHiddenOrHasHiddenAncestor(), "until it's shown");
+    show_button(&window, true);
+    assert!(!button.isHiddenOrHasHiddenAncestor());
+
     draw_button(&window, &Face { lines: &FRAME, side: 14.0, thick: 1.1, says: "Show" });
     let empty = button.image().expect("a drawing");
     assert!(empty.isTemplate(), "the system gives it the color of the bar");
@@ -77,5 +77,5 @@ fn main() {
     }
     assert_eq!(clicks.get(), 2, "each click is told");
     show_button(&window, false);
-    assert!(holder.isHidden());
+    assert!(button.isHiddenOrHasHiddenAncestor());
 }
