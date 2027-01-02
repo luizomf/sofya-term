@@ -36,8 +36,8 @@ const PATH_THERE: &str = "SOFYA_LOOK";
 /// A file with a zero in its beginning is no text. Git looks at as much.
 const BEGINNING: u64 = 8000;
 /// These go to a line with `+12` before the file. Any other editor only gets the file.
-const TAKE_A_LINE: [&str; 11] =
-    ["vi", "vim", "nvim", "view", "nano", "micro", "emacs", "emacsclient", "hx", "helix", "kak"];
+const TAKE_A_LINE: [&str; 12] =
+    ["less", "vi", "vim", "nvim", "view", "nano", "micro", "emacs", "emacsclient", "hx", "helix", "kak"];
 
 const NO_MODELINE: [&str; 3] = ["augroup sofya_look", "autocmd BufReadPre * setlocal nomodeline", "augroup END"];
 
@@ -177,8 +177,8 @@ fn options(editor: &str, line: Option<u32>) -> Vec<String> {
     // On most systems `vi` is a link to some Vim.
     let real =
         found(program).and_then(|path| path.canonicalize().ok()).map_or_else(|| name.clone(), |path| named(&path));
-    // Debian has a `vim.basic`, and others with a window.
-    let is_vim = ["vim", "nvim", "gvim", "mvim"].contains(&real.split('.').next().unwrap_or_default());
+    // Systems have a `vim.basic` or a `vimx` too.
+    let is_vim = real.starts_with("vim") || ["nvim", "gvim", "mvim"].contains(&real.as_str());
     let mut options = vec![];
     if is_vim {
         // A text can set options in a line of its own, and that has run commands. Their vimrc comes after this and may
@@ -188,9 +188,8 @@ fn options(editor: &str, line: Option<u32>) -> Vec<String> {
         }
     }
     if let Some(line) = line {
-        if name == "less" {
-            options.push(format!("+{line}g"));
-        } else if is_vim || TAKE_A_LINE.contains(&name.as_str()) {
+        // Not `+12g` for less, which loses the next key after each new size with that.
+        if is_vim || TAKE_A_LINE.contains(&name.as_str()) {
             options.push(format!("+{line}"));
         }
     }
@@ -297,11 +296,11 @@ mod tests {
     fn only_an_editor_that_takes_a_line_gets_it() {
         let quiet: Vec<_> = NO_MODELINE.iter().flat_map(|command| ["--cmd", command]).collect();
         assert_eq!(options("/nowhere/nvim -p", Some(7)), [&quiet[..], &["+7"]].concat());
-        for vim in ["/nowhere/nvim", "/nowhere/vim.basic", "/nowhere/mvim", "gvim -f"] {
+        for vim in ["/nowhere/nvim", "/nowhere/vim.basic", "/nowhere/vimx", "/nowhere/mvim", "gvim -f"] {
             assert_eq!(options(vim, None), quiet, "{vim}");
         }
         assert_eq!(options("/nowhere/nano -l", Some(7)), ["+7"]);
-        assert_eq!(options("less", Some(7)), ["+7g"]);
+        assert_eq!(options("less", Some(7)), ["+7"]);
         assert_eq!(options("'/nowhere/my editor' --wait", Some(7)), [""; 0]);
     }
 

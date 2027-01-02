@@ -210,13 +210,15 @@ fn a_text_opens_in_less_if_nobody_chose_an_editor_and_says_so_if_the_editor_is_n
     fs::write(&path, lines.join("\n")).unwrap();
     let pane = home.open("looks", &[SOFYA, "look", "-l", "42", "--", path.to_str().unwrap()]);
     home.until_frame(pane, "its line", |frame| frame.text().starts_with("line 42"));
-    // It runs no command and opens no editor. The terminal keeps its size here: the `less` of a Mac loses the first key
-    // after a new one, in any terminal.
+    // With `+42g` the `less` of a Mac would lose the first key after a new size.
+    home.until_frame_of(pane, CELL, "its line again", |frame| frame.text().starts_with("line 42"));
+    thread::sleep(Duration::from_millis(200));
+    // It runs no command and opens no editor.
     for key in ["!", "v"] {
         home.press(pane, key);
-        home.until_frame(pane, "a refusal", |frame| frame.text().contains("not available"));
+        home.until_frame_of(pane, CELL, "a refusal", |frame| frame.text().contains("not available"));
         home.press(pane, "Enter");
-        home.until_frame(pane, "its text", |frame| !frame.text().contains("not available"));
+        home.until_frame_of(pane, CELL, "its text", |frame| !frame.text().contains("not available"));
     }
     home.press(pane, "q");
     home.until_gone(pane);
