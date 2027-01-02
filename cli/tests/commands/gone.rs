@@ -336,6 +336,32 @@ fn an_agent_that_reads_whole_lines_gets_no_message_while_it_works() {
     assert_eq!(home.file("heard"), "first\nsecond\n");
 }
 
+/// Beside another shell it has a server of its own as anywhere, and whoever writes to it by its place in the window
+/// gets the same answer. The shell that shares the window takes a line meanwhile.
+#[test]
+fn an_agent_that_reads_whole_lines_beside_another_shell_gets_no_message_while_it_works() {
+    let home = Home::with_an_agent("gone-at-work-beside");
+    fs::write(home.folder.join("agent"), WORKS).unwrap();
+    assert_eq!(home.with_zsh(&["split-window", "-dP", "-F", "#{pane_id}", "-t", "%1"]), (0, "%2".into()));
+    let (_, shells) = home.with_zsh(&["list-panes", "-t", "%1", "-F", "#{session_name}:#{window_index}.#{pane_index}"]);
+    let shells: Vec<_> = shells.lines().collect();
+    assert!(shells.len() == 2 && shells[0].ends_with(":1.1") && shells[1].ends_with(":1.2"), "{shells:?}");
+    home.begin();
+    let to = |target: &str, line: &str| home.with_zsh(&["type", "-t", target, "--timeout", "20", "--enter", line]);
+    let status = || home.with_zsh(&["display", "-p", "-t", "%1", "#{pane_status}"]).1;
+    fs::write(home.folder.join("busy"), "").unwrap();
+    assert_eq!(home.type_there(&["--no-wait", "first"]).0, 0, "it rests");
+    home.until("its work", || home.file("heard").ends_with("first\n") && status() == "working");
+    for target in ["%1", shells[0]] {
+        let (code, why) = to(target, "too soon");
+        assert!(code == 1 && why.contains("reads whole lines and is at work"), "{target}, {code}: {why}");
+    }
+    assert_eq!(to(shells[1], "touch beside"), (0, "ended 0".into()), "that one is a shell, and takes its line");
+    assert!(home.folder.join("beside").exists());
+    home.kill_the_agent();
+    assert_eq!(home.file("heard"), "first\n");
+}
+
 /// It would take the first line, and the second would wait there while it works.
 #[test]
 fn an_agent_that_reads_whole_lines_gets_one_line_at_a_time() {
