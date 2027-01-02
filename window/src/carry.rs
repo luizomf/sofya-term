@@ -49,6 +49,11 @@ pub fn find(layout: &Layout, pane: u32, at: [f64; 2], roof: f64, scale: f64) -> 
         .map(|(_, edges)| *edges)
         .reduce(|one, next| [one[0].min(next[0]), one[1].min(next[1]), one[2].max(next[2]), one[3].max(next[3])])?;
     all[1] = all[1].max(roof);
+    // Above that are the tabs, which were asked first, and then what is out of the window. Whoever goes up goes to one
+    // of them, so a little past this edge is no place of its own.
+    if at[1] < all[1] {
+        return None;
+    }
     let (side, far) = nearest(all, at, [1.0; 2]);
     let is_in = |edges: [f64; 4]| nearest(edges, at, [1.0; 2]).1 >= 0.0;
     let under = blocks.into_iter().find(|(_, edges)| is_in(*edges));
@@ -154,6 +159,18 @@ mod tests {
         assert_eq!(found(3, [-80.0, 320.0]), None, "out of the window");
         let alone = Shape::One(1);
         assert_eq!(find(&layout(&alone), 1, [900.0, 600.0], 0.0, 2.0), None);
+    }
+
+    /// Going up, the mouse meets the tabs and then what is out of the window, and neither is the top side again.
+    #[test]
+    fn nothing_above_the_tabs_counts_while_a_little_past_the_other_edges_does() {
+        let roofed = |at: [f64; 2]| find(&layout(&shape()), 3, at.map(|at| at * 2.0), 52.0, 2.0);
+        assert_eq!(roofed([480.0, 40.0]), Some(beside(1, true, Side::Up)), "right below the tabs");
+        for above in [[480.0, 20.0], [480.0, -5.0], [480.0, -12.0], [-2.0, 10.0], [970.0, 10.0]] {
+            assert_eq!(roofed(above), None, "{above:?}");
+        }
+        assert_eq!(roofed([480.0, 650.0]), Some(beside(1, true, Side::Down)));
+        assert_eq!(roofed([970.0, 320.0]), Some(beside(1, true, Side::Right)));
     }
 
     /// Two side by side and a third under the left one, which somebody wanted under both and couldn't find where.

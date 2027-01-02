@@ -852,13 +852,12 @@ impl Chrome {
                     marks.extend(address::marks(address, inside, *at_top, row.scale, look));
                 }
             }
-            marks.extend(header); // below the border, whose corners are round
+            let mut borders = vec![];
             for (_, area, lit) in self.layout.clone().lit_blocks(self.lit) {
-                marks.extend(self.block_look().border(area, block::edge(lit)));
+                borders.extend(self.block_look().border(area, block::edge(lit)));
             }
-            marks.extend(self.dots_of_terminals());
-            marks.extend(self.line_marks());
-            marks.extend(self.carried_marks());
+            let (dots, lines, carried) = (self.dots_of_terminals(), self.line_marks(), self.carried_marks());
+            marks.extend(among(header, borders, dots, lines, carried));
             // It takes a moment to make, and a plain terminal doesn't need it before the first Control B.
             if (self.has_strip() || self.waits) && self.font_size > 0.0 {
                 let look = self.strip_look.take();
@@ -898,8 +897,7 @@ impl Chrome {
         let look = self.dots_look.take().filter(|look| look.scale.total_cmp(&scale).is_eq());
         let look = self.dots_look.insert(look.unwrap_or_else(|| dots::Look::new(scale)));
         // Also over a header, where they say that it can be held.
-        let over = |pane: u32, said: Said| if Some(pane) == headed { said.over_header() } else { said };
-        let said = |its: u32| self.dots.iter().find(|(pane, _)| *pane == its).map(|(pane, said)| over(*pane, *said));
+        let said = |its: u32| said_of(&self.dots, headed, its);
         let blocks = self.layout.lit_blocks(self.lit).filter_map(|(pane, area, lit)| Some((area, said(pane)?, lit)));
         blocks.flat_map(|(area, said, lit)| look.marks(area, said, lit)).collect()
     }
@@ -1108,6 +1106,18 @@ const fn cursor(under: Under, several: bool) -> CursorIcon {
     }
 }
 
+/// What is among several terminals, the later over the earlier. A header is under the border, whose corners are round,
+/// and under the dots, which say that it can be held. Where a carried one would land is over them all.
+fn among(header: Vec<Mark>, borders: Vec<Mark>, dots: Vec<Mark>, lines: Vec<Mark>, carried: Vec<Mark>) -> Vec<Mark> {
+    [header, borders, dots, lines, carried].concat()
+}
+
+/// What the dots of this terminal say, if it has them. Over its header they say nothing of those that it hides.
+fn said_of(dots: &[(u32, Said)], headed: Option<u32>, pane: u32) -> Option<Said> {
+    let (_, said) = dots.iter().find(|(its, _)| *its == pane)?;
+    Some(if headed == Some(pane) { said.over_header() } else { *said })
+}
+
 /// What shows where a terminal that is carried would land, with the tabs this deep over the top of the window. It's
 /// over everything: under the letters, a program that paints its own cells covered it, and it was there over some
 /// terminals and not over others.
@@ -1253,6 +1263,23 @@ mod tests {
             let covers = marks.iter().filter(faint).filter(|mark| over(mark, point)).count();
             assert_eq!(covers, 1, "a little of that color is over {point:?}, once");
         }
+    }
+
+    #[test]
+    fn the_dots_are_over_the_header_and_where_a_terminal_would_land_is_over_everything() {
+        let one = |shade: u8| vec![Mark { at: [0, 0], size: [1, 1], color: [shade; 3], image: None }];
+        let order: Vec<_> = among(one(1), one(2), one(3), one(4), one(5)).iter().map(|mark| mark.color[0]).collect();
+        assert_eq!(order, [1, 2, 3, 4, 5], "header, borders, dots, lines, and what is carried");
+    }
+
+    #[test]
+    fn the_dots_over_a_header_keep_their_call_and_lose_the_count_of_those_that_are_hidden() {
+        let said = Said { calls: true, hides: 2, hidden_call: true };
+        let dots = [(4, said), (7, said)];
+        assert_eq!(said_of(&dots, Some(7), 4), Some(said), "another has the header");
+        assert_eq!(said_of(&dots, None, 7), Some(said));
+        assert_eq!(said_of(&dots, Some(7), 7), Some(Said { calls: true, hides: 0, hidden_call: false }));
+        assert_eq!(said_of(&dots, Some(9), 9), None, "it has none");
     }
 
     #[test]
