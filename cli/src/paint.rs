@@ -19,7 +19,7 @@ pub const WORKS: u8 = 4;
 
 /// What a piece of text is, which says how it looks.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Look {
+pub enum Tone {
     Plain,
     /// A title, and what matters less than what is beside it.
     Less,
@@ -30,7 +30,7 @@ pub enum Look {
     Needs,
 }
 
-impl Look {
+impl Tone {
     /// What a terminal is told before the text. None for what stays as it is.
     const fn code(self) -> Option<u8> {
         match self {
@@ -64,18 +64,18 @@ fn is_wanted(is_terminal: bool, no_color: Option<&OsStr>, term: Option<&OsStr>) 
 /// A line of a list, in pieces that say what they are. A name in it may have anything, so nothing that a terminal
 /// obeys is left in a piece before it's painted.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Line(Vec<(Look, String)>);
+pub struct Line(Vec<(Tone, String)>);
 
 impl Line {
     #[must_use]
-    pub fn and(mut self, look: Look, text: impl Into<String>) -> Self {
-        self.0.push((look, text.into()));
+    pub fn and(mut self, tone: Tone, text: impl Into<String>) -> Self {
+        self.0.push((tone, text.into()));
         self
     }
 
     #[must_use]
     pub fn plain(text: impl Into<String>) -> Self {
-        Self::default().and(Look::Plain, text)
+        Self::default().and(Tone::Plain, text)
     }
 
     #[must_use]
@@ -86,9 +86,9 @@ impl Line {
 
     #[must_use]
     pub fn written(&self, is_painted: bool) -> String {
-        let piece = |(look, text): &(Look, String)| {
+        let piece = |(tone, text): &(Tone, String)| {
             let text = readable(text);
-            if is_painted { look.paint(&text) } else { text }
+            if is_painted { tone.paint(&text) } else { text }
         };
         self.0.iter().map(piece).collect()
     }
@@ -113,9 +113,9 @@ pub fn print(mut out: impl Write + IsTerminal, text: &str) -> io::Result<()> {
 /// Says why a command failed, and with `hint` the command that tells more and what it tells. Whoever would read it may
 /// be gone by now, and then nobody is told.
 pub fn complain(why: &str, hint: Option<(&str, &str)>) {
-    let look = |look: Look, text: &str| if is_for(&io::stderr()) { look.paint(text) } else { text.to_owned() };
-    let hint = hint.map_or_default(|(command, tells)| format!("; {} {tells}", look(Look::Name, command)));
-    let _ = writeln!(io::stderr(), "{} {why}{hint}", look(Look::Less, "sofya:"));
+    let tone = |tone: Tone, text: &str| if is_for(&io::stderr()) { tone.paint(text) } else { text.to_owned() };
+    let hint = hint.map_or_default(|(command, tells)| format!("; {} {tells}", tone(Tone::Name, command)));
+    let _ = writeln!(io::stderr(), "{} {why}{hint}", tone(Tone::Less, "sofya:"));
 }
 
 /// A help as a person sees it, by its shape alone: a title is over lines that begin further in, each of those has a
@@ -136,9 +136,9 @@ pub fn listed(text: &str) -> String {
         } else if is_in {
             row(line, inside)
         } else if next_is_in || is_first && line.starts_with("also ") {
-            Look::Less.paint(line)
+            Tone::Less.paint(line)
         } else if is_first && line.starts_with("sofya ") {
-            Look::Name.paint(line)
+            Tone::Name.paint(line)
         } else {
             (*line).to_owned()
         });
@@ -149,14 +149,14 @@ pub fn listed(text: &str) -> String {
 /// What somebody types, after a dim `$`, and dim what comes of it.
 fn example(line: &str, inside: &str) -> String {
     let before = &line[..line.len() - inside.len()];
-    let typed = inside.strip_prefix("$ ").map(|typed| format!("{} {}", Look::Less.paint("$"), Look::Name.paint(typed)));
-    format!("{before}{}", typed.unwrap_or_else(|| Look::Less.paint(inside)))
+    let typed = inside.strip_prefix("$ ").map(|typed| format!("{} {}", Tone::Less.paint("$"), Tone::Name.paint(typed)));
+    format!("{before}{}", typed.unwrap_or_else(|| Tone::Less.paint(inside)))
 }
 
 /// The name is what comes before two spaces. A line with none goes on with what the one above does.
 fn row(line: &str, inside: &str) -> String {
     let before = &line[..line.len() - inside.len()];
-    let named = inside.split_once("  ").map(|(name, does)| format!("{before}{}  {does}", Look::Name.paint(name)));
+    let named = inside.split_once("  ").map(|(name, does)| format!("{before}{}  {does}", Tone::Name.paint(name)));
     named.unwrap_or_else(|| line.to_owned())
 }
 
@@ -229,13 +229,13 @@ Exit codes
     #[test]
     fn a_line_paints_its_pieces_after_taking_from_each_what_a_terminal_obeys() {
         let line = Line::plain("no\x1b[31mtes:2 ")
-            .and(Look::Less, "%17 awake")
-            .and(Look::Plain, ": ")
-            .and(Look::Works, "working");
+            .and(Tone::Less, "%17 awake")
+            .and(Tone::Plain, ": ")
+            .and(Tone::Works, "working");
         assert_eq!(line.written(false), "no?[31mtes:2 %17 awake: working");
         assert_eq!(line.written(true), "no?[31mtes:2 \x1b[2m%17 awake\x1b[m: \x1b[34mworking\x1b[m");
         assert_eq!(bare(&line.written(true)), line.written(false));
-        assert_eq!(Line::plain("a").and(Look::Done, "").and(Look::Needs, "b").written(true), "a\x1b[33mb\x1b[m");
-        assert_eq!(Look::Done.paint("done"), "\x1b[32mdone\x1b[m");
+        assert_eq!(Line::plain("a").and(Tone::Done, "").and(Tone::Needs, "b").written(true), "a\x1b[33mb\x1b[m");
+        assert_eq!(Tone::Done.paint("done"), "\x1b[32mdone\x1b[m");
     }
 }

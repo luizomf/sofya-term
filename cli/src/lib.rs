@@ -15,6 +15,7 @@ mod format;
 mod give;
 mod help;
 mod keys;
+mod look;
 mod options;
 mod orders;
 mod owed;
@@ -39,14 +40,15 @@ use between::Pair;
 pub use between::{Question, asked};
 pub use bring::{TO_REMOVE, There, Why, bring, can_bring, can_go, longest_wait, look_at, renew};
 pub use come::receive;
-use drive::{activity, capture_pane, look, send_keys, type_in, wait_window};
+use drive::{activity, capture_pane, send_keys, tone, type_in, wait_window};
 pub use far::{Hop, ssh};
 pub use files::{Landed, Parcel, Ready};
 use format::Format;
+pub use look::{NO_ROOM, open_beside};
 use options::Given;
 use orders::begin;
-pub use orders::{Answer, Beginning, Order, Ordered, cover, cover_again, regrow, split};
-use paint::{Line, Look};
+pub use orders::{Answer, Beginning, Look, Order, Ordered, cover, cover_again, regrow, split};
+use paint::{Line, Tone};
 use relay::relay;
 pub use relay::{BEAT, Greeting, News, Window, WindowStatus, hear, shapes};
 pub use report::{asks_for_report, report};
@@ -148,7 +150,7 @@ type Done = Result<Option<u32>, Failure>;
 type Command = fn(&List, &[OsString]) -> Done;
 
 /// Each command with its long name, and its short one or an empty string.
-const COMMANDS: [(&str, &str, Command); 32] = [
+const COMMANDS: [(&str, &str, Command); 33] = [
     ("list-sessions", "ls", list_sessions),
     ("list-windows", "lsw", list_windows),
     ("list-panes", "lsp", list_panes),
@@ -178,6 +180,7 @@ const COMMANDS: [(&str, &str, Command); 32] = [
     ("capture-pane", "capturep", capture_pane),
     ("display-message", "display", display_message),
     ("set-option", "set", |list, arguments| status(list, arguments).map(|_| None)),
+    ("look", "", look::look),
     ("list-keys", "lsk", |_, arguments| key_words(arguments).map(|_| None)),
     ("install", "", install),
     ("relay", "", relay),
@@ -714,7 +717,7 @@ fn list_sessions(list: &List, arguments: &[OsString]) -> Done {
         }
         let windows = if all == 1 { "window" } else { "windows" };
         let counts = format!(": {all} {windows}, {awake} awake");
-        Ok(Line::plain(name).and(Look::Less, counts).and(Look::Plain, if is_shown { " (attached)" } else { "" }))
+        Ok(Line::plain(name).and(Tone::Less, counts).and(Tone::Plain, if is_shown { " (attached)" } else { "" }))
     };
     list_all(windows.sessions().into_iter().map(line))
 }
@@ -767,12 +770,12 @@ fn list_windows(list: &List, arguments: &[OsString]) -> Done {
         let each = window.panes().map(|pane| {
             let says = answered(list.status(pane.number))?.is_some();
             Ok(does(list, pane, says)?
-                .map(|does| Line::default().and(Look::Less, format!("%{} ", pane.number)).then(does)))
+                .map(|does| Line::default().and(Tone::Less, format!("%{} ", pane.number)).then(does)))
         });
         let each = each.filter_map(Result::transpose).collect::<io::Result<Vec<_>>>()?;
-        let mut line = head.and(Look::Plain, format!(" [{} panes]", window.panes().count()));
+        let mut line = head.and(Tone::Plain, format!(" [{} panes]", window.panes().count()));
         for (at, one) in each.into_iter().enumerate() {
-            line = line.and(Look::Plain, if at == 0 { ": " } else { ", " }).then(one);
+            line = line.and(Tone::Plain, if at == 0 { ": " } else { ", " }).then(one);
         }
         Ok(line)
     });
@@ -810,7 +813,7 @@ fn line(
     let (head, says) = head(list, pane, place)?;
     // Last, since it may have any words, and a script may count on where the others are.
     Ok(match does(list, pane, says)? {
-        Some(does) => head.and(Look::Plain, ": ").then(does),
+        Some(does) => head.and(Tone::Plain, ": ").then(does),
         None => head,
     })
 }
@@ -830,10 +833,10 @@ fn head(list: &List, pane: &Pane, (address, is_awake): (&str, bool)) -> io::Resu
     let name = if pane.name.is_empty() { String::new() } else { format!(" ({})", pane.name) };
     // What a person looks for is where it is and what runs there.
     let line = Line::plain(format!("{address} "))
-        .and(Look::Less, format!("%{} {awake}", pane.number))
-        .and(Look::Plain, format!(" {program} "))
-        .and(Look::Less, folder)
-        .and(Look::Plain, name);
+        .and(Tone::Less, format!("%{} {awake}", pane.number))
+        .and(Tone::Plain, format!(" {program} "))
+        .and(Tone::Less, folder)
+        .and(Tone::Plain, name);
     Ok((line, status.is_some()))
 }
 
@@ -842,12 +845,12 @@ fn does(list: &List, pane: &Pane, says: bool) -> io::Result<Option<Line>> {
     let details = if says { answered(list.reported(pane.number))? } else { None };
     // As in the panel, only an agent has a color: a command that runs is also working, and nobody waits to hear of it.
     let said = details.map(|(details, is_agent)| {
-        (if is_agent { look(&details.activity) } else { Look::Plain }, activity(&details.activity))
+        (if is_agent { tone(&details.activity) } else { Tone::Plain }, activity(&details.activity))
     });
     // The color is for the word that says how it is. What a program added may be long, and is read as it is.
-    Ok(said.filter(|(_, does)| !does.is_empty()).map(|(look, does)| {
+    Ok(said.filter(|(_, does)| !does.is_empty()).map(|(tone, does)| {
         let (first, rest) = does.split_at(does.find(' ').unwrap_or(does.len()));
-        Line::default().and(look, first).and(Look::Plain, rest)
+        Line::default().and(tone, first).and(Tone::Plain, rest)
     }))
 }
 

@@ -79,6 +79,19 @@ impl Looker {
         Ok(cells.map(|(first, end)| found(address(path, *number), first, end - first, terminal.cols().unwrap_or(1))))
     }
 
+    /// The address of a file that a program gave to its text, if what it names is there and on this machine, as for a
+    /// path in the text.
+    pub fn vetted(&mut self, link: &Link) -> Option<Link> {
+        let host = link.address.strip_prefix("file://")?.split('/').next()?;
+        let own = rustix::system::uname();
+        let is_own =
+            ["", "localhost"].contains(&host) || own.nodename().to_bytes().eq_ignore_ascii_case(host.as_bytes());
+        let (path, number) = sofya_panes::address::place(&link.address).filter(|_| is_own)?;
+        let paths = [Some(path).filter(|path| !goes_elsewhere(path))?];
+        self.first(&paths)?;
+        Some(Link { address: address(&paths[0], number), ..*link })
+    }
+
     /// The first of these that exists. None too if that can't be known soon.
     fn first(&mut self, paths: &[PathBuf]) -> Option<usize> {
         if paths.is_empty() {
@@ -453,6 +466,23 @@ mod tests {
             over.send(()).unwrap();
         });
         ends.recv_timeout(Duration::from_secs(10)).expect("it ends, and as above");
+    }
+
+    /// Many machines have no `/net`, where nothing would tell this from a file that isn't there.
+    #[test]
+    fn nobody_looks_for_what_a_program_links_to_on_another_machine() {
+        let (ask, asked) = mpsc::channel::<Vec<PathBuf>>();
+        let (tell, answers) = mpsc::channel();
+        let mut looker = Looker { thread: Some((ask, answers)), owed: None };
+        let mut vetted = |address: &str| {
+            tell.send(Some(0)).unwrap();
+            let link = looker.vetted(&Link { address: address.into(), start: [0, 0], cells: 1 });
+            (link.map(|link| link.address), asked.try_iter().count())
+        };
+        assert_eq!(vetted("file:///a"), (Some("file:///a".into()), 1));
+        for elsewhere in ["file:///net/host/x", "file:///a/../net/host/x", "file:///%6Eet/host/x", "file://other/a"] {
+            assert_eq!(vetted(elsewhere), (None, 0), "{elsewhere}");
+        }
     }
 
     #[test]

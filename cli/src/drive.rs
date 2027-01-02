@@ -20,7 +20,7 @@ use crate::{
     keys::key,
     options::Given,
     owed, own_number,
-    paint::{self, Look},
+    paint::{self, Tone},
     parse, parse_with, suggested,
     talk::Talk,
     unsaid,
@@ -330,12 +330,12 @@ pub fn activity(activity: &Activity) -> String {
 }
 
 /// How a list shows an agent to a person, in the colors of the panel: one that works, has answered or waits for somebody.
-pub const fn look(activity: &Activity) -> Look {
+pub const fn tone(activity: &Activity) -> Tone {
     match activity {
-        Activity::Working => Look::Works,
-        Activity::Stopped(Stop::Done(_)) => Look::Done,
-        Activity::Stopped(Stop::Blocked { .. }) => Look::Needs,
-        Activity::Stopped(_) | Activity::Untold => Look::Plain,
+        Activity::Working => Tone::Works,
+        Activity::Stopped(Stop::Done(_)) => Tone::Done,
+        Activity::Stopped(Stop::Blocked { .. }) => Tone::Needs,
+        Activity::Stopped(_) | Activity::Untold => Tone::Plain,
     }
 }
 

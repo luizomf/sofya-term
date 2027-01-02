@@ -62,12 +62,13 @@ fn only_an_ssh_that_somebody_logged_in_by_is_named_with_the_word_that_came_by_it
     }
 }
 
-/// A program that prints a name and its own, and stays.
+/// A program that prints a name and its own, and that name again as a link of its own, and stays.
 const STAYS: &str = r#"
 #include <stdio.h>
+#include <stdlib.h>
 #include <unistd.h>
 int main(int count, char **words) {
-    printf("b.rs by %s\n", words[0]);
+    printf("b.rs by %s \033]8;;file://%s/b.rs\033\\link\033]8;;\033\\\n", words[0], getenv("PWD"));
     fflush(stdout);
     sleep(60);
 }
@@ -92,16 +93,18 @@ fn a_path_at_the_end_of_an_ssh_is_no_link() {
     window.see("$");
     for (name, is_link) in [("./other", true), ("./ssh", false)] {
         window.type_in(&format!("{name} box\r"));
-        let printed = format!("b.rs by {name}");
+        let printed = format!("b.rs by {name} link");
         window.see(&printed);
         let row = window.frame.text().lines().position(|line| line == printed).unwrap();
-        window.ask(&Request::FindAny([1, row.try_into().unwrap()]));
-        let link = loop {
-            if let Some(Reply::Link(link)) = window.hear() {
-                break link;
-            }
-        };
-        assert_eq!(link.is_some(), is_link, "{name}");
+        for col in [1, printed.len() - 1] {
+            window.ask(&Request::FindAny([col, row].map(|number| number.try_into().unwrap())));
+            let link = loop {
+                if let Some(Reply::Link(link)) = window.hear() {
+                    break link;
+                }
+            };
+            assert_eq!(link.is_some(), is_link, "{name}, {col}");
+        }
         window.type_in("\u{3}");
         window.wait(|screen| screen.trim_end().ends_with('$'), "the prompt");
     }

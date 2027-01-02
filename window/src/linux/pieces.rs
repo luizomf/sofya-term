@@ -5,7 +5,7 @@
 
 use std::{fmt::Write as _, path::PathBuf};
 
-use crate::open::file;
+use sofya_panes::address::file;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Piece {

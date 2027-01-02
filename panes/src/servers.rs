@@ -181,7 +181,7 @@ impl List {
     }
 
     /// The process of its shell, or of what runs instead, if it's awake.
-    pub(crate) fn shell(&self, pane: u32) -> io::Result<Option<u32>> {
+    pub fn shell(&self, pane: u32) -> io::Result<Option<u32>> {
         self.process(pane)?.map_or(Ok(None), sofya_kernel::child)
     }
 

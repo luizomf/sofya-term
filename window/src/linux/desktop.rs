@@ -1,9 +1,8 @@
-//! What the desktop does over D-Bus: it shows notifications, a number on the app's icon and a file in its folder, and
-//! tells when the machine wakes. The answers come on a thread of their own.
+//! What the desktop does over D-Bus: it shows notifications and a number on the app's icon, and tells when the machine
+//! wakes. The answers come on a thread of their own.
 
 use std::{
     collections::HashMap,
-    path::Path,
     rc::Rc,
     sync::{LazyLock, Mutex, MutexGuard, OnceLock, PoisonError},
     thread,
@@ -13,15 +12,12 @@ use std::{
 use gio::{
     BusType, Cancellable, DBusCallFlags, DBusConnection, DBusSignalFlags,
     glib::{Error, MainContext, MainLoop, Variant, variant::ToVariant as _},
-    prelude::FileExt as _,
 };
 
 use super::{APP, note_word};
 
 const NOTICES: [&str; 3] =
     ["org.freedesktop.Notifications", "/org/freedesktop/Notifications", "org.freedesktop.Notifications"];
-const FILES: [&str; 3] =
-    ["org.freedesktop.FileManager1", "/org/freedesktop/FileManager1", "org.freedesktop.FileManager1"];
 /// KDE's session manager, which knows when its user is logging out.
 const SESSION: [&str; 3] = ["org.kde.ksmserver", "/KSMServer", "org.kde.KSMServerInterface"];
 const LOGINS: [&str; 3] = ["org.freedesktop.login1", "/org/freedesktop/login1", "org.freedesktop.login1.Manager"];
@@ -191,13 +187,6 @@ fn hear(
     if let Err(error) = thread::Builder::new().name("desktop".into()).spawn(listen) {
         eprintln!("nothing will come of {signals:?}: {error}");
     }
-}
-
-/// Shows a file in its folder, in the file manager. With the token `word`, that comes to the front.
-pub fn show_file(file: &Path, word: &str) -> Result<(), Error> {
-    let bus = connect(BusType::Session)?;
-    let address = gio::File::for_path(file).uri();
-    call(&bus, FILES, "ShowItems", &(vec![address.as_str()], word).to_variant()).map(drop)
 }
 
 #[cfg(test)]

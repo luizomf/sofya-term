@@ -84,36 +84,62 @@ fn a_page_of_another_machine_opens_by_a_port_of_this_one_and_one_of_here_as_it_i
     until("the port is let go of", || !is_open(), String::new);
 }
 
-/// Names that a shell, a list of options or `open` itself would take for something else.
-const ODD: [&str; 5] = ["-a Calculator", "$(touch ran)", "a;touch ran;.command", "%2e%2e", "à long name #1"];
+/// Has the shells of this home say that the editor is this one, which writes down what it gets. It has the name of one
+/// that takes a line.
+fn put_editor(home: &Path) {
+    let script = "#!/bin/sh\nfor word do printf '%s\\0' \"$word\"; done >> \"$HOME/edited\"\nexec cat\n";
+    fs::write(home.join("nano"), script).unwrap();
+    fs::set_permissions(home.join("nano"), fs::Permissions::from_mode(0o755)).unwrap();
+    fs::write(home.join(".profile"), "export EDITOR=\"$HOME/nano\"\n").unwrap();
+}
+
+/// What the editor got first. A slow one may have been clicked twice.
+fn edited(home: &Path) -> Vec<String> {
+    let edited = fs::read_to_string(home.join("edited")).unwrap_or_default();
+    edited.split_terminator('\0').take(2).map(ToOwned::to_owned).collect()
+}
+
+/// Would run something in a shell.
+const ODD: &str = "a;touch ran;$(touch ran).command";
 
 #[test]
-fn a_file_is_only_shown_in_its_folder_whatever_its_name_and_not_from_a_far_tab() {
-    let (mut app, machines) = App::with_machines("file", &["box"]);
+fn a_click_on_a_path_opens_the_file_beside_and_the_system_opens_nothing() {
+    let mut app = App::open("beside");
     let here = sofya_panes::name_after(Some(&app.folder));
     app.until("it opens", &[&here], 1);
     app.until_the_shell_answers();
-    app.say("text mkdir odd; cd odd");
-    let folder = app.place();
-    for name in ODD {
-        fs::write(folder.join(name), "").unwrap();
-        fs::set_permissions(folder.join(name), fs::Permissions::from_mode(0o755)).unwrap();
-    }
-    let shown = |name: &str| format!("-R {}", folder.join(name).display());
-    for name in ODD {
-        let _ = fs::remove_file(app.folder.join("opened"));
-        app.click_on(&format!("./{name}"), |app| !app.opened().is_empty());
-        assert_eq!(app.opened()[0], shown(name));
-    }
-    assert!(!folder.join("ran").exists());
+    let (folder, home) = (app.place(), app.folder.join("home"));
+    put_editor(&home);
+    fs::write(folder.join(ODD), "text").unwrap();
+    fs::set_permissions(folder.join(ODD), fs::Permissions::from_mode(0o755)).unwrap();
+    app.click_on(&format!("./{ODD}:12"), |_| edited(&home).len() == 2);
+    assert_eq!(edited(&home), ["+12", folder.join(ODD).to_str().unwrap()]);
+    let (panes, splits) = app.list.read_windows().unwrap();
+    let windows = sofya_panes::Windows::of(&panes, &splits);
+    assert!(windows.of_pane(1).unwrap().panes().any(|pane| pane.number == 2), "in the same window");
+    assert_eq!(app.opened(), [""; 0]);
+    assert!(!folder.join("ran").exists() && !home.join("ran").exists());
+}
 
+#[test]
+fn a_click_on_a_path_in_a_tab_of_another_machine_opens_the_file_there() {
+    let (mut app, machines) = App::with_machines("beside-far", &["box"]);
+    let here = sofya_panes::name_after(Some(&app.folder));
+    app.until("it opens", &[&here], 1);
+    app.until_the_shell_answers();
     app.type_in("--host box");
     app.until_tabs("a tab there", &[&here, &App::there(1, "home")]);
-    assert_eq!(app.place(), machines[0].home());
-    fs::write(machines[0].home().join("there.png"), "").unwrap();
-    fs::remove_file(app.folder.join("opened")).unwrap();
+    let home = machines[0].home();
+    assert_eq!(app.place(), home);
+    put_editor(&home);
+    fs::write(home.join(ODD), "text").unwrap();
+    app.click_on(&format!("./{ODD}:12"), |_| edited(&home).len() == 2);
+    assert_eq!(edited(&home), ["+12", home.join(ODD).to_str().unwrap()]);
+    assert!(machines[0].numbers().len() > 1, "{:?}", machines[0].numbers());
+    assert_eq!((app.opened(), edited(&app.folder.join("home"))), (vec![], vec![]), "nothing of this machine");
+    // Each click leaves the editors of the last ones alone, until the tab itself says that it's full.
     app.hear_labels();
     let said = |app: &App| fs::read_to_string(app.folder.join("labels")).unwrap();
-    app.click_on("there.png", |app| said(app).contains("that file is on box"));
-    assert_eq!(app.opened(), [""; 0]);
+    app.click_on(&format!("./{ODD}"), |app| said(app).contains("there's no room here"));
+    assert!(!home.join("ran").exists());
 }
