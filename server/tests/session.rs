@@ -2237,6 +2237,42 @@ fn a_link_that_comes_in_two_after_a_program_with_images_is_whole() {
     assert_eq!((link.start, link.cells), ([0, 0], 4));
 }
 
+/// The link at this place. What is there may still change, so it asks again until there's one.
+fn link_at(window: &mut Window, at: [u16; 2]) -> sofya_wire::Link {
+    let end = Instant::now() + PATIENCE;
+    loop {
+        window.ask(&Request::Find(at));
+        let link = loop {
+            if let Reply::Link(link) = window.hear().expect("the server is there") {
+                break link;
+            }
+        };
+        if let Some(link) = link {
+            return link;
+        }
+        assert!(Instant::now() < end, "there's no link at {at:?}:\n{}", window.frame.text());
+        thread::sleep(Duration::from_millis(20));
+    }
+}
+
+#[test]
+fn a_path_is_a_link_from_the_folder_of_the_shell_or_of_the_program_in_front() {
+    let script = "mkdir -p in/deep; touch in/deep/a.rs in/b.rs; cd in; exec 2</dev/tty; set -m; \
+                  /bin/sh -c 'cd deep; echo a.rs:7 b.rs c.rs; exec sleep 60'";
+    let server = Server::start_as("paths", &sh(script), at_home);
+    let mut window = server.window();
+    window.see("c.rs");
+    let home = server.home.canonicalize().unwrap();
+    let file = |path: &str| format!("file://{}/{path}", home.display());
+    // The shell waits in `in`, and the program went on to `deep` by itself.
+    let link = link_at(&mut window, [9, 0]);
+    assert_eq!((link.address, link.start, link.cells), (file("in/b.rs"), [7, 0], 4));
+    let link = link_at(&mut window, [1, 0]);
+    assert_eq!((link.address, link.start, link.cells), (file("in/deep/a.rs"), [0, 0], 6));
+    window.ask(&Request::Find([13, 0]));
+    while window.hear().expect("the server is there") != Reply::Link(None) {}
+}
+
 /// tmux only passes them on to a terminal that it knows by name.
 #[test]
 #[ignore = "it needs tmux"]

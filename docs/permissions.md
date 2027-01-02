@@ -143,6 +143,8 @@ and neither is an option that [Pi](agents.md#pi-where-you-left-it) or [Kimi Code
   tab closed.
 - **A link that you open** goes to your browser. For [a page of another machine](#pages-of-another-machine) Sofya also opens a port that only
   this computer can reach. It opens no other.
+- **A path under your mouse, while you hold `Cmd`,** is looked for on the disk, and nothing is read or run. On a network disk that goes to its
+  server, as with `ls`. Paths in `/net`, where some systems go to any machine that a path names, are left alone.
 - **What you run.** An agent, a `git push` or a prompt that looks for updates does here what it does in any terminal, and Sofya doesn't limit it.
 
 Building Sofya is another matter: that downloads its libraries, and the source of the emulator. The code that does it isn't in what you install.

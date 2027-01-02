@@ -3,15 +3,22 @@
 use super::{TerminalWindow, teller};
 use crate::{
     far::{Page, machine_of},
-    open::open,
+    open::{file, open},
     tab::AppEvent,
 };
 
 impl TerminalWindow {
     pub(super) fn open_address(&mut self, pane: u32, address: &str) {
-        let Some(wanted) = machine_of(pane).and_then(|_| Page::of(address)) else { return open(address) };
+        if machine_of(pane).is_none() {
+            return open(address);
+        }
+        let host = self.view_of(pane).and_then(|view| view.host()).unwrap_or("its machine").to_owned();
+        if file(address).is_some() {
+            // A file of the same name here would be another one.
+            return self.complain(pane, &format!("that file is on {host}, and can't be shown from here"));
+        }
+        let Some(wanted) = Page::of(address) else { return open(address) };
         self.sendings.complain(pane, None); // it may work this time
-        let host = self.view_of(pane).and_then(|view| view.host()).unwrap_or("its machine");
         let what = format!("{} of {host}", wanted.name());
         let said = move |why: &str| format!("{what} didn't open: {why}");
         let (tell, later) = (teller(&self.proxy), said.clone());

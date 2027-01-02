@@ -19,7 +19,9 @@ use sofya_panes::{
     agents::{Agent, Input, Says, Titled},
     shells::{self, Front},
 };
-use sofya_wire::{COMING, Capture, Details, Doing, How, Key, Part, Past, QUIET, Reply, Step, Stop, Typing, Until};
+use sofya_wire::{
+    COMING, Capture, Details, Doing, How, Key, Link, Part, Past, QUIET, Reply, Step, Stop, Typing, Until,
+};
 
 use super::{Effects, Giver, Line, Session, Told};
 use crate::{
@@ -941,6 +943,21 @@ impl Session<'_> {
         let program = self.in_front().and_then(sofya_kernel::program);
         let is_bash = self.turn.runs != Runs::Command && program.is_some_and(|program| program.ends_with("bash"));
         if is_bash { BASH } else { why }
+    }
+
+    /// An address, or the path of something on this machine. At the end of an ssh there are no paths, since those are of
+    /// the other machine.
+    pub(super) fn link_at(&mut self, at: [u16; 2]) -> Outcome<Option<Link>> {
+        let address = words::link(&self.terminal, at)?;
+        let front = self.in_front();
+        if address.is_some() || front.and_then(sofya_panes::ssh::login_of).is_some() {
+            return Ok(address);
+        }
+        // A program may have gone to another folder by itself, as an agent does.
+        let shell = self.leader.and_then(|shell| u32::try_from(shell.as_raw_nonzero().get()).ok());
+        let mut folders: Vec<_> = [shell, front].into_iter().flatten().filter_map(sofya_kernel::cwd).collect();
+        folders.dedup();
+        Ok(self.looker.link(&self.terminal, at, &folders)?)
     }
 
     fn in_front(&self) -> Option<u32> {
