@@ -329,6 +329,8 @@ fn an_arrow_goes_to_the_next_shell_of_a_window_and_the_other_keys_take_it_as_one
 #[test]
 fn a_key_opens_a_shell_beside_this_one_or_below_and_another_makes_it_a_window() {
     let home = Home::new("splits");
+    // The corner is over the end of the first row, which is where a prompt with a long name of the machine ends.
+    fs::write(home.folder.join(".profile"), "PS1='$ '\n").unwrap();
     let [_, two, _] = three(&home);
     let mut outer = home.attach(&format!("%{two}"), SIZE);
     outer.see("this is two");
