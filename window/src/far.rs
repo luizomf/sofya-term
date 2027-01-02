@@ -38,7 +38,7 @@ use sofya_cli::{Answer, Hop, News, Order, Ordered, Question, Window, shapes, ssh
 use sofya_panes::{List, Pane, Splits, Windows, check_session, make_private, readable, replace};
 use sofya_wire::{Details, Doing, Past, Status};
 
-use crate::{Outcome, missing::Prompt, open::open, quit::is_host};
+use crate::{Outcome, calls::Since, missing::Prompt, open::open, quit::is_host};
 pub use courier::{Courier, Load};
 use follower::Nudge;
 pub use page::Page;
@@ -177,8 +177,9 @@ pub struct Bare {
 
 type Tell = Arc<dyn Fn(Told) + Send + Sync>;
 
-/// What goes on in a pane, whether its program reports that, and the rest that its server tells.
-pub type Does = (Details, Option<bool>, Option<Doing>, Option<Past>, Vec<Question>);
+/// What goes on in a pane, whether its program reports that, and the rest that its server tells. The last is since when
+/// it's so, if its machine tells.
+pub type Does = (Details, Option<bool>, Option<Doing>, Option<Past>, Vec<Question>, Option<Since>);
 
 #[derive(Clone, Debug, Default)]
 pub struct Known {
@@ -896,7 +897,7 @@ impl Machine {
     fn all_details(&self) -> impl Iterator<Item = (u32, Option<Does>)> {
         self.windows.values().filter_map(|window| {
             let mut details = self.details.get(&window.number).cloned();
-            for question in details.iter_mut().flat_map(|(.., asked)| asked) {
+            for question in details.iter_mut().flat_map(|(.., asked, _)| asked) {
                 question.pane = Far::pane(self.slot, question.pane);
             }
             (details.is_some() || !window.awake).then(|| (Far::pane(self.slot, window.number), details))
@@ -963,6 +964,7 @@ impl Machine {
 
     /// Takes news of the machine, with their sizes. True if they're worth saving.
     fn take(&mut self, news: &News, weighed: &Weighed, is_first: bool) -> bool {
+        let heard = Instant::now();
         // Compared as they're kept: without what `store` leaves out, or a machine with a field that this build doesn't
         // know would have news worth saving in every line.
         let is_new = |window: &Window| {
@@ -1010,7 +1012,7 @@ impl Machine {
             room -= usize::from(before.is_none());
             used = used - before.unwrap_or(0) + size;
             self.sizes.insert(window.number, *size);
-            self.store(window.clone());
+            self.store(window.clone(), news.clock.map(|clock| (clock, heard)));
         }
         if is_first {
             // Forget the visits to panes that are gone.
@@ -1019,18 +1021,20 @@ impl Machine {
         changed
     }
 
-    /// Keeps a pane that is valid, together with what isn't saved.
-    fn store(&mut self, mut window: Window) {
+    /// Keeps a pane that is valid, together with what isn't saved. `clock` is what the clock of its machine said when
+    /// it told this, and when that was heard here.
+    fn store(&mut self, mut window: Window, clock: Option<(u64, Instant)>) {
         window.pane.name = readable(&window.pane.name);
         // What this build doesn't know of a pane is of no use here, and the machine chose it: nested deep enough, it
         // would be read from its line and not from the file, and the next app would know no machine at all.
         window.pane.rest.clear();
         let (reports, doing, past) = (window.reports.take(), window.doing.take(), window.past.take());
+        let since = window.since.take().zip(clock).map(|(at, (clock, heard))| Since::new(at, clock, heard));
         // A question of a number above its own would be of a window of another machine.
         let mut asked = mem::take(&mut window.asked);
         asked.retain(|question| question.pane < 1 << SHIFT);
         match window.details.take() {
-            Some(details) => self.details.insert(window.number, (details, reports, doing, past, asked)),
+            Some(details) => self.details.insert(window.number, (details, reports, doing, past, asked, since)),
             None => self.details.remove(&window.number),
         };
         if let Some(mut word) = window.word.take()
@@ -1411,6 +1415,28 @@ mod tests {
         machine.hear(&news(&[said], &[]), true);
         let asked: Vec<_> = machine.all_details().flat_map(|(_, does)| does.unwrap().4).map(|one| one.pane).collect();
         assert_eq!(asked, [Far::pane(1, 9)], "the other one is the window 5 of the machine 3: {asked:?}");
+    }
+
+    /// A machine says since when a window is so by its own clock, and what that clock said as it wrote the line. Here
+    /// it's known for how long the window had been so, whatever the clock here says.
+    #[test]
+    fn since_when_a_window_is_so_is_told_by_the_clock_of_its_machine() {
+        let mut machine = Machine { slot: 1, ..Machine::default() };
+        let details = r#""details":{"at_prompt":false,"activity":"Working"}"#;
+        let timed = format!(r#""status":null,{details},"since":40000"#);
+        let said = |with: &str| window(7, 1, "/").replacen(r#""status":null"#, with, 1);
+        let since = |machine: &Machine| machine.all_details().next().unwrap().1.unwrap().5;
+        let before = Instant::now();
+        machine.hear(&News { clock: Some(45_000), ..news(&[said(&timed)], &[]) }, true);
+        let so = since(&machine).unwrap();
+        assert_eq!((so.at, so.lasted), (40_000, Duration::from_secs(5)), "by its clock alone");
+        assert!(so.heard >= before && so.is_before(before, Duration::from_secs(4)));
+        machine.hear(&News { clock: Some(30_000), ..news(&[said(&timed)], &[]) }, false);
+        assert_eq!(since(&machine).unwrap().lasted, Duration::ZERO, "its clock went back: nothing says for how long");
+        machine.hear(&news(&[said(&timed)], &[]), false);
+        assert_eq!(since(&machine), None, "a line with no clock says nothing of how long");
+        machine.hear(&news(&[said(&format!(r#""status":null,{details}"#))], &[]), false);
+        assert_eq!(since(&machine), None, "from a machine that doesn't say");
     }
 
     /// A newer Sofya says things of a window that this build doesn't know, in every line.

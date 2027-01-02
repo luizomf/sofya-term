@@ -148,6 +148,11 @@ If somebody else pressed Enter there meanwhile, the answer says that it may not 
 that is awake. Whether the work was for the user of this app is something that only the app knows, since the Enter was pressed in it. So the
 servers have nothing to agree on, and no two apps call for the same thing.
 
+**How a program is comes with since when,** by the clock of its server. A turn may begin and end between two tellings, or while a link is
+cut, and then the same end is told twice: only its time says that it's another. By that time an app also knows that an answer is older than
+the Enter it has just taken, as in a tab that has just gone to another machine, where the first news is of how things were. The clocks of
+two machines are never compared: the other one says what its own clock shows as it writes, and the app keeps the difference.
+
 ## Another machine
 
 It's an `ssh` away, and nothing else: no port, and no program that waits there. `sofya --host` becomes the system's `ssh`, with one line

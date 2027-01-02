@@ -242,6 +242,55 @@ done
     }
 }
 
+/// An agent may go on by itself and be done again before anybody is told that it worked. Whoever follows hears the
+/// same end once more, after another time: that is all that says that a turn passed.
+#[test]
+fn a_turn_too_short_to_be_told_leaves_the_same_end_since_another_time() {
+    const SHORT: &str = r#"
+say() { printf '\033]7501;state=%s:app=agent\a' "$1"; }
+stty raw -echo; say done
+while key=$(dd bs=1 count=1 2>/dev/null); do
+    case $key in
+        w) printf '\033]7501;state=working:app=agent\a\033]7501;state=done:app=agent\a' ;;
+        d) say done; echo again ;;
+    esac
+done
+"#;
+    let home = Home::new("short");
+    fs::write(home.folder.join("agent"), SHORT).unwrap();
+    let pane = home.open(&["/bin/sh", "agent"]);
+    let done = Activity::Stopped(Stop::Done(String::new()));
+    let mut talk = follow(&home, pane, *VERSIONS.end());
+    // The time that came last before the details, and whether anything else was said of how it is on the way.
+    let until_done = |talk: &mut Talk| {
+        let (end, mut since, mut others) = (Instant::now() + PATIENCE, None, vec![]);
+        loop {
+            match talk.hear() {
+                Reply::Doing(doing) => since = Some(doing.since),
+                Reply::Reported { details, .. } if details.activity == done => return (since, others),
+                Reply::Reported { details, .. } => others.push(details.activity),
+                other => assert!(Instant::now() < end, "it never said that it was done: {other:?}"),
+            }
+        }
+    };
+    let (first, _) = until_done(&mut talk);
+    let mut window = home.talk(pane);
+    window.attach(SIZE);
+    thread::sleep(Duration::from_millis(5)); // or both ends could be of one millisecond
+    window.ask(&Request::Text("w".into()));
+    let (second, others) = until_done(&mut talk);
+    assert_eq!(others, [], "the work was over before anybody could be told of it");
+    assert!(second > first && first.is_some(), "{first:?} and then {second:?}");
+    // Said again with no work before it, it's the same end: nothing more is told of it.
+    window.ask(&Request::Text("d".into()));
+    home.wait_to_see(pane, "again");
+    thread::sleep(Duration::from_millis(300));
+    let before = since_1970();
+    window.ask(&Request::Text("w".into()));
+    let (third, others) = until_done(&mut talk);
+    assert!(third >= Some(before) && others.is_empty(), "{third:?} after {before}, and {others:?}");
+}
+
 /// As an app that starts while its agents work.
 #[test]
 fn whoever_comes_later_hears_whose_the_work_is_and_whether_a_window_showed_how_it_ended() {

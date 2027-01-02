@@ -10,7 +10,7 @@ use super::{App, TerminalWindow};
 use crate::{
     Outcome,
     calls::{Heard, Sign, count_calls},
-    far::{self, machine_of},
+    far::{self, Does, machine_of},
     notice::{self, Notice, Room},
     system,
     tab::{AppEvent, one_line, place},
@@ -22,6 +22,12 @@ const NOT_SEEN: &str = "is marked as not seen until you come back to it";
 const SEEN: &str = "is no longer marked as not seen";
 const LATER: &str = "is marked as not seen, and has its check once it's done";
 const NEEDS: &str = "needs you, and its sign stays until you answer";
+
+/// What another machine says of a window, as the rules hear it: how the window is comes last, after what it's about.
+fn said((details, reports, doing, past, asked, since): Does) -> impl Iterator<Item = Heard> {
+    let before = iter::once(Heard::Asked(asked)).chain(past.map(Heard::Past)).chain(doing.map(Heard::Doing));
+    before.chain([Heard::Does(details, reports, since)])
+}
 
 impl App {
     /// Follows the program in each window that is awake, with or without a tab.
@@ -39,12 +45,11 @@ impl App {
             if details.is_some() {
                 self.calls.meet(pane, was_there(), Instant::now());
             }
-            let Some((details, reports, doing, past, asked)) = details else {
+            let Some(does) = details else {
                 self.hear_agent(pane, None);
                 continue;
             };
-            let before = iter::once(Heard::Asked(asked)).chain(past.map(Heard::Past)).chain(doing.map(Heard::Doing));
-            for heard in before.chain([Heard::Does(details, reports)]) {
+            for heard in said(does) {
                 self.hear_agent(pane, Some(heard));
             }
         }
@@ -113,8 +118,9 @@ impl App {
             for pane in left {
                 self.board.see(pane, Instant::now());
             }
-            for (pane, hand) in self.windows[index].take_typed_for_programs() {
-                self.calls.press(pane, hand, Instant::now());
+            // At the time of the key, which went to its server before this: an agent may have answered by now.
+            for (pane, hand, at) in self.windows[index].take_typed_for_programs() {
+                self.calls.press(pane, hand, at);
             }
         }
     }
@@ -181,7 +187,26 @@ impl App {
 
 #[cfg(test)]
 mod tests {
-    use crate::tab::place;
+    use std::time::{Duration, Instant};
+
+    use sofya_wire::{Activity, Details, Doing};
+
+    use super::said;
+    use crate::{
+        calls::{Heard, Since},
+        tab::place,
+    };
+
+    /// The rules tell two stops apart by this time, and know by it whether one is older than an Enter.
+    #[test]
+    fn how_a_window_of_another_machine_is_comes_last_and_with_since_when() {
+        let details = Details { at_prompt: Some(false), activity: Activity::Working };
+        let since = Since { at: 40, lasted: Duration::from_secs(5), heard: Instant::now() };
+        let doing = Doing { words: "Tests".into(), since: 90 };
+        let heard: Vec<_> =
+            said((details.clone(), Some(true), Some(doing.clone()), None, vec![], Some(since))).collect();
+        assert_eq!(heard, [Heard::Asked(vec![]), Heard::Doing(doing), Heard::Does(details, Some(true), Some(since))]);
+    }
 
     #[test]
     fn a_call_from_another_machine_says_which_however_long_its_names() {

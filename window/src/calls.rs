@@ -38,7 +38,7 @@ use std::{
 };
 
 use asked::Brings;
-pub use follower::{Heard, follow};
+pub use follower::{Heard, Since, follow};
 use sofya_cli::Question;
 use sofya_panes::agents::AGENTS;
 use sofya_wire::{Activity, Details, Doing, Past, Stop};
@@ -195,6 +195,8 @@ struct Agent {
     stop: Option<Stop>,
     /// Since when it goes on, or has stopped.
     since: Instant,
+    /// The same by the clock of its machine, as that one last said it: see `Since`.
+    at: Option<u64>,
     began: Instant,
     /// When the turn that goes on began by itself, in milliseconds since 1970. Its server only knows since when
     /// something there works.
@@ -215,6 +217,9 @@ struct Agent {
     rang: bool,
     /// It was at work when its user last pressed Enter, as far as was known.
     was_busy: bool,
+    /// It was heard to work since that Enter, by a time that its machine gave. So no stop after that is older than the
+    /// Enter, whatever its time seems to say: see `Since::is_before`.
+    took_it: bool,
     /// Its user gave it something since the end before this turn, so they wait for the end of this one.
     given: bool,
     /// The turn that just ended is such a one.
@@ -278,6 +283,7 @@ impl Agent {
             lent: false,
             stop: None,
             since: now,
+            at: None,
             began: now,
             turn: None,
             enter: None,
@@ -288,6 +294,7 @@ impl Agent {
             paused: None,
             rang: false,
             was_busy: false,
+            took_it: false,
             given: false,
             wanted: false,
             stopped: Lately::NEVER,
@@ -337,7 +344,7 @@ impl Agent {
             return;
         }
         (self.enter, self.is_opened, self.answered, self.unseen) = (Some(now), false, None, None);
-        self.was_busy = self.tells() && self.stop.is_none();
+        (self.was_busy, self.took_it) = (self.tells() && self.stop.is_none(), false);
         self.word.clear();
         if self.reports {
             self.lent = self.served && (self.lent || self.owner == Owner::Others);
@@ -423,8 +430,30 @@ impl Agent {
     }
 
     /// `says` tells whether the program there reports. None if its server doesn't say.
-    fn hear(&mut self, details: Details, says: Option<bool>, now: Instant) {
-        self.take(details, says, now);
+    fn hear(&mut self, details: Details, says: Option<bool>, so: Option<Since>, now: Instant) {
+        // A stop that is only heard now, and began before their last Enter, as in a tab that has just gone to another
+        // machine: it's taken as it happened, before that Enter, or it would pass for the answer to it. One that was
+        // known to work when the Enter came has `was_busy` for that.
+        // By more than a moment: each of the two clocks may be off by a little.
+        let is_before = |enter: &Instant| so.is_some_and(|so| so.is_before(*enter, MOMENT));
+        let is_news = match &details.activity {
+            Activity::Stopped(stop) => self.stop.as_ref() != Some(stop) || self.is_another(so),
+            Activity::Working => {
+                self.took_it |= self.enter.is_some_and(|enter| so.is_some() && !is_before(&enter));
+                false
+            }
+            Activity::Untold => false,
+        };
+        let is_old = is_news && !self.was_busy && !self.took_it;
+        if let Some(enter) = self.enter.filter(|enter| is_old && is_before(enter)) {
+            self.enter = None;
+            self.take(details, says, so, now);
+            // It stopped before that Enter, however late that is heard: work that follows is for whoever pressed it.
+            self.since = self.since.min(enter);
+            self.give(enter);
+        } else {
+            self.take(details, says, so, now);
+        }
         if mem::take(&mut self.is_met) {
             self.meet(now);
         }
@@ -482,7 +511,13 @@ impl Agent {
         }
     }
 
-    fn take(&mut self, Details { at_prompt, activity }: Details, says: Option<bool>, now: Instant) {
+    /// Whether what is heard now began at another time than what was heard last, if both times are known.
+    fn is_another(&self, so: Option<Since>) -> bool {
+        so.zip(self.at).is_some_and(|(so, before)| so.at != before)
+    }
+
+    fn take(&mut self, details: Details, says: Option<bool>, so: Option<Since>, now: Instant) {
+        let Details { at_prompt, activity } = details;
         if self.reports && says == Some(false) && activity == Activity::Working {
             return self.leave(now);
         }
@@ -510,6 +545,12 @@ impl Agent {
         if let Some(left) = left.filter(|_| self.is_blocked() || self.enter.is_some_and(|enter| enter >= self.since)) {
             self.change(None, left);
         }
+        // The same stop since another time is another one: what went on between the two was too short to be told, or
+        // came while nothing of that machine was heard. So it went on, as far as anything here is concerned.
+        if stop.is_some() && stop == self.stop && self.is_another(so) {
+            self.change(None, now);
+        }
+        self.at = so.map(|so| so.at);
         if stop != self.stop {
             let late = mem::take(&mut self.late);
             self.change(stop, now);
@@ -911,13 +952,13 @@ impl Calls {
 
     pub fn hear(&mut self, pane: u32, heard: Heard, now: Instant) {
         match heard {
-            Heard::Does(details, says) => {
+            Heard::Does(details, says, so) => {
                 let (waited, spoke) = (self.waited.remove(&pane), self.spoke.remove(&pane));
                 let agent = self.agent(pane, now);
                 if agent.is_met {
                     (agent.waited, agent.speaks) = (waited, spoke);
                 }
-                agent.hear(details, says, now);
+                agent.hear(details, says, so, now);
             }
             Heard::Doing(doing) => {
                 self.agent(pane, now).does(doing, now);
@@ -1139,7 +1180,21 @@ mod tests {
 
         /// With a server that says whether the program there reports.
         fn told(&mut self, at_prompt: Option<bool>, activity: Activity, reports: Option<bool>) -> &mut Self {
-            self.calls.hear(PANE, Heard::Does(Details { at_prompt, activity }, reports), self.now);
+            self.calls.hear(PANE, Heard::Does(Details { at_prompt, activity }, reports, None), self.now);
+            self.look();
+            self
+        }
+
+        /// As a server says it that also tells since when: `at` by its clock, and `ago` seconds before now.
+        fn stops(&mut self, stop: Option<Stop>, at: u64, ago: u64) -> &mut Self {
+            self.stopped(stop, at, Duration::from_secs(ago))
+        }
+
+        fn stopped(&mut self, stop: Option<Stop>, at: u64, lasted: Duration) -> &mut Self {
+            let so = Since { at, lasted, heard: self.now };
+            let details =
+                Details { at_prompt: Some(false), activity: stop.map_or(Activity::Working, Activity::Stopped) };
+            self.calls.hear(PANE, Heard::Does(details, Some(true), Some(so)), self.now);
             self.look();
             self
         }
@@ -1303,6 +1358,155 @@ mod tests {
         says(&mut stage, true, done());
         assert_eq!(stage.wait(300).heard(), ["Done"]);
         assert_eq!(stage.sign(), Some(Sign::Ended), "it works for its user");
+    }
+
+    /// A turn shorter than what a machine tells of, or one that fell whole in a time with no connection: the same end,
+    /// in the same words, and only its time says that it's another.
+    #[test]
+    fn the_same_end_since_another_time_is_another_end() {
+        let mut stage = Stage::new();
+        stage.enters().stops(None, 10, 0).wait(30).stops(Some(done()), 40, 0);
+        assert_eq!(stage.wait(300).heard(), ["Done"]);
+        stage.stops(Some(done()), 40, 300);
+        assert_eq!((stage.wait(300).heard(), stage.sign()), (vec![], Some(Sign::Ended)), "said again, as it was");
+        assert_eq!(stage.touch().leave().sign(), None);
+        stage.touch().enters().leave().wait(5).stops(Some(done()), 900, 2);
+        assert_eq!((stage.wait(300).heard(), stage.sign()), (vec!["Done".into()], Some(Sign::Ended)));
+        // A question that was answered and is asked again in the same words is another question.
+        stage.touch().give().stops(Some(asks()), 1000, 0);
+        assert_eq!(stage.wait(300).heard(), ["Needs you: run it"]);
+        stage.stops(Some(asks()), 1200, 0);
+        assert_eq!(stage.wait(300).heard(), ["Needs you: run it"]);
+    }
+
+    /// What it does comes before how it is, and with another machine something may be read between the two. So the
+    /// time that counts is the one that came with the state, and never the newest that was heard.
+    #[test]
+    fn a_new_time_is_of_the_state_that_comes_with_it() {
+        let mut stage = Stage::new();
+        stage.enters().stops(None, 10, 0).wait(30).stops(Some(done()), 40, 0);
+        assert_eq!(stage.wait(300).heard(), ["Done"]);
+        stage.touch().enters().leave();
+        stage.calls.hear(PANE, Heard::Doing(Doing { words: String::new(), since: 900 }), stage.now);
+        assert_eq!((stage.wait(30).heard(), stage.sign()), (vec![], None), "the time of what it begins now");
+        stage.stops(None, 900, 30).wait(30).stops(Some(done()), 960, 0);
+        assert_eq!(stage.wait(300).heard(), ["Done"]);
+    }
+
+    /// In a tab that has just gone to another machine, an Enter may come before anything was heard of the agent there.
+    /// What comes then may be how it was before that Enter.
+    #[test]
+    fn an_answer_from_before_an_enter_is_not_the_answer_to_it() {
+        let mut stage = Stage::again(true);
+        stage.calls = Calls::default(); // nothing was heard of it
+        stage.enters().wait(1).stops(Some(done()), 40, 600);
+        assert_eq!(stage.wait(30).heard(), [""; 0], "it was done long before");
+        stage.stops(None, 700, 0);
+        assert_eq!((stage.wait(30).heard(), stage.sign()), (vec![], Some(Sign::Works)), "on what they gave it");
+        stage.stops(Some(done()), 760, 0);
+        assert_eq!((stage.wait(300).heard(), stage.sign()), (vec!["Done".into()], Some(Sign::Ended)));
+    }
+
+    /// The same, with an agent that was known to be done: a turn there passed while nothing of that machine was heard.
+    #[test]
+    fn the_same_end_from_before_an_enter_is_not_the_answer_to_it() {
+        let mut stage = Stage::new();
+        stage.enters().stops(None, 10, 0).wait(30).stops(Some(done()), 40, 0);
+        assert_eq!(stage.wait(300).heard(), ["Done"]);
+        stage.touch().enters().leave().wait(1).stops(Some(done()), 900, 300);
+        assert_eq!((stage.wait(30).heard(), stage.sign()), (vec![], None), "another end, from before the Enter");
+        stage.stops(None, 950, 0);
+        assert_eq!((stage.wait(30).heard(), stage.sign()), (vec![], Some(Sign::Works)));
+        stage.stops(Some(done()), 990, 0);
+        assert_eq!((stage.wait(300).heard(), stage.sign()), (vec!["Done".into()], Some(Sign::Ended)));
+    }
+
+    /// A machine with an older Sofya doesn't say since when, and the first answer is taken for the one to the Enter.
+    #[test]
+    fn an_answer_with_no_time_is_the_answer_to_the_enter_before_it() {
+        let mut stage = Stage::again(true);
+        stage.calls = Calls::default();
+        stage.enters().wait(1).says(done());
+        assert_eq!((stage.wait(30).heard(), stage.sign()), (vec!["Done".into()], Some(Sign::Ended)));
+    }
+
+    /// Over a slow link the old news may come seconds after the Enter. The work that follows is still what that Enter
+    /// gave it: here an agent that says its words ends the turn with a bell alone, which calls only for a turn that
+    /// somebody waits for.
+    #[test]
+    fn old_news_that_comes_late_leaves_the_enter_to_the_work_after_it() {
+        let mut stage = Stage::new();
+        stage.give().stops(None, 10, 0).wait(30).speaks("Ready").wait(2).stops(Some(done()), 40, 0);
+        assert_eq!(stage.wait(300).heard(), ["Ready"]);
+        stage.touch().enters().leave().wait(5).stops(Some(done()), 900, 300);
+        assert_eq!((stage.wait(3).heard(), stage.sign()), (vec![], None));
+        stage.stops(None, 950, 0).wait(30).speaks("").wait(2).stops(Some(done()), 990, 0);
+        assert_eq!(stage.wait(300).heard(), ["Answered, and something of it still runs"]);
+    }
+
+    /// One that was known to work when the Enter came ends what it did before, and that end is new: its user waits for
+    /// it, though it began before they pressed the key.
+    #[test]
+    fn the_end_of_work_that_was_known_when_an_enter_came_still_calls() {
+        let mut stage = Stage::new();
+        stage.enters().stops(None, 10, 0).wait(100);
+        stage.touch().enters().leave().wait(3).stops(Some(done()), 900, 5);
+        assert_eq!((stage.wait(20).heard(), stage.sign()), (vec!["Done".into()], Some(Sign::Ended)));
+        stage.stops(None, 950, 0).wait(30).stops(Some(done()), 990, 0);
+        assert_eq!((stage.wait(300).heard(), stage.sign()), (vec!["Done".into()], Some(Sign::Ended)));
+    }
+
+    /// Only a stop is another one by its time. Work that is said again since another time goes on as it was: here an
+    /// Enter came while it worked, so the end right after it is of the work before.
+    #[test]
+    fn work_since_another_time_is_the_same_work() {
+        let mut stage = Stage::new();
+        stage.give().stops(None, 10, 0).wait(100);
+        stage.touch().enters().leave().stops(None, 50, 0).stops(Some(done()), 60, 0);
+        assert_eq!((stage.wait(300).heard(), stage.sign()), (vec![], Some(Sign::Ended)));
+    }
+
+    /// The time here stands still while this machine sleeps, and the agent of another one goes on: its answer then
+    /// seems older than the Enter that began it. Work that was heard to begin after that Enter says that it isn't.
+    #[test]
+    fn an_answer_to_work_that_began_after_the_enter_is_never_from_before_it() {
+        let mut stage = Stage::new();
+        stage.stops(Some(Stop::Idle), 5, 0).wait(100);
+        stage.touch().enters().leave().wait(1).stops(None, 10, 0).wait(30).stops(Some(done()), 40, 300);
+        assert_eq!((stage.wait(300).heard(), stage.sign()), (vec!["Done".into()], Some(Sign::Ended)));
+    }
+
+    /// Work that is said with no time, or since before the Enter, may be old news too, and says nothing of what comes
+    /// after it.
+    #[test]
+    fn work_from_before_an_enter_does_not_make_an_old_answer_new() {
+        for timed in [false, true] {
+            let mut stage = Stage::again(true);
+            stage.calls = Calls::default();
+            stage.enters();
+            if timed {
+                stage.stops(None, 10, 300)
+            } else {
+                stage.works()
+            };
+            stage.wait(30).stops(Some(done()), 40, 200);
+            assert_eq!(stage.wait(30).heard(), [""; 0], "{timed}: it was done before");
+            stage.stops(None, 700, 0).wait(30).stops(Some(done()), 760, 0);
+            assert_eq!((stage.wait(300).heard(), stage.sign()), (vec!["Done".into()], Some(Sign::Ended)), "{timed}");
+        }
+    }
+
+    /// The same first news, when it is the answer: the agent was fast. One that seems to be from a moment before the
+    /// Enter is the answer too, since two clocks tell when it was.
+    #[test]
+    fn an_answer_that_is_heard_first_and_came_after_the_enter_is_the_answer_to_it() {
+        for lasted in [2000, 5900] {
+            let mut stage = Stage::again(true);
+            stage.calls = Calls::default();
+            stage.enters().wait(5).stopped(Some(done()), 40, Duration::from_millis(lasted));
+            let called = (stage.wait(300).heard(), stage.sign());
+            assert_eq!(called, (vec!["Done".into()], Some(Sign::Ended)), "{lasted}");
+        }
     }
 
     /// As Claude Code reports a turn that leaves a server running, and then the end of that server.

@@ -157,7 +157,7 @@ mod tests {
             let activity = stop.map_or(Activity::Working, Activity::Stopped);
             self.calls.hear(pane, Heard::Doing(Doing { words: words.into(), since: self.clock }), self.now);
             let details = Details { at_prompt: Some(false), activity };
-            self.calls.hear(pane, Heard::Does(details, Some(true)), self.now);
+            self.calls.hear(pane, Heard::Does(details, Some(true), None), self.now);
             self.passes(Duration::ZERO)
         }
 
