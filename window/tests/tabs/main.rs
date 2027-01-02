@@ -1930,8 +1930,30 @@ impl App {
     }
 }
 
-/// A press on a tab was the start of a drag, and winit tells the place of the mouse once more with the release. By
-/// then the tab in front may be another one, and it went to where the mouse was.
+/// The row keeps its places while the mouse is on its way to a tab, so the one under it may have ended already. A
+/// press there shows nothing else, and the row stays as it was. But a press was the start of a drag, and winit tells
+/// the place of the mouse once more with the release: that took the tab in front to where the mouse was.
+#[test]
+fn a_click_where_a_tab_that_ended_is_still_painted_moves_none() {
+    let mut app = App::open("tab-gone");
+    app.until("it opens", &[&sofya_panes::name_after(Some(&app.folder))], 1);
+    app.until_the_shell_answers();
+    for tabs in [2, 3, 4] {
+        app.open_tab();
+        far::until("another tab", || app.tabs().len() == tabs, || format!("{:?}", app.tabs()));
+        app.until_the_shell_answers();
+    }
+    let before = app.tabs();
+    let left = [before[0].clone(), before[2].clone(), before[3].clone()];
+    app.say("point 359 15"); // for two seconds from now, the row keeps its places: see `still.rs`
+    app.run(&["kill-window", "-t", "%2"]);
+    far::until("the second ended", || app.tabs() == left, || format!("{:?}", app.tabs()));
+    app.say("grab 360 15");
+    app.say("release 360 15");
+    app.keeps_its_tabs(&left, 4);
+}
+
+/// The tab in front may also be another one by the time of the release, with the tab that was pressed still there.
 #[test]
 fn a_click_on_a_tab_moves_none_though_the_tabs_changed_while_the_button_was_down() {
     let (mut app, tabs) = App::with_a_tab_held("tab-held");
