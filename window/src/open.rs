@@ -78,7 +78,8 @@ mod tests {
         for address in ["https://a.b/c", "http://a.b", "mailto:me@a.b"] {
             assert_eq!(target(address), Some(Target::Address(address.into())));
         }
-        for (address, file) in [("file://mac/Applications/A.app", "/Applications/A.app"), ("file:///-a/x", "/-a/x")] {
+        for (address, file) in [("file://mac/Applications/A.app", "/Applications/A.app"), ("file:///-a/x#12", "/-a/x")]
+        {
             assert_eq!(target(address), Some(Target::File(file.into())), "shown, not opened");
         }
         for address in ["ssh://a.b", "tel:1", "javascript:alert(1)", "HTTPS://a.b", " https://a.b", "file:-a", "-a", ""]
