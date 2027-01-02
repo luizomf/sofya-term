@@ -369,7 +369,7 @@ impl App {
     }
 
     /// Lets the connection to this machine go, if nothing else waits for it.
-    fn let_go(&mut self, machine: Option<u32>) {
+    pub(super) fn let_go(&mut self, machine: Option<u32>) {
         if let Some(machine) = machine.filter(|_| self.waiting.values().all(|wait| wait.machine != machine)) {
             self.list.expect(machine, false);
             self.stale = true;

@@ -114,6 +114,18 @@ impl Machine {
         Beside(sofya.unwrap(), self.folder.join("state"))
     }
 
+    /// Runs a command of Sofya there, as somebody at that machine would.
+    pub(super) fn run(&self, arguments: &[&str]) {
+        let (home, state) = (self.folder.join("home"), self.folder.join("state"));
+        let mut sofya = Command::new(SOFYA);
+        sofya.args(arguments).current_dir(&home).env("HOME", &home).env("SHELL", "/bin/sh");
+        sofya.env("SOFYA_STATE_DIR", &state).env("SOFYA_LIST", &state);
+        sofya.env_remove("TMUX").env_remove("SOFYA_PANE").env_remove("SSH_CONNECTION");
+        let mut sofya = sofya_kernel::start(sofya.env("DYLD_INSERT_LIBRARIES", hide()).stdin(Stdio::null())).unwrap();
+        until("it ends", || sofya.try_wait().unwrap().is_some(), || format!("{arguments:?}"));
+        assert!(sofya.wait().unwrap().success(), "{arguments:?}");
+    }
+
     pub(super) fn numbers(&self) -> Vec<u32> {
         let mut panes: Vec<_> = self.list.read().unwrap().iter().map(|pane| pane.number).collect();
         panes.sort_unstable();
