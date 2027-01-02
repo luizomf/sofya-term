@@ -170,8 +170,10 @@ the agent asks, and the folder if the others here are in another one. At its rig
 back, and close. A click anywhere else on the header only goes to that shell. It leaves with the mouse, or as soon as you type, and no row moves.
 A program with something of its own to click in its first row gets the mouse there when it comes from below.
 
-Drag a shell by its header to put it elsewhere in the window. What lights up is where it lands: near a side of another shell it takes that half of
-it, near an edge of the window that whole side, and in the middle of another the two change places. Nothing moves until you let go, and Esc gives up.
+Drag a shell by its header to put it elsewhere in the window. A bright border shows where it lands, over whatever runs there: near a side of
+another shell it takes that half of it, near an edge of the window that whole side, and in the middle of another the two change places. The edge of
+the window counts all along it and a little past it, so a shell goes under all the others, or beside them all, from wherever it is. Nothing moves
+until you let go, and Esc gives up.
 
 The tabs are at the top while you drag, also when there is only one. Let go on a tab and the shell goes to the right of what that one shows. Wait
 over it for half a second and it opens, so you choose the place in there. Let go between two tabs, or after the last, and the shell gets a tab of its

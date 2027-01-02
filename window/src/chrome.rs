@@ -56,8 +56,6 @@ const STEP_DOWN: f32 = 18.0;
 const LINES: usize = 6;
 /// The least width of a terminal where it has only the room of that.
 const READABLE: f32 = 300.0;
-/// How much of the text's color there is where a terminal that is carried would land.
-const ZONE: f32 = 0.1;
 /// A tab opens when something has been carried over it for this long.
 const OPENS: Duration = Duration::from_millis(500);
 
@@ -513,22 +511,12 @@ impl Chrome {
         &mut self.over[at]
     }
 
-    /// What is behind a terminal whose background isn't that of the window.
-    /// Above that, and still behind the letters, is where a terminal that is carried would land.
+    /// What is behind a terminal whose background isn't that of the window. Where one that is carried would land
+    /// has nothing here: a program that paints its own cells would cover it, and the light would be there over some
+    /// terminals and not over others.
     pub fn behind(&mut self, place: &Place, color: Option<Rgb>) -> Vec<Mark> {
-        let zone = if let Some(Landing::In(zone, _)) = self.landing { Some(zone) } else { None };
-        let is_first = place.pane == self.layout.front().pane;
         let look = self.block_look();
-        let mut marks = place.block.zip(color).map_or_default(|(area, color)| look.fill(area, color));
-        if let Some(zone) = zone {
-            if is_first {
-                marks.extend(look.fill(zone, tint(ZONE))); // the whole of it, since this is painted before the others
-            } else if let Some(color) = color {
-                let lit = mix(color, settings::now().theme.colors.foreground, ZONE);
-                marks.extend(common(zone, place.inside).map(|area| block::solid(area, lit)));
-            }
-        }
-        marks
+        place.block.zip(color).map_or_default(|(area, color)| look.fill(area, color))
     }
 
     fn block_look(&mut self) -> &block::Look {
@@ -994,7 +982,9 @@ impl Chrome {
         };
         let mut marks = vec![];
         if let Some(Landing::In(zone, _)) = self.landing {
-            marks.extend(self.block_look().border(zone, block::edge(true)));
+            let color = block::lands(&settings::now().theme.colors);
+            let zone = below(zone, self.carried_row().depth());
+            marks.extend(self.block_look().lands(zone, color));
         }
         marks.extend(self.tabs_marks());
         let room = [self.width(), self.window.inner_size().height];
@@ -1097,15 +1087,11 @@ const fn cursor(under: Under) -> CursorIcon {
     }
 }
 
-/// What two areas share.
-fn common(one: [i32; 4], other: [i32; 4]) -> Option<[i32; 4]> {
-    let along = |axis: usize| {
-        let from = one[axis].max(other[axis]);
-        let to = (one[axis] + one[2 + axis]).min(other[axis] + other[2 + axis]);
-        (from < to).then_some([from, to - from])
-    };
-    let ([left, width], [top, height]) = (along(0)?, along(1)?);
-    Some([left, top, width, height])
+/// What of this area is below the tabs, which are over the top of the window while something is carried: the border
+/// of where that lands has its top there, and isn't cut by them.
+fn below([left, top, width, height]: [i32; 4], tabs: i32) -> [i32; 4] {
+    let under = (tabs - top).clamp(0, height);
+    [left, top + under, width, height - under]
 }
 
 /// Whether somebody calls where no row says so: a tab, with this many in the row of tabs, or another window of the session
@@ -1213,6 +1199,13 @@ fn announce(text: &str, [left, top, room, high]: [i32; 4], all: [i32; 2], scale:
 mod tests {
     use super::*;
     use crate::window::origin;
+
+    #[test]
+    fn where_a_terminal_would_land_begins_below_the_tabs_that_are_over_it() {
+        assert_eq!(below([16, 16, 900, 600], 60), [16, 60, 900, 556], "at the top of the window");
+        assert_eq!(below([16, 640, 900, 600], 60), [16, 640, 900, 600], "lower, it's whole");
+        assert_eq!(below([16, 16, 900, 30], 60), [16, 46, 900, 0], "never more than itself");
+    }
 
     #[test]
     fn a_long_notice_has_lines_and_loses_no_word() {
