@@ -27,13 +27,19 @@ impl App {
         until(why, asks, || says.borrow().clone());
     }
 
-    /// What a click in the title bar is for, this far to the left of the middle of its button.
-    fn in_bar(&mut self, before: u32) -> String {
-        let file = self.folder.join("in-bar");
+    /// What the window finds for a click this far from its right edge and from its top: `button`, `terminal`, or
+    /// `other` and what it is.
+    fn found_at(&mut self, right: u32, top: u32) -> String {
+        let file = self.folder.join("hit");
         let _ = fs::remove_file(&file); // from the last time
-        self.say(&format!("in-bar {before}"));
-        until("nobody says what is in the bar", || file.exists(), String::new);
+        self.say(&format!("hit {right} {top}"));
+        until("nobody says what is there", || file.exists(), String::new);
         fs::read_to_string(file).unwrap()
+    }
+
+    /// Whether a click is the terminal's where the button is with a title bar, and beside that.
+    fn corner_is_the_terminals(&mut self) -> bool {
+        [(21, 14), (40, 14), (60, 14), (21, 40)].iter().all(|(right, top)| self.found_at(*right, *top) == "terminal")
     }
 
     fn toggle_bar(&mut self) {
@@ -93,6 +99,9 @@ fn a_window_with_no_title_bar_has_no_button_and_gives_it_no_room() {
     app.until_the_shell_answers();
     let size = app.size();
     assert_eq!(app.button(), "none", "a window opens with no bar");
+    // What is in a title bar has its place in the window, seen or not: for a click in the first rows of the last
+    // columns the window found what held the hidden button, and not the terminal.
+    assert!(app.corner_is_the_terminals(), "{}", app.found_at(21, 14));
     app.say("click-bar-button");
     // Where it was before it went to the bar: the first row of the terminal, which is the program's.
     app.say("click 939 12");
@@ -104,8 +113,10 @@ fn a_window_with_no_title_bar_has_no_button_and_gives_it_no_room() {
     assert_eq!(app.button(), "none", "nor with the panel");
     app.toggle_bar();
     app.until_the_button_says("it comes as the panel is", HIDES);
+    assert_eq!(app.found_at(21, 14), "button");
     app.toggle_bar();
     app.until_the_button_says("and goes with the bar", "none");
+    assert!(app.corner_is_the_terminals(), "after the bar too: {}", app.found_at(21, 14));
     app.say("click-bar-button");
     thread::sleep(Duration::from_millis(300)); // for what must not come
     assert_eq!(app.pinned(), [true], "one that hides takes no click");
@@ -120,8 +131,9 @@ fn a_double_click_on_the_button_of_the_title_bar_shows_and_hides_the_panel_and_i
     app.toggle_bar();
     app.until_the_button_says("it comes with the bar", SHOWS);
     let size = app.size();
-    assert_eq!([0, 14, 20].map(|before| app.in_bar(before)), ["button", "button", "button"]);
-    assert_eq!(app.in_bar(40), "bar", "before it a click is the bar's");
+    assert_eq!([21, 35, 41].map(|right| app.found_at(right, 14)), ["button", "button", "button"]);
+    let before = app.found_at(61, 14);
+    assert!(before.starts_with("other"), "before it a click is the bar's: {before}");
     app.say("click-bar-button");
     app.until_pinned(true);
     app.until_the_button_says("the first one", HIDES);

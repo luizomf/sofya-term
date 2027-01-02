@@ -33,10 +33,10 @@
 // - `turning`: writes to a file where something turns in the window: for each, how far from the left and from the top.
 // - `bar-button`: writes to a file what the button at the right end of the title bar says to a mouse that stays, or
 //   `none` if none shows. `click-bar-button` clicks it, which the system does in a title bar, where `click` can't go.
-//   `in-bar 20` writes to a file what a click in the bar is for, that far to the left of the middle of the button:
-//   `button`, or `bar`, where a double click is the system's.
+//   `hit 21 14` writes to a file what the window finds for a click that far from its right edge and from its top:
+//   `button`, `terminal`, or `other` and what it is, as the title bar, where a double click is the system's.
 //
-// `bar-button`, `composing`, `copied`, `in-bar`, `limit`, `rested` and `turning` write to a file of that name. Lines with ` then ` between them run at
+// `bar-button`, `composing`, `copied`, `hit`, `limit`, `rested` and `turning` write to a file of that name. Lines with ` then ` between them run at
 // once, as in an app that was busy meanwhile.
 //
 // What would reach the user goes to files, in the folder of the app's state:
@@ -270,8 +270,7 @@ __attribute__((used, section("__DATA,__interpose"))) static const struct {
 
 static char closed;
 
-// The button at the right end of the title bar, if it's one that a mouse would find: what holds it may say that it's
-// hidden while the button is there.
+// The button at the right end of the title bar, if it's one that a mouse would find.
 static NSButton *bar_button(NSWindow *window) {
     for (NSTitlebarAccessoryViewController *one in window.titlebarAccessoryViewControllers) {
         NSView *view = one.view;
@@ -280,15 +279,16 @@ static NSButton *bar_button(NSWindow *window) {
     return nil;
 }
 
-// What a click in the title bar is for, this far to the left of the middle of its button: the window finds it as it
-// does for a real click, which it isn't sent here, since it never reached the screen. A button takes every click that
-// it gets, and the bar itself does with a double one what the system does there, such as a zoom.
-static NSString *in_bar(NSWindow *window, double before) {
-    NSButton *button = bar_button(window);
-    if (!button) return @"none";
-    NSPoint at = [button convertPoint:NSMakePoint(NSMidX(button.bounds) - before, NSMidY(button.bounds)) toView:nil];
-    NSView *found = [window.contentView.superview hitTest:at];
-    return found == button ? @"button" : [found isKindOfClass:NSControl.class] ? @"another" : @"bar";
+// What a click is for, this far from the right edge of the window and from its top: the window finds it as it does
+// for a real click, which it isn't sent here, since it never reached the screen. `click` goes straight to the terminal
+// and can't tell that something else of the window would have taken it. A button takes every click that it gets, and
+// the bar itself does with a double one what the system does there, such as a zoom.
+static NSString *hit(NSWindow *window, double right, double top) {
+    NSView *frame = window.contentView.superview;
+    NSView *found = [frame hitTest:NSMakePoint(NSMaxX(frame.bounds) - right, NSMaxY(frame.bounds) - top)];
+    if (found && found == bar_button(window)) return @"button";
+    if (found == window.contentView || [found isDescendantOf:window.contentView]) return @"terminal";
+    return [@"other " stringByAppendingString:NSStringFromClass(found.class) ?: @"nothing"];
 }
 
 static BOOL takes_keys(NSWindow *window) {
@@ -431,9 +431,10 @@ static BOOL type(NSString *line) {
             [answer writeToFile:file atomically:YES encoding:NSUTF8StringEncoding error:NULL];
         } else if ([words[0] isEqual:@"click-bar-button"]) {
             [bar_button(window) performClick:nil];
-        } else if ([words[0] isEqual:@"in-bar"]) {
+        } else if ([words[0] isEqual:@"hit"]) {
             NSString *file = [@(getenv("SOFYA_STATE_DIR")) stringByAppendingPathComponent:words[0]];
-            [in_bar(window, words[1].doubleValue) writeToFile:file atomically:YES encoding:NSUTF8StringEncoding error:NULL];
+            NSString *found = hit(window, words[1].doubleValue, words[2].doubleValue);
+            [found writeToFile:file atomically:YES encoding:NSUTF8StringEncoding error:NULL];
         } else if ([words[0] isEqual:@"size"]) {
             [window setContentSize:NSMakeSize(words[1].doubleValue, words[2].doubleValue)];
         } else if ([words[0] isEqual:@"copy"]) {

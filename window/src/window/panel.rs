@@ -13,6 +13,7 @@ use crate::{
     app::Wish,
     keys::{self, Shortcut},
     layout,
+    menu::Choice,
     panel::{self, Found},
     row,
     shells::Listed,
@@ -100,17 +101,10 @@ impl TerminalWindow {
         }
     }
 
-    /// A click on the button of the title bar that shows and hides the panel: what its key does, wherever the keyboard
-    /// is.
+    /// A click on the button of the title bar that shows and hides the panel: what its line in the menus does,
+    /// wherever the keyboard is.
     pub fn click_pin(&mut self) -> Option<Wish> {
-        self.end_remark(true);
-        self.glide.stop();
-        self.wait_for_key(false);
-        if self.panel.is_typing() {
-            let wish = self.panel.choose_shortcut(Shortcut::Pin);
-            return self.grant(wish);
-        }
-        self.obey(Shortcut::Pin)
+        self.choose(Choice::Press(Shortcut::Pin))
     }
 
     /// Fits the panel in the window, and has it painted if something is new.

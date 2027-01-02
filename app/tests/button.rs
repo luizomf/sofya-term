@@ -1,5 +1,5 @@
-//! The button at the right end of a title bar: hidden until it's shown, it draws the lines that it's given, says its
-//! words and tells each click.
+//! The button at the right end of a title bar: out of the bar until it's shown, it draws the lines that it's given,
+//! says its words and tells each click.
 #![cfg(target_os = "macos")]
 
 use std::{cell::Cell, rc::Rc};
@@ -47,12 +47,15 @@ fn main() {
     let clicks = Rc::new(Cell::new(0));
     let heard = Rc::clone(&clicks);
     assert!(add_button(&window, move || heard.set(heard.get() + 1)));
+    // Whatever is in a bar has its place in the window, and takes the clicks there, seen or not.
+    assert_eq!(window.titlebarAccessoryViewControllers().len(), 0, "the bar has nothing until it's shown");
+    for _ in 0..2 {
+        show_button(&window, true);
+    }
     let holder = window.titlebarAccessoryViewControllers().objectAtIndex(0);
     assert_eq!(holder.layoutAttribute(), NSLayoutAttribute::Trailing, "at the end of the bar");
     let button = button(&window);
-    assert!(button.isHiddenOrHasHiddenAncestor(), "until it's shown");
-    show_button(&window, true);
-    assert!(!button.isHiddenOrHasHiddenAncestor());
+    assert!(button.window().is_some() && !button.isHiddenOrHasHiddenAncestor());
 
     draw_button(&window, &Face { lines: &FRAME, side: 14.0, thick: 1.1, says: "Show" });
     let empty = button.image().expect("a drawing");
@@ -80,6 +83,15 @@ fn main() {
         unsafe { button.performClick(None) };
     }
     assert_eq!(clicks.get(), 2, "each click is told");
-    show_button(&window, false);
-    assert!(button.isHiddenOrHasHiddenAncestor());
+    for _ in 0..2 {
+        show_button(&window, false);
+    }
+    assert_eq!(window.titlebarAccessoryViewControllers().len(), 0, "the bar has nothing of it again");
+    assert!(button.window().is_none());
+    show_button(&window, true);
+    assert_eq!(self::button(&window), button, "and it's the same one when the bar is back");
+    assert_eq!(button.toolTip().map(|says| says.to_string()).as_deref(), Some("Hide"), "as it was drawn last");
+    // SAFETY: as above.
+    unsafe { button.performClick(None) };
+    assert_eq!(clicks.get(), 3);
 }

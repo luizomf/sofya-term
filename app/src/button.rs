@@ -1,9 +1,14 @@
 //! A button at the right end of a window's title bar, with a drawing made of lines. It's the bar's, so macOS gives it
-//! the color of what else is there, and it goes where the bar goes: with it in full screen, and away when it hides.
+//! the color of what else is there, and it goes where the bar goes: with it in full screen. A window whose bar doesn't
+//! show keeps it out of the bar, since what is in one has its place in the window, seen or not, over the terminal.
+
+use std::ptr;
 
 use block2::RcBlock;
 use objc2::{
-    DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send,
+    DefinedClass, MainThreadMarker, MainThreadOnly, define_class,
+    ffi::{OBJC_ASSOCIATION_RETAIN_NONATOMIC, objc_getAssociatedObject, objc_setAssociatedObject},
+    msg_send,
     rc::Retained,
     runtime::{AnyObject, Bool},
     sel,
@@ -30,7 +35,10 @@ pub struct Face<'a> {
     pub says: &'a str,
 }
 
-/// Puts a button at the right end of the title bar of this window, hidden until `show_button` shows it. `tell` hears
+/// Under this, a window keeps the button that its bar has or not. Only where it is counts.
+static KEPT: u8 = 0;
+
+/// Makes a button for the right end of the title bar of this window, which `show_button` puts there. `tell` hears
 /// each click. False if it's not the main thread.
 #[must_use]
 pub fn add_button(window: &NSWindow, tell: impl Fn() + 'static) -> bool {
@@ -46,17 +54,29 @@ pub fn add_button(window: &NSWindow, tell: impl Fn() + 'static) -> bool {
     unsafe { button.setAction(Some(sel!(clicked:))) };
     holder.setView(&button);
     holder.setLayoutAttribute(NSLayoutAttribute::Trailing);
-    // The button hides, and not what holds it: with that one hidden, the button was still seen in a window with no
-    // bar, over the terminal, and took its clicks.
-    button.setHidden(true);
-    window.addTitlebarAccessoryViewController(&holder);
+    let (window, kept) = (ptr::from_ref(window).cast::<AnyObject>().cast_mut(), Retained::as_ptr(&holder));
+    // SAFETY: both are alive, the window retains what it keeps, and the key is only an address.
+    unsafe {
+        objc_setAssociatedObject(
+            window,
+            ptr::from_ref(&KEPT).cast(),
+            kept.cast_mut().cast(),
+            OBJC_ASSOCIATION_RETAIN_NONATOMIC,
+        );
+    }
     true
 }
 
-/// Shows the button of this window, or hides it.
+/// Puts the button of this window in its title bar, or takes it out of there. Hiding isn't enough: a window with no
+/// bar has its terminal where the bar was, and for a click in that corner it found what holds a hidden button, and
+/// not the terminal.
 pub fn show_button(window: &NSWindow, shows: bool) {
-    if let Some(holder) = holder(window) {
-        holder.view().setHidden(!shows);
+    let Some(holder) = holder(window) else { return };
+    let at = window.titlebarAccessoryViewControllers().iter().position(|one| one.downcast::<Holder>().is_ok());
+    match (shows, at) {
+        (true, None) => window.addTitlebarAccessoryViewController(&holder),
+        (false, Some(at)) => window.removeTitlebarAccessoryViewControllerAtIndex(at.cast_signed()),
+        _ => {}
     }
 }
 
@@ -86,8 +106,12 @@ fn picture(face: &Face) -> Retained<NSImage> {
     picture
 }
 
+/// What holds the button of this window, in its bar or out of it.
 fn holder(window: &NSWindow) -> Option<Retained<Holder>> {
-    window.titlebarAccessoryViewControllers().iter().find_map(|one| one.downcast::<Holder>().ok())
+    // SAFETY: the window is alive, and the key is only an address.
+    let kept = unsafe { objc_getAssociatedObject(ptr::from_ref(window).cast(), ptr::from_ref(&KEPT).cast()) };
+    // SAFETY: only `add_button` keeps something under this key, and that's a holder, alive while the window is.
+    unsafe { Retained::retain(kept.cast_mut().cast::<Holder>()) }
 }
 
 type Tell = Box<dyn Fn()>;
