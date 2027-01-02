@@ -153,6 +153,8 @@ class Round:
         if self.agent.trust and self.agent.trusts_again:
             self.window.person.press(self.agent.trust)
             self.rest()
+        # It only came back: nothing was asked of it, so it has answered nothing.
+        self.note("returns", "at rest", self.window.shown(after="working", patience=UNHEARD))
         asked = self.tell("And now?")
         has_it = WORD in asked.said
         self.end(asked, "Back.")
@@ -170,7 +172,7 @@ class Round:
             self.question: ["asks", "allowed", "ends"],
             self.stop: ["stopped"],
             self.failure: ["fails"],
-            self.way_back: ["back"],
+            self.way_back: ["returns", "back"],
         }
         failures = []
         for part, steps in parts.items():

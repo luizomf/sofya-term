@@ -66,33 +66,21 @@
   "gemini": {
     "version": "0.74.1",
     "accepted": {
-      "starts": {
-        "shown": "working",
-        "why": "it doesn't say how it is"
-      },
-      "answers": {
-        "shown": "working",
-        "why": "it doesn't say how it is"
-      },
       "asks": {
-        "shown": "working",
-        "why": "it doesn't say how it is"
-      },
-      "ends": {
-        "shown": "working",
-        "why": "it doesn't say how it is"
-      },
-      "stopped": {
-        "shown": "working",
-        "why": "it doesn't say how it is"
+        "shown": "blocked",
+        "why": "its title doesn't say what it needs its user for"
       },
       "fails": {
-        "shown": "working",
-        "why": "it doesn't say how it is"
+        "shown": "done",
+        "why": "its title says that it is ready after a request that failed, as after an answer"
       },
       "back": {
         "shown": "no line",
         "why": "it doesn't report its way back"
+      },
+      "trusts": {
+        "shown": "idle",
+        "why": "its title says that it is ready while it asks whether to trust the folder"
       }
     }
   }

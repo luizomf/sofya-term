@@ -1,7 +1,8 @@
 """Each agent that is tried: where it comes from, and what it takes to have it talk to the made-up model alone.
 
-The files go in its home, which is empty before. They answer what it would ask at first, such as whether to trust the
-folder, and turn off what it would fetch. None has a key or a login that is worth anything.
+The files go in its home, which is empty before. They answer what it would ask at first, such as which model to use,
+and turn off what it would fetch. Whether it trusts the folder is left for it to ask, where a key can answer that. None
+has a key or a login that is worth anything.
 """
 
 from __future__ import annotations
@@ -16,7 +17,7 @@ WORK = f"{HOME}/work"
 OPENAI = f"{ADDRESS}/v1"
 # Of nobody. Claude Code asks whether to use a key that it finds, unless its last letters are in its settings.
 KEY = "a-key-of-nobody-00000000000000000000"
-ESCAPE, CONTROL_C, ENTER = "\x1b", "\x03", "\r"
+ESCAPE, CONTROL_C, ENTER, DOWN = "\x1b", "\x03", "\r", "\x1b[B"
 
 
 @dataclass(frozen=True)
@@ -56,10 +57,11 @@ CLAUDE = Agent(
                 "hasCompletedOnboarding": True,
                 "theme": "dark",
                 "customApiKeyResponses": {"approved": [KEY[-20:]], "rejected": []},
-                "projects": {folder("claude"): {"hasTrustDialogAccepted": True}},
             }
         ),
     },
+    # Its first answer to whether it trusts the folder is no.
+    trust=DOWN + ENTER,
     environment={
         "ANTHROPIC_API_KEY": KEY,
         "ANTHROPIC_BASE_URL": ADDRESS,
@@ -262,8 +264,8 @@ GEMINI = Agent(
     quit="/quit",
     files={
         ".gemini/settings.json": json.dumps(GEMINI_SETTINGS),
-        ".gemini/trustedFolders.json": json.dumps({folder("gemini"): "TRUST_FOLDER"}),
     },
+    trust=ENTER,
     environment={"GEMINI_API_KEY": "mock", "GOOGLE_GEMINI_BASE_URL": ADDRESS},
 )
 

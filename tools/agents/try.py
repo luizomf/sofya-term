@@ -52,6 +52,7 @@ USUAL = {
     "ends": "answered",
     "stopped": "stopped",
     "fails": "failed",
+    "returns": "at rest",
     "back": "its shell died",
 }
 RIGHT = {
@@ -68,14 +69,14 @@ Result = dict[str, Any]
 Tried = dict[str, dict[str, Any]]
 
 
-class DockerError(Exception):
+class TryError(Exception):
     pass
 
 
 def docker(*arguments: str, given: bytes | None = None) -> str:
     done = subprocess.run(["docker", *arguments], input=given, capture_output=True, check=False)
     if done.returncode:
-        raise DockerError(done.stderr.decode().strip()[-2000:])
+        raise TryError(done.stderr.decode().strip()[-2000:])
     return done.stdout.decode()
 
 
@@ -130,7 +131,7 @@ def image_of(name: str, version: str, install: str) -> str:
 def round_of(name: str, image: str, volume: str) -> Result:
     try:
         return json.loads(in_container(image, "none", volume, "python3", "/lab/round.py", name))
-    except DockerError as why:
+    except TryError as why:
         return {"steps": [], "untried": [{"steps": list(USUAL), "why": f"the round broke:\n{why}"}]}
 
 
@@ -144,7 +145,8 @@ def differences(name: str, result: Result, tried: Tried) -> dict[str, str]:
         expected = accepted.get(step, {}).get("shown", RIGHT[true])
         now = shown.get(step)
         unasked = step == "allowed" and shown.get("asks", {}).get("true") == "ran it unasked"
-        if step in found or unasked or (step == "trusts" and not AGENTS[name].trust):
+        no_way = step == "returns" and shown.get("back", {}).get("shown") in {"no line", "ran by itself"}
+        if step in found or unasked or no_way or (step == "trusts" and not AGENTS[name].trust):
             continue
         if now is None:
             found[step] = "wasn't tried"
@@ -183,7 +185,10 @@ def table(name: str, version: str, result: Result, tried: Tried, found: dict[str
 def build(names: list[str], tried: Tried, flags: set[str]) -> tuple[str, dict[str, tuple[str, str]]]:
     """Sofya for Linux and the image that all agents share. Gives the volume with the first, and what to try."""
     if "--built" not in flags:
-        subprocess.run([ROOT / "tools/linux.sh", "build"], check=True, stdout=subprocess.DEVNULL)
+        # What a build says is of interest only when it fails.
+        built = subprocess.run([ROOT / "tools/linux.sh", "build"], capture_output=True, check=False)
+        if built.returncode:
+            raise TryError(built.stderr.decode()[-3000:])
     target = subprocess.run([ROOT / "tools/linux.sh", "target"], capture_output=True, text=True, check=True).stdout
     docker("build", "-q", "-t", BASE, str(HERE))
     return f"{target.strip()}:/target:ro", versions(names, tried, as_tried="--as-tried" in flags)
@@ -232,6 +237,6 @@ def main() -> None:
 
 try:
     main()
-except (DockerError, subprocess.CalledProcessError) as why:
+except (TryError, subprocess.CalledProcessError) as why:
     print(f"Nothing could be tried:\n{why}", file=sys.stderr)
     sys.exit(2)

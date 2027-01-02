@@ -58,7 +58,10 @@ use rustix::{
     process::{Pid, test_kill_process_group},
     termios::{tcgetpgrp, ttyname},
 };
-use sofya_panes::{chance, files, own_program, shell};
+use sofya_panes::{
+    agents::{Says, Titled},
+    chance, files, own_program, shell,
+};
 use sofya_wire::{
     Colors, IMAGES, Key, Matches, Notice, Progress, Reply, Request, Rgb, Scroll, Scrolled, Size, State, Status,
 };
@@ -428,6 +431,8 @@ enum Told {
     Asks(String),
     /// How to come back to a program, as it reported that: see `resume`.
     WayBack(Vec<u8>),
+    /// A title as one of the agents sets that say how they are only there, and what it says.
+    Title(&'static Titled, Says),
 }
 
 impl OnBell for Effects {
@@ -513,8 +518,13 @@ impl OnUnknownSequence for Effects {
 
 impl OnTitleChanged for Effects {
     fn on_title_changed(&mut self, terminal: &Terminal<'_>) {
-        if let (Ok(Screen::Primary), Ok(title)) = (terminal.active_screen(), terminal.title()) {
+        let Ok(title) = terminal.title() else { return };
+        if matches!(terminal.active_screen(), Ok(Screen::Primary)) {
             title.clone_into(&mut self.title);
+        }
+        // In either screen, and only what such an agent would set: a shell sets a title at each prompt.
+        if let Some((titled, says)) = str::from_utf8(title).ok().and_then(Titled::of) {
+            self.told.push(Told::Title(titled, says));
         }
     }
 }

@@ -39,7 +39,7 @@ If you also have that window open in Sofya on another Mac, the one where you typ
 
 ## What each agent has
 
-| | Claude Code, Pi, Qwen Code, Grok Build, Crush, Codex, Copilot, Kimi Code | one that sends OSC 7501, such as Antigravity CLI | any other program, such as Gemini CLI |
+| | Claude Code, Pi, Qwen Code, Grok Build, Crush, Codex, Copilot, Kimi Code | one that sends OSC 7501, such as Antigravity CLI, and Gemini CLI by its title | any other program, such as aider |
 | --- | --- | --- | --- |
 | goes on when you close the window | yes | yes | yes |
 | signs, and calls when it needs you | yes | yes | only when it rings or notifies |
@@ -204,17 +204,18 @@ It says how it's doing by itself, and there's nothing to set up. It doesn't tell
 
 ### Gemini CLI
 
-It doesn't say how it's doing, so there's no ring and no check, and another agent has to [wait until it's quiet](#a-program-that-doesnt-say-how-it-is). It can
-notify you when it has answered or asks for a permission, and doesn't until you turn that on, in `~/.gemini/settings.json`:
+It says how it's doing in the title that it gives its window, as in `✦  Working…`, and Sofya reads it there: the signs, the calls and the waits
+of other agents are as with the others, and there's nothing to set up.
 
-```json
-{
-  "general": { "enableNotifications": true }
-}
-```
+- **When it needs you, it doesn't say for what,** so neither does Sofya: a permission, a question, or a command of it that waits for you to type.
+- It says that it's ready after a request that failed, as after an answer, so that reads as done. And in a folder that's new to it, while it asks
+  whether you trust that: answer it yourself before another agent gives it work.
+- **With its title turned off it says nothing,** and another agent has to [wait until it's quiet](#a-program-that-doesnt-say-how-it-is): that's
+  `ui.dynamicWindowTitle` or `ui.hideWindowTitle` in `~/.gemini/settings.json`. It can still notify you then, with `general.enableNotifications`.
+- Sofya takes such a title only from a program named `gemini`, while it's the one in front. Started by `npx`, or by a script of another name,
+  it's a program that doesn't say how it is.
 
-It doesn't notify when it asks whether you trust a folder. After a restart there's only the shell, and `gemini --resume` in the same folder goes
-on with the last conversation that was there.
+After a restart there's only the shell, and `gemini --resume` in the same folder goes on with the last conversation that was there.
 
 ### Any other agent
 
@@ -247,20 +248,20 @@ was said in it, and nothing is left after you quit. A later version may do it in
 
 | | says that it works | that it ended | that it needs you | comes back |
 | --- | --- | --- | --- | --- |
-| Claude Code 2.1.358 | yes | yes | yes | yes |
+| Claude Code 2.1.358 | yes | yes | yes, also when it asks whether you trust the folder | yes |
 | Pi 1.12.0 | yes | yes | it ran the command without asking | yes |
 | Qwen Code 0.31.1 | yes | yes | yes | yes, on macOS too |
 | Grok Build 1.0.120 | yes | yes | yes | yes, on macOS too |
 | Crush 1.2.1 | yes | yes | for a command, yes. Not when it asks whether to look at a project that is new to it | yes, on macOS too |
 | Codex 0.180.0 | yes | yes | yes | yes, on macOS too |
 | Copilot 1.0.129 | yes | yes | for a command, yes. Not when it asks whether you trust the folder | yes, on macOS too |
-| Kimi Code 2.11.0 | yes | yes | yes | yes, on macOS too |
+| Kimi Code 2.11.0 | yes | yes | yes, also when it asks whether you trust the folder | yes, on macOS too |
 | OpenCode 2.6.7 | yes | yes | yes | no: it doesn't report its way back |
 | Antigravity CLI 1.6.7 | yes | yes | yes, also when it asks whether you trust the folder | no: it doesn't report its way back |
-| Gemini CLI 0.74.1 | no | [if you turn it on](#gemini-cli), by a notification | the same, but not when it asks whether you trust the folder | no: it doesn't report its way back |
+| Gemini CLI 0.74.1 | yes | yes | yes, without saying for what. Not when it asks whether you trust the folder | no: it doesn't report its way back |
 | Cursor, Amp, Droid | not tried | not tried | not tried | not tried |
 
-OpenCode says "done" after a request that failed, too.
+OpenCode and Gemini CLI say "done" after a request that failed, too.
 
 ## Let an agent use other windows
 
@@ -379,13 +380,13 @@ sofya wait-window -t %18 -t %19                  # without %17, which you've see
 
 ### A program that doesn't say how it is
 
-Gemini CLI, aider, Python, or a shell at the other end of an `ssh`: none of them says when it's done. Give it work without waiting, and then wait.
+aider, Python, or a shell at the other end of an `ssh`: none of them says when it's done. Give it work without waiting, and then wait.
 That ends with `quiet` and 1 once it has printed nothing for 5 seconds. Agents draw something all the time while they work, so most often it's done,
 but only its screen tells:
 
 ```sh
-sofya type -t $pane --enter --no-wait 'gemini'
-sofya wait-window -t $pane --text 'Type your message'
+sofya type -t $pane --enter --no-wait 'aider'
+sofya wait-window -t $pane --text 'Aider v'
 sofya type -t $pane --enter --no-wait 'Fix the first test that fails'
 sofya wait-window -t $pane                       # quiet
 sofya capture-pane -t $pane                      # an answer, or a question
